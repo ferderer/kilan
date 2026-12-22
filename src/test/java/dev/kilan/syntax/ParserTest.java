@@ -122,11 +122,47 @@ class ParserTest {
     @Test
     void readsConstantsAndPayloadsOfVariants() {
         var status = (EnumDeclaration) declaration("enum HttpStatus(code: Int, reason: String) {\n    Ok(200, \"OK\"),\n    NotFound(404, \"Not Found\"),\n}");
-        assertEquals(List.of("code", "reason"), status.constants().stream().map(Constant::name).toList());
+        assertEquals(List.of("code", "reason"), status.fields().stream().map(EnumField::name).toList());
         assertEquals("404", show(status.variants().get(1).values().getFirst()));
+        var error = (EnumDeclaration) declaration("enum E(code: Int, context: Context = []) { A(1), B(2) }");
+        assertTrue(error.fields().get(1).defaultValue().isPresent());
         var option = (EnumDeclaration) declaration("enum Option<T> { Some(T), None }");
         assertEquals(1, option.variants().getFirst().payload().size());
         assertEquals(List.of(), option.variants().getFirst().values());
+    }
+
+    @Test
+    void readsUsingInSignaturesTypesAndCalls() {
+        var function = (FunctionDeclaration) declaration("""
+            provide fn policies(handler: fn(Request) using (User) -> Response)
+                using (db: Database, mut tx: DbTx)
+                -> Policies raises DatabaseError {
+                return build(1) using (db = target)
+            }
+            """);
+        assertEquals(Visibility.PROVIDED, function.visibility());
+        assertEquals(List.of("db", "tx"), function.signature().using().stream().map(Parameter::name).toList());
+        assertTrue(function.signature().result().isPresent() && function.signature().raises().isPresent());
+        assertEquals(1, ((FunctionType) function.signature().parameters().getFirst().type().orElseThrow()).using().size());
+        var call = assertInstanceOf(Call.class, ((Return) function.body().statements().getFirst()).value().orElseThrow());
+        assertEquals(Optional.of("db"), call.using().getFirst().name());
+    }
+
+    @Test
+    void readsProvidedValues() {
+        var with = assertInstanceOf(With.class, statements("with (db = open(), InMemoryRepo {}) { serve() }").getFirst());
+        assertEquals(List.of(Optional.of("db"), Optional.empty()), with.values().stream().map(Provision::name).toList());
+        assertInstanceOf(RecordLiteral.class, with.values().get(1).value());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', quoteCharacter = '`', value = {
+        "pub provide fn a() -> B { }; 1:5: 'provide' and 'pub' cannot be combined (only the compiler calls these functions)",
+        "var count = 0;               1:1: a module has no variables (use 'const', or pass the value to the functions that need it)",
+        "provide const a = 1;         1:9: expected 'fn', found 'const'",
+    })
+    void explainsMistakesInDeclarations(String source, String expected) {
+        assertEquals(expected, errors(source));
     }
 
     @Test

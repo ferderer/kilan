@@ -11,10 +11,10 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 | Stage | Content |
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
-| **Stage 2** | Capabilities: `using`, `with`; built-in `test` blocks |
+| **Stage 2** | Services: `using`, `with`, `provide` (§12); built-in `test` blocks |
 | **Later** | `own`, `resource`, `share`, language blocks, `spec`, object stores, concurrency, index syntax `a[i]`, compound assignment, default trait methods, `catch` for blocks |
 
-Until stage 2, `print` is an ordinary function without a capability. This is a temporary exception.
+Until stage 2, `print` is an ordinary function that needs no access. This is a temporary exception.
 
 ## 2. Lexical rules
 
@@ -30,7 +30,7 @@ A lowercase name in a pattern therefore always binds a variable, and an uppercas
 A newline does not end a statement if
 
 - the line ends with a comma, an opening bracket, `=`, `=>`, `->`, `?`, `:` or a binary operator, except `>`, which also ends type arguments, or
-- the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `raises`, `catch` or `else`.
+- the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `using`, `raises`, `catch` or `else`.
 
 **Literals.** `42`, `1_000`, `19.90`, `true`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\"`, `\\`, `\{` and `\}`.
 
@@ -49,6 +49,7 @@ count = count + 1
 - The type may be omitted if it follows from the value.
 - Assignment and argument passing behave like copies. Changing one variable never changes another.
 - `==` compares contents. Every type is `Equatable` unless it contains a function. Generic code states the bound: `T: Equatable`.
+- At module level only `const` is allowed, and its value must be constant: literals, other constants, operators, and records, variants or collections of these. A module therefore has no state and no initialisation.
 - There is no null. Absence is `Option<T>`.
 
 Types known to the language: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
@@ -85,22 +86,28 @@ fn rename(customer: Customer, name: String) -> Customer {
 }
 ```
 
-**Constants per variant.** An enum can declare fields whose values are fixed for each variant:
+**Fields of enums.** An enum can declare fields that every variant has:
 
 ```kl
-pub enum HttpStatus(code: Int, reason: String) {
-    Ok(200, "OK"),
-    NotFound(404, "Not Found"),
+pub enum PaymentError(status: HttpStatus, severity: Severity, context: Context = []) {
+    GatewayUnavailable(ServiceUnavailable, Error),
+    LimitExceeded(UnprocessableEntity, Warn),
 }
 
-fn status_line(status: HttpStatus) -> String {
-    return "{status.code} {status.reason}"
+fn check_limit(amount: Decimal, limit: Decimal) raises PaymentError {
+    if amount > limit {
+        raise LimitExceeded { context: ["limit": limit, "attempted": amount] }
+    }
 }
 ```
 
-- Every variant gives a value for every field, in the declared order. Values are constants; calculations belong into functions.
-- The fields can be read from any value of the enum, without `match`, and cannot be changed.
-- An enum has either constants or variants that carry values, not both. The parentheses after the enum name decide which.
+- A field without a default value is fixed: every variant gives its value, in the declared order. These values must be constant, like those of a module-level `const`.
+- A field with a default value can be set when a value is created, by name as in a record literal.
+- All fields can be read without `match`: `error.status`. They cannot be changed.
+- `match` looks only at the variant, `==` also at the fields.
+- An enum has either fields or variants that carry values, not both. The parentheses after the enum name decide which.
+
+`Context` is a library collection from names to simple values. It accompanies an error into logs and responses. A value that the program itself needs gets a field of its own.
 
 **Unions.** `A | B` is a type whose values are values of `A` or of `B`.
 
@@ -545,7 +552,99 @@ Example: `claims/filing/filing.kl` may import `claims.common.claim`, `common.typ
 
 A program starts with `main` in `main.kl`. If it ends with an error, the exit code is not zero.
 
-## 12. Grammar
+## 12. Services (stage 2)
+
+`import` gives access to code, `using` to everything that has state or an effect: databases, clocks, network, output, but also the current user. There are no global variables, so a function can only affect what was passed to it.
+
+### 12.1 Requiring: `using`
+
+```kl
+fn serve() using (policies: Policies, events: Emitter) {
+    list_policies()
+}
+
+fn list_policies() using (policies: Policies) {
+    for policy in policies.all() { print(policy.name) }
+}
+```
+
+The compiler adds these arguments to the call. It takes them from the enclosing `with` blocks and from the `using` of the function that contains the call, and nowhere else. Nothing is searched at run time.
+
+- The type decides, not the name. A trait is satisfied by any value whose type implements it.
+- A missing value is a compile-time error. So are two matching values, even if one is nested deeper. The call then names the intended one: `write_rows(rows) using (db = target)`.
+- `using` passes access, not a copy.
+
+### 12.2 Providing for a block: `with`
+
+```kl
+fn dispatch(request: Request, route: Route) -> Response raises AuthError {
+    with (user = authenticate(request)) {
+        return route.handle(request)
+    }
+}
+```
+
+`with` makes values available to the calls in its block. A name is needed only if the block uses the value itself. Ordinary variables are never provided. The value is cleaned up at the end of the block; a scope such as a request or a transaction is therefore simply a block.
+
+**Candidate:** only records and values of a trait can be provided, not numbers, strings, collections or functions. The type of a bare number says nothing about its meaning; `record PageLimit { value: Int }` does.
+
+### 12.3 Building the application: `provide`
+
+A `provide` function builds a service. Only the compiler calls it.
+
+```kl
+provide fn database() using (system: System) -> Database raises DatabaseError {
+    return open_database(system.env("DATABASE_URL"))
+}
+
+provide fn emitter() using (system: System) -> Emitter {
+    return LogEmitter { output: system.output }
+}
+
+provide fn policy_repo() using (db: Database) -> PolicyRepo {
+    return SqlPolicyRepo { db: db }
+}
+
+provide fn policies() using (repo: PolicyRepo, events: Emitter) -> Policies {
+    return PolicyService { repo: repo, events: events }
+}
+
+fn main() using (system: System) raises DatabaseError {
+    serve()
+}
+```
+
+- `provide` is a visibility of its own beside private and `pub`, and cannot be combined with `pub`. Such a function can neither be called nor imported, not even in its own file. It has no ordinary parameters.
+- The compiler uses these functions for calls in `main`, in tests and for the `using` of other `provide` functions. In all other functions a missing value remains an error; otherwise they could obtain services without declaring it.
+- It builds only what is needed, dependencies first, and each service once. Errors belong to the call that needs the service. Services are cleaned up in reverse order.
+- A cycle is a compile-time error. So are two `provide` functions for the same type, if it is needed.
+- A value from `with` takes precedence over `provide`. What depends on it is built for that block. A test replaces services this way:
+
+```kl
+with (InMemoryPolicyRepo {}, SilentEmitter {}) {
+    check_creation()
+}
+```
+
+- Module boundaries stay intact: whoever requires a `PolicyRepo` must be able to import the type. If `policies` does not export it, no other module can obtain the repository.
+
+Long-lived services keep their dependencies in fields. `using` in ordinary functions is for what changes with the call, such as the transaction or the user.
+
+Plug-ins that are known only at run time are not part of this mechanism. They register with an object that the application passes to them, and are looked up as `Option`.
+
+### 12.4 Callbacks
+
+A function that requires services can be passed as a callback. Its services are taken from the place where it is passed on. If the caller of the callback supplies a value, the type says so:
+
+```kl
+pub trait UserRouter {
+    fn get<E>(mut self, path: String, handler: fn(Request) using (User) -> Response raises E, on_error: fn(E) -> Response)
+}
+```
+
+**Open:** how long a service may keep access to another one in a field (ownership); services per request built by `provide`; whether a value from `with` can be passed to a `mut` parameter.
+
+## 13. Grammar
 
 Notation: `[x]` optional, `{x}` repeated, `|` alternative. `list(x)` stands for `[ x { "," x } [ "," ] ]`. `NL` is a newline that is significant according to §2. `lname` and `uname` are names starting with a lowercase or uppercase letter.
 
@@ -554,23 +653,25 @@ file        = { import NL } { declaration NL } ;
 import      = [ "pub" ] "import" lname { "." lname } "{" list(name) "}" ;
 name        = lname | uname ;
 
-declaration = [ "pub" ] ( record | enum | trait | function | binding ) | impl ;
+declaration = [ "pub" ] ( record | enum | trait | function | constant ) | "provide" function | impl ;
+constant    = "const" lname [ ":" type ] "=" expr ;
 record      = "record" uname [ type_params ] "{" list(field) "}" ;
 field       = [ "private" ] lname ":" type [ "=" expr ] ;
 enum        = "enum" uname [ type_params ] ( "{" list(variant) "}"
-            | "(" list(constant) ")" "{" list(value_variant) "}" ) ;
+            | "(" list(enum_field) ")" "{" list(value_variant) "}" ) ;
 variant     = uname [ "(" list(type) ")" ] ;
-constant    = lname ":" type ;
-value_variant = uname "(" list(expr) ")" ;
+enum_field  = lname ":" type [ "=" expr ] ;
+value_variant = uname [ "(" list(expr) ")" ] ;
 trait       = "trait" uname [ type_params ] [ ":" bounds ] "{" { trait_item NL } "}" ;
 trait_item  = signature | "type" uname [ ":" bounds ] ;
 impl        = "impl" [ type_params ] simple_type "for" simple_type "{" { impl_item NL } "}" ;
 impl_item   = function | "type" uname "=" type ;
 bounds      = simple_type { "&" simple_type } ;
 function    = signature block ;
-signature   = "fn" lname [ type_params ] "(" list(param) ")" [ "->" type ]
-              [ "raises" type ] ;
+signature   = "fn" lname [ type_params ] "(" list(param) ")"
+              [ "using" "(" list(using_param) ")" ] [ "->" type ] [ "raises" type ] ;
 param       = [ "mut" ] ( "self" [ ":" type ] | lname ":" type ) ;
+using_param = [ "mut" ] lname ":" type ;
 
 type_params = "<" list(type_param) ">" ;
 type_param  = uname [ ":" bounds ] ;
@@ -578,15 +679,16 @@ type        = simple_type { "|" simple_type } ;
 simple_type = uname [ type_args ] [ "." uname ] | function_type | "(" type ")" ;
 type_args   = "<" list(type_arg) ">" ;
 type_arg    = "none" | type ;
-function_type = "fn" "(" list(type) ")" [ "->" type ] [ "raises" type ] ;
+function_type = "fn" "(" list(type) ")" [ "using" "(" list(type) ")" ] [ "->" type ] [ "raises" type ] ;
 
 block       = "{" [ statement { NL statement } ] "}" ;
-statement   = binding | assignment | if | while | for | exit | expr ;
+statement   = binding | assignment | if | while | for | with | exit | expr ;
 binding     = ( "const" | "var" ) lname [ ":" type ] "=" expr ;
 assignment  = ( lname | "self" ) { "." lname } "=" expr ;
 if          = "if" head block [ "else" ( if | block ) ] ;
 while       = "while" head block ;
 for         = "for" lname "in" head block ;
+with        = "with" "(" list([ lname "=" ] expr) ")" block ;
 exit        = "return" [ expr ] | "raise" expr | "break" | "continue" ;
 
 expr        = lambda | match | "capture" choice | choice [ catch ] ;
@@ -606,7 +708,8 @@ range       = sum [ ".." sum ] ;
 sum         = product { ( "+" | "-" ) product } ;
 product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = { "!" | "-" } postfix ;
-postfix     = primary { "." ( lname | uname ) | [ type_args ] "(" list(expr) ")" } ;
+postfix     = primary { "." ( lname | uname ) | call } ;
+call        = [ type_args ] "(" list(expr) ")" [ "using" "(" list(lname "=" expr) ")" ] ;
 primary     = literal | lname | "self" | "(" expr ")" | list_literal
             | uname [ type_args ] [ "{" list(init) "}" ] ;
 
@@ -625,7 +728,7 @@ Rules the grammar does not express:
 4. `raises` and `|` belong to the nearest function type. Parentheses change this.
 5. An unused variable is written with a leading underscore, or `_` alone.
 
-## 13. First acceptance cases
+## 14. First acceptance cases
 
 | ID | Program | Expected |
 |---|---|---|
@@ -649,12 +752,17 @@ Rules the grammar does not express:
 | C-18 | `raise` with a value that is not an enum | Compile error |
 | C-19 | `match` on a union without one member | Compile error naming the member |
 | C-20 | Register a handler with an error that `on_error` does not accept | Compile error naming the error |
+| C-21 | `var` at module level | Compile error |
+| C-22 | Call without a value for `using`, outside of `main` and tests | Compile error naming the type, even if a `provide` function exists |
+| C-23 | Two matching values for `using` | Compile error naming both |
+| C-24 | Call or import a `provide` function | Compile error |
+| C-25 | Circular `provide` functions | Compile error showing the circle |
+| C-26 | Replace a repository with `with` in a test | Services built by `provide` receive the replacement |
 
-## 14. Open points
+## 15. Open points
 
 1. Duplicate keys in map and set literals (§5)
 2. Precision and rounding of `Decimal` (§3)
-3. Compile-time constants: is a `const` at module level enough?
-4. Final name of `capture`
-5. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
-6. Listing all variants of an enum, for example to find a status by its code
+3. Final name of `capture`
+4. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
+5. Listing all variants of an enum, for example to find a status by its code
