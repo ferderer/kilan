@@ -1,0 +1,182 @@
+package dev.kilan.syntax;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.kilan.syntax.Ast.*;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class ParserTest {
+
+    private static String errors(String source) {
+        return Parser.parse(source).diagnostics().stream().map(Diagnostic::toString).collect(Collectors.joining("\n"));
+    }
+
+    private static Declaration declaration(String source) {
+        assertEquals("", errors(source));
+        return Parser.parse(source).file().declarations().getFirst();
+    }
+
+    private static List<Statement> statements(String source) {
+        return ((FunctionDeclaration) declaration("fn test() {\n" + source + "\n}")).body().statements();
+    }
+
+    private static Expression expression(String source) {
+        return ((Binding) statements("const x = " + source).getFirst()).value();
+    }
+
+    /** Shows the grouping of an expression. */
+    private static String show(Expression expression) {
+        return switch (expression) {
+            case IntegerLiteral e -> "" + e.value();
+            case Name e -> e.name();
+            case TypeName e -> e.name();
+            case Member e -> show(e.target()) + "." + e.name();
+            case Unary e -> "(" + e.operator() + show(e.operand()) + ")";
+            case Binary e -> "(" + show(e.left()) + " " + e.operator() + " " + show(e.right()) + ")";
+            case Choice e -> "(" + show(e.condition()) + " ? " + show(e.then()) + " : " + show(e.otherwise()) + ")";
+            case Call e -> show(e.target()) + (e.typeArguments().isEmpty() ? "" : "<" + e.typeArguments().size() + ">")
+                + e.arguments().stream().map(ParserTest::show).collect(Collectors.joining(", ", "(", ")"));
+            default -> expression.getClass().getSimpleName();
+        };
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', value = {
+        "a + b * c;             (a + (b * c))",
+        "a - b - c;             ((a - b) - c)",
+        "a || b && c == d;      (a || (b && (c == d)))",
+        "0..n + 1;              (0 .. (n + 1))",
+        "-a.b * !c;             ((-a.b) * (!c))",
+        "(a < b) == (c < d);    ((a < b) == (c < d))",
+        "a < b ? c : d + 1;     ((a < b) ? c : (d + 1))",
+        "a ? (b ? c : d) : e;   (a ? (b ? c : d) : e)",
+        "read<Customer>(a).b;   read<1>(a).b",
+        "a < B && c > (d);      ((a < B) && (c > d))",
+        "f(x => x, (a, b) => a); 'f(Lambda, Lambda)'",
+    })
+    void groupsExpressions(String source, String expected) {
+        assertEquals(expected, show(expression(source)));
+    }
+
+    @Test
+    void omitsTheTypeOfNestedRecordLiterals() {
+        var order = assertInstanceOf(RecordLiteral.class, expression("Order { customer: { id: 7 }, lines: [{ product: \"A\" }] }"));
+        assertEquals("Order", order.type().orElseThrow().name());
+        assertEquals(Optional.empty(), assertInstanceOf(RecordLiteral.class, order.fields().get(0).value()).type());
+        var lines = assertInstanceOf(ListLiteral.class, order.fields().get(1).value());
+        assertInstanceOf(RecordLiteral.class, lines.items().getFirst().value());
+    }
+
+    @Test
+    void startsTheBlockAfterATypeNameInAHead() {
+        var simple = assertInstanceOf(If.class, statements("if status == Draft { f() }").getFirst());
+        assertEquals("(status == Draft)", show(simple.condition()));
+        assertEquals(1, simple.then().statements().size());
+        var literal = assertInstanceOf(If.class, statements("if point == (Point { x: 1 }) { f() }").getFirst());
+        assertInstanceOf(RecordLiteral.class, ((Binary) literal.condition()).right());
+    }
+
+    @Test
+    void turnsTheShortCatchIntoOneArm() {
+        var caught = assertInstanceOf(Catch.class, expression("parse(read(path)) catch error => raise convert(error)"));
+        assertEquals("parse(read(path))", show(caught.expression()));
+        assertInstanceOf(VariablePattern.class, caught.arms().getFirst().pattern());
+        assertInstanceOf(Raise.class, caught.arms().getFirst().body());
+    }
+
+    @Test
+    void readsErrorsOfFunctionsAndCallbacks() {
+        var function = (FunctionDeclaration) declaration("""
+            pub fn load<T>(read: fn() -> T raises none, retry: fn() -> T) -> T
+                raises LoadError | IoError catches DatabaseError {
+                return read()
+            }
+            """);
+        Signature signature = function.signature();
+        assertEquals(2, signature.raises().size());
+        assertEquals(1, signature.catches().size());
+        assertEquals(Optional.of(List.of()), ((FunctionType) signature.parameters().get(0).type().orElseThrow()).raises());
+        assertEquals(Optional.empty(), ((FunctionType) signature.parameters().get(1).type().orElseThrow()).raises());
+    }
+
+    @Test
+    void readsInterpolationsAndEscapes() {
+        var text = assertInstanceOf(Interpolation.class, expression("\"a\\n{b}\\{c}\""));
+        assertEquals(List.of("a\n", "b", "{c}"), text.parts().stream().map(p -> p instanceof StringLiteral s ? s.value() : show(p)).toList());
+        assertEquals("", ((StringLiteral) expression("\"\"")).value());
+    }
+
+    @Test
+    void readsAssignmentsToFields() {
+        assertEquals(List.of("self", "address", "city"), ((Assignment) statements("self.address.city = name").getFirst()).target());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', quoteCharacter = '`', value = {
+        "let x = 1;                2:1: 'let' does not exist in Kilan (use 'const' or 'var')",
+        "const x = a < b < c;      2:17: '<' and '<' cannot be chained (join comparisons with '&&')",
+        "const x = a < (b) < c;    2:19: '<' and '<' cannot be chained (join comparisons with '&&')",
+        "const x = a ? b ? c : d : e; 2:17: a nested '? :' needs parentheses (or use 'match')",
+        "const x = if a { b };     2:11: 'if' has no value (use 'a ? b : c' or 'match')",
+        "save({ id: 1 });          2:6: a record literal needs its type here (write 'Customer { ... }')",
+        "if a = b { };             2:6: an assignment is not a condition (use '==' to compare)",
+        "f() = 1;                  2:1: only variables and their fields can be assigned",
+        "const a = 1 const b = 2;  2:13: expected a new line, found 'const'",
+        "try { f() };              2:1: 'try' does not exist in Kilan (put the statements into a function and use 'catch' on its call)",
+        "const a = 99999999999999999999; 2:11: the number is too large for 'Int'",
+        "const a: int = 1;         2:10: expected a type, found 'int' (type names start with an uppercase letter)",
+        "match a { b: Int => c };  2:12: a type in a pattern is allowed only in 'catch'",
+        "const a = \"\\q\";        2:12: unknown escape '\\q' (allowed are \\n \\t \\\" \\\\ \\{ \\})",
+    })
+    void explainsMistakes(String statement, String expected) {
+        assertEquals(expected, errors("fn f() {\n" + statement + "\n}"));
+    }
+
+    @Test
+    void reportsSeveralErrorsInOneRun() {
+        String source = """
+            record A { x: Int y: Int }
+
+            fn f() {
+                const a = )
+                if ok {
+                    let b = 2
+                    g(1 2)
+                }
+                return a
+            }
+
+            struct B {}
+
+            fn h() -> Int { return 1 }
+            """;
+        assertEquals("""
+            1:19: expected ',' or '}', found 'y'
+            4:15: expected an expression, found ')'
+            6:9: 'let' does not exist in Kilan (use 'const' or 'var')
+            7:13: expected ',' or ')', found '2'
+            12:1: 'struct' does not exist in Kilan (use 'record')""", errors(source));
+        List<Declaration> declarations = Parser.parse(source).file().declarations();
+        assertEquals(2, declarations.size());
+        assertEquals(2, ((FunctionDeclaration) declarations.getFirst()).body().statements().size());
+    }
+
+    @Test
+    void reportsImportsAfterDeclarations() {
+        assertEquals("2:1: imports must come before all declarations", errors("const a = 1\nimport b { c }"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "}", "fn", "fn f() {", "fn f() { if a {", "record A {", "const a = \"{", "const a = f<", "const a = (", "pub", "match", "}}}\n)", "const a = [1,"})
+    void survivesIncompleteSource(String source) {
+        assertTrue(source.isEmpty() == errors(source).isEmpty());
+    }
+}
