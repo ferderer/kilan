@@ -21,13 +21,13 @@ public sealed interface Ast {
 
     record Field(Position at, boolean hidden, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
 
-    /** {@code constants} are the fields whose values are fixed for each variant. */
-    record EnumDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Constant> constants,
+    /** Of the {@code fields}, those without a default value are fixed for each variant. */
+    record EnumDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<EnumField> fields,
         List<Variant> variants) implements Declaration {}
 
-    record Constant(Position at, String name, Type type) implements Ast {}
+    record EnumField(Position at, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
 
-    /** A variant has values if its enum declares constants, otherwise it may have a payload. */
+    /** A variant has values if its enum declares fields, otherwise it may have a payload. */
     record Variant(Position at, String name, List<Type> payload, List<Expression> values) implements Ast {}
 
     record TraitDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Type> bases,
@@ -43,12 +43,14 @@ public sealed interface Ast {
 
     record TypeDefinition(Position at, String name, Type type) implements ImplItem {}
 
-    record FunctionDeclaration(Position at, boolean exported, Signature signature, Block body) implements Declaration, ImplItem {}
+    enum Visibility { PRIVATE, EXPORTED, PROVIDED }
+
+    record FunctionDeclaration(Position at, Visibility visibility, Signature signature, Block body) implements Declaration, ImplItem {}
 
     record ValueDeclaration(Position at, boolean exported, Binding binding) implements Declaration {}
 
     /** {@code raises} names every error that can reach the caller. */
-    record Signature(Position at, String name, List<TypeParameter> typeParameters, List<Parameter> parameters, Optional<Type> result,
+    record Signature(Position at, String name, List<TypeParameter> typeParameters, List<Parameter> parameters, List<Parameter> using, Optional<Type> result,
         Optional<Type> raises) implements TraitItem {}
 
     /** The receiver is called {@code self}; only its type may be missing. */
@@ -63,7 +65,7 @@ public sealed interface Ast {
     /** {@code R.Position} has the member {@code Position}. */
     record NamedType(Position at, String name, List<Type> arguments, Optional<String> member) implements Type {}
 
-    record FunctionType(Position at, List<Type> parameters, Optional<Type> result, Optional<Type> raises) implements Type {}
+    record FunctionType(Position at, List<Type> parameters, List<Type> using, Optional<Type> result, Optional<Type> raises) implements Type {}
 
     /** {@code A | B}; without members it stands for {@code none}. */
     record UnionType(Position at, List<Type> members) implements Type {}
@@ -83,6 +85,11 @@ public sealed interface Ast {
     record If(Position at, Expression condition, Block then, Optional<Statement> otherwise) implements Statement {}
 
     record While(Position at, Expression condition, Block body) implements Statement {}
+
+    record With(Position at, List<Provision> values, Block body) implements Statement {}
+
+    /** A value for {@code using}; in a call the name of the parameter is required. */
+    record Provision(Position at, Optional<String> name, Expression value) implements Ast {}
 
     record For(Position at, String name, Expression items, Block body) implements Statement {}
 
@@ -128,7 +135,7 @@ public sealed interface Ast {
 
     record Member(Position at, Expression target, String name) implements Expression {}
 
-    record Call(Position at, Expression target, List<Type> typeArguments, List<Expression> arguments) implements Expression {}
+    record Call(Position at, Expression target, List<Type> typeArguments, List<Expression> arguments, List<Provision> using) implements Expression {}
 
     record Unary(Position at, String operator, Expression operand) implements Expression {}
 

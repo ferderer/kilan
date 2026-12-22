@@ -9,6 +9,7 @@ final class Lexer {
 
     private static final Set<String> KEYWORDS = Set.of(
         "import", "pub", "record", "enum", "trait", "impl", "type", "fn", "private", "mut", "self", "raises",
+        "provide", "using", "with",
         "const", "var", "if", "else", "while", "for", "in", "match", "return", "raise", "break", "continue",
         "catch", "capture", "true", "false");
 
@@ -18,7 +19,7 @@ final class Lexer {
 
     /** A line continues if the next one starts with these. */
     private static final Set<String> CONTINUES_BEFORE = Set.of(
-        ")", "]", "}", ".", "->", "?", ":", "raises", "catch", "else");
+        ")", "]", "}", ".", "->", "?", ":", "using", "raises", "catch", "else");
 
     private final List<Token> tokens = new ArrayList<>();
     private final List<Diagnostic> diagnostics;

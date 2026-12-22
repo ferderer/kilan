@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 class SpecificationTest {
 
     private static final Pattern EXAMPLE = Pattern.compile("```kl\n(.*?)```", Pattern.DOTALL);
-    private static final Pattern DECLARATION = Pattern.compile("(pub|import|record|enum|trait|impl|fn)\\b.*", Pattern.DOTALL);
+    private static final Pattern DECLARATION = Pattern.compile("(pub|provide|import|record|enum|trait|impl|fn)\\b.*", Pattern.DOTALL);
 
     @Test
     void parsesAllExamples() throws IOException {

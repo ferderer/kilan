@@ -114,9 +114,9 @@ public final class Parser {
                 next();
                 String name = typeName();
                 List<TypeParameter> typeParameters = typeParameters();
-                boolean constant = accept("(");
-                List<Constant> constants = constant ? list(")", this::constant) : List.of();
-                yield new EnumDeclaration(at, exported, name, typeParameters, constants, braced(() -> variant(constant)));
+                boolean hasFields = accept("(");
+                List<EnumField> fields = hasFields ? list(")", this::enumField) : List.of();
+                yield new EnumDeclaration(at, exported, name, typeParameters, fields, braced(() -> variant(hasFields)));
             }
             case "trait" -> {
                 next();
@@ -132,8 +132,16 @@ public final class Parser {
                 expect("for");
                 yield new ImplDeclaration(at, typeParameters, trait, simpleType(), body(this::implItem));
             }
-            case "fn" -> function(exported);
-            case "const", "var" -> new ValueDeclaration(at, exported, binding());
+            case "fn" -> function(exported ? Visibility.EXPORTED : Visibility.PRIVATE);
+            case "provide" -> {
+                if (exported) {
+                    throw error("'provide' and 'pub' cannot be combined", "only the compiler calls these functions");
+                }
+                next();
+                yield function(Visibility.PROVIDED);
+            }
+            case "const" -> new ValueDeclaration(at, exported, binding());
+            case "var" -> throw error("a module has no variables", "use 'const', or pass the value to the functions that need it");
             default -> throw error("expected a declaration, found " + current().describe(), "");
         };
     }
@@ -146,19 +154,18 @@ public final class Parser {
         return new Field(at, hidden, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
     }
 
-    private Constant constant() {
+    private EnumField enumField() {
         Position at = here();
         String name = name();
         expect(":");
-        return new Constant(at, name, type());
+        return new EnumField(at, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
     }
 
-    private Variant variant(boolean constant) {
+    private Variant variant(boolean hasFields) {
         Position at = here();
         String name = typeName();
-        if (constant) {
-            expect("(");
-            return new Variant(at, name, List.of(), list(")", this::expression));
+        if (hasFields) {
+            return new Variant(at, name, List.of(), accept("(") ? list(")", this::expression) : List.of());
         }
         return new Variant(at, name, accept("(") ? list(")", this::type) : List.of(), List.of());
     }
@@ -171,15 +178,15 @@ public final class Parser {
     private ImplItem implItem() {
         Position at = here();
         if (!accept("type")) {
-            return function(false);
+            return function(Visibility.PRIVATE);
         }
         String name = typeName();
         expect("=");
         return new TypeDefinition(at, name, type());
     }
 
-    private FunctionDeclaration function(boolean exported) {
-        return new FunctionDeclaration(here(), exported, signature(), block());
+    private FunctionDeclaration function(Visibility visibility) {
+        return new FunctionDeclaration(here(), visibility, signature(), block());
     }
 
     private Signature signature() {
@@ -188,7 +195,22 @@ public final class Parser {
         List<TypeParameter> typeParameters = typeParameters();
         expect("(");
         List<Parameter> parameters = list(")", this::parameter);
-        return new Signature(at, name, typeParameters, parameters, result(), raises());
+        return new Signature(at, name, typeParameters, parameters, using(this::usingParameter), result(), raises());
+    }
+
+    private <T> List<T> using(Supplier<T> item) {
+        if (!accept("using")) {
+            return List.of();
+        }
+        expect("(");
+        return list(")", item);
+    }
+
+    private Parameter usingParameter() {
+        if (at("self")) {
+            throw error("'self' cannot stand in 'using'", "");
+        }
+        return parameter();
     }
 
     private Parameter parameter() {
@@ -228,7 +250,7 @@ public final class Parser {
         if (accept("fn")) {
             expect("(");
             List<Type> parameters = list(")", this::type);
-            return new FunctionType(at, parameters, result(), raises());
+            return new FunctionType(at, parameters, using(this::type), result(), raises());
         }
         if (at(TokenType.NAME)) {
             throw error("expected a type, found " + current().describe(), "type names start with an uppercase letter");
@@ -277,6 +299,11 @@ public final class Parser {
                 next();
                 yield new While(at, head(), block());
             }
+            case "with" -> {
+                next();
+                expect("(");
+                yield new With(at, list(")", () -> provision(false)), block());
+            }
             case "for" -> {
                 next();
                 String name = name();
@@ -304,6 +331,16 @@ public final class Parser {
                 yield accept("=") ? new Assignment(at, path(expression), expression()) : new ExpressionStatement(at, expression);
             }
         };
+    }
+
+    private Provision provision(boolean inCall) {
+        Position at = here();
+        if (!inCall && !(at(TokenType.NAME) && tokens.get(index + 1).is("="))) {
+            return new Provision(at, Optional.empty(), expression());
+        }
+        String name = name();
+        expect("=");
+        return new Provision(at, Optional.of(name), expression());
     }
 
     private Binding binding() {
@@ -433,7 +470,7 @@ public final class Parser {
             } else if (at("(") || atTypeArguments()) {
                 List<Type> typeArguments = typeArguments();
                 expect("(");
-                expression = new Call(at, expression, typeArguments, list(")", this::expression));
+                expression = new Call(at, expression, typeArguments, list(")", this::expression), using(() -> provision(true)));
             } else {
                 return expression;
             }
@@ -610,7 +647,7 @@ public final class Parser {
                     return tokens.get(i + 1).is("(");
                 }
             } else if (token.type() != TokenType.TYPE_NAME && !token.is(",") && !token.is("|") && !token.is(".") && !token.is("(") && !token.is(")")
-                    && !token.is("fn") && !token.is("->") && !token.is("raises") && !(token.type() == TokenType.NAME && token.text().equals("none"))) {
+                    && !token.is("fn") && !token.is("->") && !token.is("raises") && !token.is("using") && !(token.type() == TokenType.NAME && token.text().equals("none"))) {
                 return false;
             }
         }
