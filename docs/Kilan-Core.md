@@ -1,0 +1,586 @@
+# Kilan Core — Minimal Specification
+
+**Working draft · core v0.1 · 2026-12-22**
+
+This document defines the smallest useful subset of Kilan: enough to write a parser, a checker and an interpreter. The *Language Design Specification* describes the full design. Where the two differ in syntax, this document applies.
+
+Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or **Open**.
+
+## 1. Scope
+
+| Stage | Content |
+|---|---|
+| **Core (this document)** | `const`/`var`, `record`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
+| **Stage 2** | Capabilities: `using`, `with`; built-in `test` blocks |
+| **Later** | `own`, `resource`, `share`, language blocks, `spec`, object stores, concurrency, index syntax `a[i]`, compound assignment, default trait methods, `catch` for blocks |
+
+Until stage 2, `print` is an ordinary function without a capability. This is a temporary exception.
+
+## 2. Lexical rules
+
+**Names** consist of letters, digits and underscores; letters such as `ä` are allowed. The compiler enforces the spelling:
+
+- `snake_case`: functions, variables, parameters, fields, modules
+- `PascalCase`: types, traits, type parameters, enum variants
+
+A lowercase name in a pattern therefore always binds a variable, and an uppercase name always refers to a variant.
+
+**Separators.** Commas separate the elements of a list: fields, variants, parameters, arguments and literals. A trailing comma is allowed. Newlines separate statements, `match` arms and declarations. There are no semicolons.
+
+A newline does not end a statement if
+
+- the line ends with a comma, an opening bracket, `=`, `=>`, `->`, `?`, `:` or a binary operator, except `>`, which also ends type arguments, or
+- the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `raises`, `catches`, `catch` or `else`.
+
+**Literals.** `42`, `1_000`, `19.90`, `true`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\"`, `\\`, `\{` and `\}`.
+
+**Comments.** `//` to the end of the line.
+
+## 3. Values and bindings
+
+```kl
+const limit = 100
+var count: Int = 0
+count = count + 1
+```
+
+- `const` permits neither reassignment nor mutation. **Candidate:** this is deep and covers all nested fields and elements.
+- `var` permits both.
+- The type may be omitted if it follows from the value.
+- Assignment and argument passing behave like copies. Changing one variable never changes another.
+- `==` compares contents. Every type is `Equatable` unless it contains a function. Generic code states the bound: `T: Equatable`.
+- There is no null. Absence is `Option<T>`.
+
+Types known to the language: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
+
+`Option`, `Result`, `Vector`, `Set` and `Map` belong to the standard library. A prototype may implement them natively, but they get no special rules apart from the literals in §5.
+
+## 4. Records and enums
+
+```kl
+pub record Customer {
+    id: Int,
+    name: String,
+    is_active: Bool = true,
+}
+
+pub enum PaymentError {
+    CardExpired,
+    LimitExceeded(Decimal),
+}
+```
+
+- A field with a default value may be omitted when the record is created. All other fields are required.
+- Fields are as visible as their record. **Candidate:** a field marked `private` is visible only in its own module; other modules then cannot use the record literal and need a function.
+- Declaring or importing an enum brings its variants into scope. If two enums share a variant name, it is written `PaymentError.CardExpired`.
+
+A field of a `var` can be changed:
+
+```kl
+fn rename(customer: Customer, name: String) -> Customer {
+    var renamed = customer
+    renamed.name = name
+    return renamed
+}
+```
+
+## 5. Literals for records and collections
+
+The outermost record literal names its type. Nested record literals omit it, because the field or element type is known.
+
+```kl
+const order = Order {
+    id: 1,
+    customer: { id: 7, name: "Alice" },
+    lines: [
+        { product: "A", quantity: 2 },
+        { product: "B", quantity: 1 },
+    ],
+}
+```
+
+In the head of `if`, `while`, `for` and `match`, a record literal must be enclosed in parentheses.
+
+`[...]` creates any collection whose type implements `FromItems`. The expected type decides; without one it is a `Vector`. Entries written `key: value` are `Entry<K, V>` records.
+
+```kl
+const names = ["Alice", "Bob"]
+const ids: Set<Int> = [1, 2, 3]
+const ages: Map<String, Int> = ["Alice": 30, "Bob": 41]
+```
+
+```kl
+pub trait FromItems<T> {
+    fn from_items<E>(mut items: InputIterator<T, E>) -> Self raises E
+}
+```
+
+An empty literal needs an expected type. **Open:** behaviour for duplicate keys.
+
+## 6. Functions
+
+```kl
+pub fn total(self: Order) -> Int {
+    var sum = 0
+    for line in self.lines {
+        sum = sum + line.quantity
+    }
+    return sum
+}
+```
+
+- A value is returned only with `return`. A function without `->` returns nothing.
+- There is no overloading: a name denotes one function per module, or one per type if the function has `self`.
+- A function with `self` is called only as `order.total()`, all others only as `rename(customer, "Bob")`.
+- **Candidate:** outside of `trait` and `impl`, `self` states its type and the function must be in the module that declares that type.
+- Parameters are read-only. A `mut` parameter changes the caller's variable; the argument must be a `var`. The same variable cannot be passed to two `mut` parameters of one call.
+- All arguments of a call are evaluated before the changing access of a `mut` parameter begins. `sort_range(items, items.begin(), items.end())` is therefore valid.
+- `mut` works in place, without a hidden copy. If the function ends with an error, changes made so far remain. A function that needs all-or-nothing behaviour checks first, or works on its own copy and assigns it at the end.
+
+**Lambdas.** After `=>` stands an expression or a block. In a block, `return` ends the lambda.
+
+```kl
+const by_name = customers.iterator().map(c => c.name)
+const sum = numbers.iterator().fold(0, (a, b) => a + b)
+```
+
+**Candidate:** a lambda captures copies of outer variables and cannot change them.
+
+## 7. Expressions and statements
+
+One rule covers all constructs: **after `=>` stands an expression, inside `{ }` stand statements, and a block has no value.**
+
+```kl
+fn label(status: OrderStatus) -> String {
+    return match status {
+        Draft => "Draft"
+        Sent(date) => "Sent on {date}"
+        Cancelled => "Cancelled"
+    }
+}
+
+fn describe(count: Int) -> String {
+    const noun = count == 1 ? "item" : "items"
+    return "{count} {noun}"
+}
+```
+
+- `if` is a statement. `a ? b : c` chooses between two values. Nesting it requires parentheses.
+- `match` must cover all cases. As an expression, every arm yields a value or leaves with `return`, `raise`, `break` or `continue`. As a statement, arms may be blocks.
+- Conditions must be `Bool`.
+
+| Precedence, high to low | Operators |
+|---|---|
+| Call, member | `f(x)`, `a.b` |
+| Unary | `!`, `-` |
+| Multiplicative | `*`, `/`, `%` |
+| Additive | `+`, `-` |
+| Range | `..` |
+| Comparison, not chainable | `==`, `!=`, `<`, `<=`, `>`, `>=` |
+| Conjunction | `&&` |
+| Disjunction | <code>&#124;&#124;</code> |
+| Choice | `? :` |
+| Error handling | `catch`, `capture` |
+
+Operands are evaluated from left to right. `&&` and `||` stop as soon as the result is known.
+
+## 8. Loops, iterators and positions
+
+### 8.1 Loops
+
+There are two loops: `while` and `for`. `for` is defined entirely by single-pass iterators.
+
+```kl
+pub trait InputIterator<T, E> {
+    fn next(mut self) -> Option<T> raises E
+}
+
+pub trait Iterable<T, E> {
+    fn iterator(self) -> InputIterator<T, E>
+}
+```
+
+```kl
+for customer in customers {
+    print(customer.name)
+}
+```
+
+is equivalent to
+
+```kl
+var items = customers.iterator()
+while true {
+    match items.next() {
+        Some(customer) => { print(customer.name) }
+        None => { break }
+    }
+}
+```
+
+- An iterator is itself iterable.
+- Errors of `next` propagate like those of any call.
+- `0..10` creates a library value that yields 0 to 9.
+- `map`, `filter` and similar functions are lazy library functions. `collect()` builds the expected collection through `FromItems`.
+
+```kl
+const names: Set<String> = customers.iterator()
+    .filter(c => c.is_active)
+    .map(c => c.name)
+    .collect()
+```
+
+### 8.2 Positions
+
+Algorithms that revisit, reorder or search elements work with positions. The model follows the C++ iterator categories, but a position is a plain value and not a pointer: every access also names the container.
+
+| C++ | Kilan |
+|---|---|
+| `*it` | `items.at(position)` |
+| `++it`, `--it` | `items.after(position)`, `items.before(position)` |
+| `it + n`, `b - a` | `items.advance(position, n)`, `items.distance(a, b)` |
+| `*it = x` | `items.set(position, x)` |
+
+```kl
+pub trait Forward<T> {
+    type Position: Equatable
+
+    fn begin(self) -> Position
+    fn end(self) -> Position
+    fn after(self, position: Position) -> Position
+    fn at(self, position: Position) -> T
+}
+
+pub trait Bidirectional<T>: Forward<T> {
+    fn before(self, position: Position) -> Position
+}
+
+pub trait RandomAccess<T>: Bidirectional<T> {
+    fn advance(self, position: Position, steps: Int) -> Position
+    fn distance(self, first: Position, last: Position) -> Int
+}
+
+pub trait Writable<T>: Forward<T> {
+    fn set(mut self, position: Position, value: T)
+    fn swap(mut self, a: Position, b: Position)
+}
+```
+
+`end` is the position after the last element. A range is a pair of positions that includes the first and excludes the last.
+
+| Capability | Guarantee | Examples | Enables |
+|---|---|---|---|
+| `InputIterator` | One pass; may fail | CSV reader, database cursor | `map`, `filter`, `reduce` |
+| `Forward` | Several passes, positions can be kept | Singly linked list | `find`, `adjacent_find` |
+| `Bidirectional` | Also backwards | Doubly linked list | `reverse` |
+| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Array` | `sort`, fast binary search |
+| `Writable` | Elements can be replaced; combines with any row from `Forward` on | `Vector`, lists | In-place algorithms |
+
+Contract:
+
+- Each operation takes constant time, amortised for `after` and `before`.
+- `set` and `swap` keep all positions valid.
+- After insertion or removal, older positions are stale unless the container promises more. Using a stale position, or one from another container, yields some element or stops the program as a defect. It never accesses foreign memory.
+- `at(end)` and moving beyond either end are defects.
+- Position operations do not raise errors. Only `InputIterator` can fail.
+
+A container defines its position type:
+
+```kl
+impl<T> Bidirectional<T> for LinkedList<T> {
+    fn before(self, position: Position) -> Position {
+        return self.nodes.at(position).previous
+    }
+}
+
+impl<T> Forward<T> for LinkedList<T> {
+    type Position = NodeId
+
+    fn begin(self) -> Position { return self.first }
+    fn end(self) -> Position { return self.sentinel }
+    fn after(self, position: Position) -> Position { return self.nodes.at(position).next }
+    fn at(self, position: Position) -> T { return self.nodes.at(position).value }
+}
+```
+
+### 8.3 Algorithms
+
+Algorithms are library functions. Each requires only the capabilities it needs.
+
+```kl
+pub fn find<T: Equatable, R: Forward<T>>(items: R, target: T) -> Option<R.Position> {
+    var position = items.begin()
+    while position != items.end() {
+        if items.at(position) == target { return Some(position) }
+        position = items.after(position)
+    }
+    return None
+}
+
+pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(mut items: R) {
+    var left = items.begin()
+    var right = items.end()
+    while left != right {
+        right = items.before(right)
+        if left == right { return }
+        items.swap(left, right)
+        left = items.after(left)
+    }
+}
+
+pub fn lower_bound<T: Comparable, R: RandomAccess<T>>(items: R, target: T) -> R.Position {
+    var first = items.begin()
+    var count = items.distance(first, items.end())
+    while count > 0 {
+        const half = count / 2
+        const middle = items.advance(first, half)
+        if items.at(middle).compare(target) == Less {
+            first = items.after(middle)
+            count = count - half - 1
+        } else {
+            count = half
+        }
+    }
+    return first
+}
+
+pub fn sort<T: Comparable, R: RandomAccess<T> & Writable<T>>(mut items: R) {
+    sort_range(items, items.begin(), items.end())
+}
+```
+
+An interpreter can start with §8.1 and add positions afterwards.
+
+## 9. Traits and generics
+
+```kl
+pub trait Comparable {
+    fn compare(self, other: Self) -> Ordering
+}
+
+impl Comparable for Customer {
+    fn compare(self, other: Self) -> Ordering {
+        return self.name.compare(other.name)
+    }
+}
+
+pub fn maximum<T: Comparable>(a: T, b: T) -> T {
+    return a.compare(b) == Less ? b : a
+}
+```
+
+- Conformance is always declared with `impl`.
+- An `impl` must be in the module of the trait or of the type. At most one exists for each pair.
+- Several bounds are joined with `&`.
+- A trait can build on others: `trait Bidirectional<T>: Forward<T>`. A type that implements it must also implement those.
+- A trait can declare an associated type, which each `impl` defines: `type Position = Int`. For a type parameter `R` it is written `R.Position`.
+- A type argument is used where the caller or context chooses a type, an associated type where the implementing type determines it. `T` in `Forward<T>` stays an argument so that signatures can name the element type directly.
+- Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`.
+- **Candidate:** a trait used as a parameter or return type means "some type that implements it". Whether this is dispatched statically or dynamically is not observable.
+
+## 10. Errors
+
+### 10.1 Declaring and raising
+
+Any record or enum can be an error. `raises` lists a function's own errors.
+
+```kl
+pub fn load_config(path: Path) -> Config
+    raises IoError | ConfigError {
+
+    const text = read_file(path)
+    if text.is_empty() {
+        raise ConfigMissing
+    }
+    return parse_config(text)
+}
+```
+
+A call always yields the success value. If it fails, the error leaves the current function at that point. An error that is neither declared nor handled is a compile-time error. Calls carry no marker; `kilan api --uses` and IDE hints show the exits.
+
+### 10.2 Handling an expression
+
+`catch` applies to the whole expression on its left.
+
+```kl
+const text = read_file(path) catch error => ""
+
+const customer = repo.insert(input) catch error => raise to_customer_error(error)
+
+const config = read_file(path) catch {
+    NotFound => ""
+    error => raise ConfigUnreadable
+}
+```
+
+An arm yields a replacement value or leaves with `return`, `raise`, `break` or `continue`.
+
+There is no `catch` for blocks. To handle the errors of several statements together, put them into a function and handle its call.
+
+### 10.3 Rules
+
+- `name: Type` matches all errors of that type. `name` alone matches every remaining error.
+- **Candidate:** errors without a matching arm propagate.
+- Defects are not errors and cannot be caught.
+- `capture` turns the outcome into a value of type `Result<T, E>`:
+
+```kl
+const outcomes = paths.iterator().map(p => capture read_file(p))
+```
+
+### 10.4 Callbacks
+
+Errors of a callback pass through without a declaration. `catches` lists those that never reach the caller.
+
+```text
+errors seen by the caller = (callback errors - catches) + raises
+```
+
+```kl
+pub trait Cache {
+    fn update_all(mut self, change: fn(String) -> String)
+    fn load(self, read: fn() -> String) -> String raises LoadError catches DatabaseError
+    fn or_default(self, read: fn() -> String, fallback: String) -> String catches all
+    fn sort(mut self, compare: fn(String, String) -> Ordering raises none)
+}
+```
+
+- The compiler checks that an error named in `catches` cannot escape from any callback.
+- Without `raises`, a callback parameter accepts any errors. `raises IoError` allows at most that error, `raises none` allows none.
+- A callback that is stored instead of called must state its errors in its type. Lazy iterators do so:
+
+```kl
+pub fn map<T, U, E, F>(self: InputIterator<T, E>, f: fn(T) -> U raises F)
+    -> InputIterator<U, E | F> {
+    return MapIterator { source: self, f: f }
+}
+```
+
+## 11. Modules
+
+A file is a module. Its name follows from its path: `policies/creation/validation.kl` is `policies.creation.validation`.
+
+```kl
+import common.types { CustomerId, Money }
+import policies { Policy, create_policy }
+```
+
+Imports name each declaration. There is no `*` and no renaming. Everything is private to its file unless marked `pub`.
+
+**Candidate — visibility rules:**
+
+1. **Face.** From outside, a directory is visible only through the file with its own name: `policies/policies.kl` is the module `policies`. It may pass on names with `pub import`.
+2. **Reach.** A file may import whatever lies directly in one of its enclosing directories: neighbouring files, and neighbouring directories through their face.
+3. **Common.** Files in a `common` directory count as lying in the directory around it. They need no face.
+4. **Config.** Only the root module `main` may import from `config`.
+5. **No cycles.** Modules must not import each other in a circle. A file therefore cannot import the face of a directory that contains it if that face uses the file.
+
+Example: `claims/filing/filing.kl` may import `claims.common.claim`, `common.types` and `policies`, but not `policies.creation`.
+
+A program starts with `main` in `main.kl`. If it ends with an error, the exit code is not zero.
+
+## 12. Grammar
+
+Notation: `[x]` optional, `{x}` repeated, `|` alternative. `list(x)` stands for `[ x { "," x } [ "," ] ]`. `NL` is a newline that is significant according to §2. `lname` and `uname` are names starting with a lowercase or uppercase letter.
+
+```ebnf
+file        = { import NL } { declaration NL } ;
+import      = [ "pub" ] "import" lname { "." lname } "{" list(name) "}" ;
+name        = lname | uname ;
+
+declaration = [ "pub" ] ( record | enum | trait | function | binding ) | impl ;
+record      = "record" uname [ type_params ] "{" list(field) "}" ;
+field       = [ "private" ] lname ":" type [ "=" expr ] ;
+enum        = "enum" uname [ type_params ] "{" list(variant) "}" ;
+variant     = uname [ "(" list(type) ")" ] ;
+trait       = "trait" uname [ type_params ] [ ":" bounds ] "{" { trait_item NL } "}" ;
+trait_item  = signature | "type" uname [ ":" bounds ] ;
+impl        = "impl" [ type_params ] type "for" type "{" { impl_item NL } "}" ;
+impl_item   = function | "type" uname "=" type ;
+bounds      = type { "&" type } ;
+function    = signature block ;
+signature   = "fn" lname [ type_params ] "(" list(param) ")" [ "->" type ]
+              [ "raises" errors ] [ "catches" ( "all" | errors ) ] ;
+param       = [ "mut" ] ( "self" [ ":" type ] | lname ":" type ) ;
+
+type_params = "<" list(type_param) ">" ;
+type_param  = uname [ ":" bounds ] ;
+type        = uname [ type_args ] [ "." uname ] | function_type | "(" type ")" ;
+type_args   = "<" list(type_arg) ">" ;
+type_arg    = "none" | type { "|" type } ;
+function_type = "fn" "(" list(type) ")" [ "->" type ] [ "raises" ( "none" | errors ) ] ;
+errors      = type { "|" type } ;
+
+block       = "{" [ statement { NL statement } ] "}" ;
+statement   = binding | assignment | if | while | for | exit | expr ;
+binding     = ( "const" | "var" ) lname [ ":" type ] "=" expr ;
+assignment  = ( lname | "self" ) { "." lname } "=" expr ;
+if          = "if" head block [ "else" ( if | block ) ] ;
+while       = "while" head block ;
+for         = "for" lname "in" head block ;
+exit        = "return" [ expr ] | "raise" expr | "break" | "continue" ;
+
+expr        = lambda | match | "capture" choice | choice [ catch ] ;
+lambda      = ( lname | "(" list(lname) ")" ) "=>" body ;
+match       = "match" head "{" arm { NL arm } "}" ;
+catch       = "catch" ( lname "=>" body | "{" arm { NL arm } "}" ) ;
+arm         = pattern "=>" body ;
+body        = block | exit | expr ;
+pattern     = literal | lname [ ":" type ]
+            | uname [ "." uname ] [ "(" list(pattern) ")" ] ;
+
+choice      = or [ "?" or ":" or ] ;
+or          = and { "||" and } ;
+and         = compare { "&&" compare } ;
+compare     = range [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) range ] ;
+range       = sum [ ".." sum ] ;
+sum         = product { ( "+" | "-" ) product } ;
+product     = unary { ( "*" | "/" | "%" ) unary } ;
+unary       = { "!" | "-" } postfix ;
+postfix     = primary { "." ( lname | uname ) | [ type_args ] "(" list(expr) ")" } ;
+primary     = literal | lname | "self" | "(" expr ")" | list_literal
+            | uname [ type_args ] [ "{" list(init) "}" ] ;
+
+init        = lname ":" value ;
+list_literal = "[" list(value [ ":" value ]) "]" ;
+value       = "{" list(init) "}" | expr ;
+head        = expr ;
+literal     = integer | decimal | string | "true" | "false" ;
+```
+
+Rules the grammar does not express:
+
+1. In a `head`, a `{` after a type name starts the block, not a record literal. Inside brackets this restriction does not apply.
+2. After a function name, `<` starts type arguments if a matching `>` followed by `(` can be read as such. This is unambiguous because comparisons cannot be chained.
+3. After `=>`, a `{` always starts a block.
+4. `raises` belongs to the nearest function type. Parentheses change this.
+5. A pattern `name: Type` is allowed only in `catch`. An unused variable is written with a leading underscore, or `_` alone.
+
+## 13. First acceptance cases
+
+| ID | Program | Expected |
+|---|---|---|
+| C-01 | Assign to a field of a `const` | Compile error |
+| C-02 | Copy a record, change the copy | Original unchanged |
+| C-03 | Omit a required field in a literal | Compile error naming the field |
+| C-04 | `match` without one variant | Compile error naming the variant |
+| C-05 | Function with `->` that can end without `return` | Compile error |
+| C-06 | Undeclared error leaves a public function | Compile error naming call and error |
+| C-07 | `map` with a callback that cannot fail | No error at the caller |
+| C-08 | `catches X` although X can escape | Compile error |
+| C-09 | Collect the same iterator into `Vector` and `Set` | Decided by the expected type |
+| C-10 | Import past the face of a directory | Compile error naming the permitted module |
+| C-11 | Circular import | Compile error showing the circle |
+| C-12 | Call a `self` function without a dot | Compile error with the correct form |
+| C-13 | `reverse` on a container without `Bidirectional` | Compile error naming the missing trait |
+| C-14 | Use a position after removing elements | Some element or a defect, never foreign memory |
+| C-15 | Implement `Bidirectional` without `Forward` | Compile error |
+| C-16 | Function changes a `mut` parameter, then raises an error | Caller sees the change |
+| C-17 | Read a variable in other arguments while passing it as `mut` | Accepted; arguments see the old value |
+
+## 14. Open points
+
+1. Duplicate keys in map and set literals (§5)
+2. Precision and rounding of `Decimal` (§3)
+3. Compile-time constants: is a `const` at module level enough?
+4. Final name of `capture`

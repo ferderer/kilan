@@ -1,0 +1,768 @@
+package dev.kilan.syntax;
+
+import dev.kilan.syntax.Ast.*;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+/**
+ * Recursive descent parser with one method per grammar rule. Binary operators are parsed by binding strength.
+ * After an error the parser continues with the next statement, arm or declaration, so one run reports several errors.
+ */
+public final class Parser {
+
+    /** The tree lacks everything that could not be parsed. */
+    public record Result(File file, List<Diagnostic> diagnostics) {}
+
+    private static final Map<String, Integer> BINDING_STRENGTH = Map.ofEntries(
+        Map.entry("||", 1),
+        Map.entry("&&", 2),
+        Map.entry("==", 3), Map.entry("!=", 3), Map.entry("<", 3), Map.entry("<=", 3), Map.entry(">", 3), Map.entry(">=", 3),
+        Map.entry("..", 4),
+        Map.entry("+", 5), Map.entry("-", 5),
+        Map.entry("*", 6), Map.entry("/", 6), Map.entry("%", 6));
+
+    private static final int COMPARISON = 3;
+    private static final int RANGE = 4;
+
+    /** Words of other languages, with what Kilan uses instead. */
+    private static final Map<String, String> FOREIGN_WORDS = Map.ofEntries(
+        Map.entry("let", "use 'const' or 'var'"),
+        Map.entry("val", "use 'const'"),
+        Map.entry("struct", "use 'record'"),
+        Map.entry("class", "use 'record' and functions with 'self'"),
+        Map.entry("interface", "use 'trait'"),
+        Map.entry("func", "use 'fn'"),
+        Map.entry("function", "use 'fn'"),
+        Map.entry("def", "use 'fn'"),
+        Map.entry("switch", "use 'match'"),
+        Map.entry("do", "use 'while'"),
+        Map.entry("try", "put the statements into a function and use 'catch' on its call"),
+        Map.entry("throw", "use 'raise'"));
+
+    private static final class SyntaxError extends RuntimeException {
+        final transient Diagnostic diagnostic;
+
+        SyntaxError(Diagnostic diagnostic) {
+            super(diagnostic.message(), null, false, false);
+            this.diagnostic = diagnostic;
+        }
+    }
+
+    private final List<Token> tokens;
+    private final List<Diagnostic> diagnostics;
+    private int index = 0;
+
+    /** Set in the head of if, while, for and match, where '{' after a type name starts the block. */
+    private boolean inHead = false;
+
+    private Parser(List<Token> tokens, List<Diagnostic> diagnostics) {
+        this.tokens = tokens;
+        this.diagnostics = diagnostics;
+    }
+
+    public static Result parse(String source) {
+        List<Diagnostic> diagnostics = new ArrayList<>();
+        File file = new Parser(Lexer.tokenize(source, diagnostics), diagnostics).file();
+        diagnostics.sort((a, b) -> a.at().line() != b.at().line()
+            ? Integer.compare(a.at().line(), b.at().line())
+            : Integer.compare(a.at().column(), b.at().column()));
+        return new Result(file, List.copyOf(diagnostics));
+    }
+
+    // Declarations
+
+    private File file() {
+        Position at = here();
+        List<Import> imports = new ArrayList<>();
+        List<Declaration> declarations = new ArrayList<>();
+        sequence(null, () -> {
+            boolean exported = accept("pub");
+            if (at("import")) {
+                if (!declarations.isEmpty()) {
+                    throw error("imports must come before all declarations", "");
+                }
+                return imports.add(importNames(exported));
+            }
+            return declarations.add(declaration(exported));
+        });
+        return new File(at, List.copyOf(imports), List.copyOf(declarations));
+    }
+
+    private Import importNames(boolean exported) {
+        Position at = expect("import");
+        List<String> module = new ArrayList<>();
+        do {
+            module.add(name());
+        } while (accept("."));
+        expect("{");
+        return new Import(at, exported, List.copyOf(module), list("}", () -> at(TokenType.TYPE_NAME) ? typeName() : name()));
+    }
+
+    private Declaration declaration(boolean exported) {
+        rejectForeignWord();
+        Position at = here();
+        return switch (current().type() == TokenType.KEYWORD ? current().text() : "") {
+            case "record" -> {
+                next();
+                yield new RecordDeclaration(at, exported, typeName(), typeParameters(), braced(this::field));
+            }
+            case "enum" -> {
+                next();
+                yield new EnumDeclaration(at, exported, typeName(), typeParameters(), braced(this::variant));
+            }
+            case "trait" -> {
+                next();
+                yield new TraitDeclaration(at, exported, typeName(), typeParameters(), bounds(), body(this::traitItem));
+            }
+            case "impl" -> {
+                if (exported) {
+                    throw error("'impl' cannot be 'pub'", "it is visible wherever its trait and type are");
+                }
+                next();
+                List<TypeParameter> typeParameters = typeParameters();
+                Type trait = type();
+                expect("for");
+                yield new ImplDeclaration(at, typeParameters, trait, type(), body(this::implItem));
+            }
+            case "fn" -> function(exported);
+            case "const", "var" -> new ValueDeclaration(at, exported, binding());
+            default -> throw error("expected a declaration, found " + current().describe(), "");
+        };
+    }
+
+    private Field field() {
+        Position at = here();
+        boolean hidden = accept("private");
+        String name = name();
+        expect(":");
+        return new Field(at, hidden, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
+    }
+
+    private Variant variant() {
+        return new Variant(here(), typeName(), accept("(") ? list(")", this::type) : List.of());
+    }
+
+    private TraitItem traitItem() {
+        Position at = here();
+        return accept("type") ? new AssociatedType(at, typeName(), bounds()) : signature();
+    }
+
+    private ImplItem implItem() {
+        Position at = here();
+        if (!accept("type")) {
+            return function(false);
+        }
+        String name = typeName();
+        expect("=");
+        return new TypeDefinition(at, name, type());
+    }
+
+    private FunctionDeclaration function(boolean exported) {
+        return new FunctionDeclaration(here(), exported, signature(), block());
+    }
+
+    private Signature signature() {
+        Position at = expect("fn");
+        String name = name();
+        List<TypeParameter> typeParameters = typeParameters();
+        expect("(");
+        List<Parameter> parameters = list(")", this::parameter);
+        Optional<Type> result = result();
+        List<Type> raises = accept("raises") ? errors() : List.of();
+        boolean catches = accept("catches");
+        boolean catchesAll = catches && acceptName("all");
+        return new Signature(at, name, typeParameters, parameters, result, raises, catchesAll, catches && !catchesAll ? errors() : List.of());
+    }
+
+    private Parameter parameter() {
+        Position at = here();
+        boolean mutable = accept("mut");
+        if (accept("self")) {
+            return new Parameter(at, mutable, "self", accept(":") ? Optional.of(type()) : Optional.empty());
+        }
+        String name = name();
+        expect(":");
+        return new Parameter(at, mutable, name, Optional.of(type()));
+    }
+
+    private List<TypeParameter> typeParameters() {
+        return accept("<") ? list(">", () -> new TypeParameter(here(), typeName(), bounds())) : List.of();
+    }
+
+    private List<Type> bounds() {
+        return accept(":") ? separated("&") : List.of();
+    }
+
+    // Types
+
+    private Type type() {
+        Position at = here();
+        if (accept("(")) {
+            Type type = type();
+            expect(")");
+            return type;
+        }
+        if (accept("fn")) {
+            expect("(");
+            List<Type> parameters = list(")", this::type);
+            Optional<Type> result = result();
+            Optional<List<Type>> raises = accept("raises") ? Optional.of(acceptName("none") ? List.of() : errors()) : Optional.empty();
+            return new FunctionType(at, parameters, result, raises);
+        }
+        if (at(TokenType.NAME)) {
+            throw error("expected a type, found " + current().describe(), "type names start with an uppercase letter");
+        }
+        return new NamedType(at, typeName(), typeArguments(), accept(".") ? Optional.of(typeName()) : Optional.empty());
+    }
+
+    private Optional<Type> result() {
+        return accept("->") ? Optional.of(type()) : Optional.empty();
+    }
+
+    private List<Type> typeArguments() {
+        return accept("<") ? list(">", this::typeArgument) : List.of();
+    }
+
+    private Type typeArgument() {
+        Position at = here();
+        if (acceptName("none")) {
+            return new ErrorSet(at, List.of());
+        }
+        List<Type> types = errors();
+        return types.size() == 1 ? types.getFirst() : new ErrorSet(at, types);
+    }
+
+    private List<Type> errors() {
+        return separated("|");
+    }
+
+    private List<Type> separated(String separator) {
+        List<Type> types = new ArrayList<>();
+        do {
+            types.add(type());
+        } while (accept(separator));
+        return List.copyOf(types);
+    }
+
+    // Statements
+
+    private Block block() {
+        return new Block(here(), body(this::statement));
+    }
+
+    private Statement statement() {
+        rejectForeignWord();
+        Position at = here();
+        return switch (current().type() == TokenType.KEYWORD ? current().text() : "") {
+            case "const", "var" -> binding();
+            case "if" -> ifElse();
+            case "while" -> {
+                next();
+                yield new While(at, head(), block());
+            }
+            case "for" -> {
+                next();
+                String name = name();
+                expect("in");
+                yield new For(at, name, head(), block());
+            }
+            case "return" -> {
+                next();
+                yield new Return(at, at(TokenType.NEWLINE) || at("}") ? Optional.empty() : Optional.of(expression()));
+            }
+            case "raise" -> {
+                next();
+                yield new Raise(at, expression());
+            }
+            case "break" -> {
+                next();
+                yield new Break(at);
+            }
+            case "continue" -> {
+                next();
+                yield new Continue(at);
+            }
+            default -> {
+                Expression expression = expression();
+                yield accept("=") ? new Assignment(at, path(expression), expression()) : new ExpressionStatement(at, expression);
+            }
+        };
+    }
+
+    private Binding binding() {
+        Position at = here();
+        boolean mutable = next().text().equals("var");
+        String name = name();
+        Optional<Type> type = accept(":") ? Optional.of(type()) : Optional.empty();
+        expect("=");
+        return new Binding(at, mutable, name, type, expression());
+    }
+
+    private If ifElse() {
+        Position at = expect("if");
+        Expression condition = head();
+        Block then = block();
+        return new If(at, condition, then, accept("else") ? Optional.of(at("if") ? ifElse() : block()) : Optional.empty());
+    }
+
+    private List<String> path(Expression target) {
+        return switch (target) {
+            case Name name -> List.of(name.name());
+            case Member member -> {
+                List<String> path = new ArrayList<>(path(member.target()));
+                path.add(member.name());
+                yield List.copyOf(path);
+            }
+            default -> throw new SyntaxError(new Diagnostic(target.at(), "only variables and their fields can be assigned", ""));
+        };
+    }
+
+    /** What follows '=>': a block, an exit or an expression. */
+    private Statement arrowBody() {
+        expect("=>");
+        if (at("{")) {
+            return block();
+        }
+        if (at("return") || at("raise") || at("break") || at("continue")) {
+            return statement();
+        }
+        return new ExpressionStatement(here(), expression());
+    }
+
+    // Expressions
+
+    private Expression head() {
+        boolean outer = inHead;
+        inHead = true;
+        Expression expression = expression();
+        inHead = outer;
+        if (at("=")) {
+            throw error("an assignment is not a condition", "use '==' to compare");
+        }
+        return expression;
+    }
+
+    private Expression expression() {
+        Position at = here();
+        if (atLambda()) {
+            List<String> parameters = accept("(") ? list(")", this::name) : List.of(name());
+            return new Lambda(at, parameters, arrowBody());
+        }
+        if (accept("match")) {
+            return new Match(at, head(), body(() -> arm(false)));
+        }
+        if (accept("capture")) {
+            return new Capture(at, choice());
+        }
+        Expression expression = choice();
+        if (!accept("catch")) {
+            return expression;
+        }
+        if (at("{")) {
+            return new Catch(at, expression, body(() -> arm(true)));
+        }
+        Position armAt = here();
+        return new Catch(at, expression, List.of(new Arm(armAt, new VariablePattern(armAt, name(), Optional.empty()), arrowBody())));
+    }
+
+    private Expression choice() {
+        Expression condition = binary(1);
+        if (!accept("?")) {
+            return condition;
+        }
+        Expression then = choicePart();
+        expect(":");
+        return new Choice(condition.at(), condition, then, choicePart());
+    }
+
+    private Expression choicePart() {
+        Expression expression = binary(1);
+        if (at("?")) {
+            throw error("a nested '? :' needs parentheses", "or use 'match'");
+        }
+        return expression;
+    }
+
+    private Expression binary(int minimum) {
+        Expression left = unary();
+        String previous = "";
+        while (true) {
+            int strength = current().type() == TokenType.SYMBOL ? BINDING_STRENGTH.getOrDefault(current().text(), 0) : 0;
+            if (strength < minimum) {
+                return left;
+            }
+            if ((strength == COMPARISON || strength == RANGE) && BINDING_STRENGTH.getOrDefault(previous, 0) == strength) {
+                throw error("'" + previous + "' and '" + current().text() + "' cannot be chained", strength == COMPARISON ? "join comparisons with '&&'" : "");
+            }
+            previous = next().text();
+            left = new Binary(left.at(), previous, left, binary(strength + 1));
+        }
+    }
+
+    private Expression unary() {
+        Position at = here();
+        if (at("!") || at("-")) {
+            return new Unary(at, next().text(), unary());
+        }
+        return postfix();
+    }
+
+    private Expression postfix() {
+        Expression expression = primary();
+        while (true) {
+            Position at = expression.at();
+            if (accept(".")) {
+                expression = new Member(at, expression, at(TokenType.TYPE_NAME) ? typeName() : name());
+            } else if (at("(") || atTypeArguments()) {
+                List<Type> typeArguments = typeArguments();
+                expect("(");
+                expression = new Call(at, expression, typeArguments, list(")", this::expression));
+            } else {
+                return expression;
+            }
+        }
+    }
+
+    private Expression primary() {
+        Token token = current();
+        Position at = token.at();
+        return switch (token.type()) {
+            case INTEGER, DECIMAL, STRING, STRING_START -> literal();
+            case NAME -> new Name(at, next().text());
+            case TYPE_NAME -> {
+                String name = next().text();
+                List<Type> arguments = typeArguments();
+                yield at("{") && !inHead
+                    ? new RecordLiteral(at, Optional.of(new NamedType(at, name, arguments, Optional.empty())), fieldValues())
+                    : new TypeName(at, name, arguments);
+            }
+            case KEYWORD, SYMBOL -> switch (token.text()) {
+                case "true", "false" -> literal();
+                case "self" -> new Name(at, next().text());
+                case "(" -> {
+                    next();
+                    Expression expression = bracketed(this::expression);
+                    expect(")");
+                    yield expression;
+                }
+                case "[" -> {
+                    next();
+                    yield new ListLiteral(at, list("]", this::item));
+                }
+                case "if" -> throw error("'if' has no value", "use 'a ? b : c' or 'match'");
+                case "{" -> throw error("a record literal needs its type here", "write 'Customer { ... }'");
+                default -> throw error("expected an expression, found " + token.describe(), "");
+            };
+            default -> throw error("expected an expression, found " + token.describe(), "");
+        };
+    }
+
+    private Expression literal() {
+        Token token = next();
+        Position at = token.at();
+        return switch (token.type()) {
+            case INTEGER -> {
+                try {
+                    yield new IntegerLiteral(at, Long.parseLong(token.text().replace("_", "")));
+                } catch (NumberFormatException e) {
+                    throw new SyntaxError(new Diagnostic(at, "the number is too large for 'Int'", ""));
+                }
+            }
+            case DECIMAL -> new DecimalLiteral(at, new BigDecimal(token.text().replace("_", "")));
+            case STRING -> new StringLiteral(at, unescape(token.text().substring(1, token.text().length() - 1), at));
+            case STRING_START -> string(at);
+            default -> new BooleanLiteral(at, token.text().equals("true"));
+        };
+    }
+
+    private Expression string(Position at) {
+        List<Expression> parts = new ArrayList<>();
+        while (!at(TokenType.STRING_END)) {
+            Token token = next();
+            if (token.type() == TokenType.TEXT) {
+                parts.add(new StringLiteral(token.at(), unescape(token.text(), token.at())));
+            } else {
+                parts.add(bracketed(this::expression));
+                if (!at(TokenType.EXPRESSION_END)) {
+                    throw error("expected '}' after the expression in the string, found " + current().describe(), "");
+                }
+                next();
+            }
+        }
+        next();
+        if (parts.isEmpty()) {
+            return new StringLiteral(at, "");
+        }
+        return parts.size() == 1 && parts.getFirst() instanceof StringLiteral text ? new StringLiteral(at, text.value()) : new Interpolation(at, List.copyOf(parts));
+    }
+
+    private String unescape(String text, Position at) {
+        StringBuilder result = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\\') {
+                char escaped = text.charAt(++i);
+                switch (escaped) {
+                    case 'n' -> result.append('\n');
+                    case 't' -> result.append('\t');
+                    case '"', '\\', '{', '}' -> result.append(escaped);
+                    default -> diagnostics.add(new Diagnostic(at, "unknown escape '\\" + escaped + "'", "allowed are \\n \\t \\\" \\\\ \\{ \\}"));
+                }
+            } else {
+                result.append(c);
+            }
+        }
+        return result.toString();
+    }
+
+    private List<FieldValue> fieldValues() {
+        return braced(() -> {
+            Position at = here();
+            String name = name();
+            expect(":");
+            return new FieldValue(at, name, value());
+        });
+    }
+
+    private Item item() {
+        Position at = here();
+        Expression first = value();
+        return accept(":") ? new Item(at, Optional.of(first), value()) : new Item(at, Optional.empty(), first);
+    }
+
+    /** A value inside a literal: here a record literal may omit its type. */
+    private Expression value() {
+        Position at = here();
+        return at("{") ? new RecordLiteral(at, Optional.empty(), fieldValues()) : expression();
+    }
+
+    private Arm arm(boolean inCatch) {
+        return new Arm(here(), pattern(inCatch), arrowBody());
+    }
+
+    private Pattern pattern(boolean inCatch) {
+        Position at = here();
+        if (at(TokenType.NAME)) {
+            String name = name();
+            if (at(":") && !inCatch) {
+                throw error("a type in a pattern is allowed only in 'catch'", "");
+            }
+            return new VariablePattern(at, name, accept(":") ? Optional.of(type()) : Optional.empty());
+        }
+        if (at(TokenType.TYPE_NAME)) {
+            String first = typeName();
+            Optional<String> enumName = accept(".") ? Optional.of(first) : Optional.empty();
+            String name = enumName.isPresent() ? typeName() : first;
+            return new VariantPattern(at, enumName, name, accept("(") ? list(")", () -> pattern(false)) : List.of());
+        }
+        if (at(TokenType.INTEGER) || at(TokenType.DECIMAL) || at(TokenType.STRING_START) || at("true") || at("false")) {
+            Expression literal = literal();
+            if (literal instanceof Interpolation) {
+                throw new SyntaxError(new Diagnostic(at, "a pattern cannot contain expressions", ""));
+            }
+            return new LiteralPattern(at, literal);
+        }
+        throw error("expected a pattern, found " + current().describe(), "");
+    }
+
+    // Lookahead
+
+    /** {@code x =>} or {@code (a, b) =>} */
+    private boolean atLambda() {
+        if (at(TokenType.NAME)) {
+            return tokens.get(index + 1).is("=>");
+        }
+        if (!at("(")) {
+            return false;
+        }
+        int i = index + 1;
+        while (tokens.get(i).type() == TokenType.NAME || tokens.get(i).is(",")) {
+            i++;
+        }
+        return tokens.get(i).is(")") && tokens.get(i + 1).is("=>");
+    }
+
+    /** '<' starts type arguments if only types follow up to the matching '>' and then '('. */
+    private boolean atTypeArguments() {
+        if (!at("<")) {
+            return false;
+        }
+        int depth = 0;
+        for (int i = index; ; i++) {
+            Token token = tokens.get(i);
+            if (token.is("<")) {
+                depth++;
+            } else if (token.is(">")) {
+                if (--depth == 0) {
+                    return tokens.get(i + 1).is("(");
+                }
+            } else if (token.type() != TokenType.TYPE_NAME && !token.is(",") && !token.is("|") && !token.is(".") && !token.is("(") && !token.is(")")
+                    && !token.is("fn") && !token.is("->") && !token.is("raises") && !(token.type() == TokenType.NAME && token.text().equals("none"))) {
+                return false;
+            }
+        }
+    }
+
+    // Lists and recovery
+
+    /** Items in braces, separated by commas. */
+    private <T> List<T> braced(Supplier<T> item) {
+        expect("{");
+        return list("}", item);
+    }
+
+    /** Items separated by commas, up to and including the closing bracket. */
+    private <T> List<T> list(String end, Supplier<T> item) {
+        return bracketed(() -> {
+            List<T> items = new ArrayList<>();
+            while (!at(end)) {
+                items.add(item.get());
+                if (!accept(",") && !at(end)) {
+                    throw error("expected ',' or '" + end + "', found " + current().describe(), "");
+                }
+            }
+            next();
+            return List.copyOf(items);
+        });
+    }
+
+    /** Inside brackets the restriction for heads does not apply. */
+    private <T> T bracketed(Supplier<T> content) {
+        boolean outer = inHead;
+        inHead = false;
+        T result = content.get();
+        inHead = outer;
+        return result;
+    }
+
+    /** Items in braces, separated by line breaks. */
+    private <T> List<T> body(Supplier<T> item) {
+        expect("{");
+        List<T> items = bracketed(() -> sequence("}", item));
+        expect("}");
+        return items;
+    }
+
+    /** Items separated by line breaks, up to the end. An error skips only the item that contains it. */
+    private <T> List<T> sequence(String end, Supplier<T> item) {
+        List<T> items = new ArrayList<>();
+        while (!at(TokenType.END) && !(end != null && at(end))) {
+            int start = index;
+            try {
+                items.add(item.get());
+                if (at(TokenType.NEWLINE)) {
+                    next();
+                } else if (!at(TokenType.END) && !(end != null && at(end))) {
+                    throw error("expected a new line, found " + current().describe(), "");
+                }
+            } catch (SyntaxError e) {
+                report(e.diagnostic);
+                inHead = false;
+                skip(start, end);
+            }
+        }
+        return List.copyOf(items);
+    }
+
+    /** One message per place: an error at the end of the file would otherwise be repeated on every level. */
+    private void report(Diagnostic diagnostic) {
+        if (diagnostics.stream().noneMatch(d -> d.at().equals(diagnostic.at()))) {
+            diagnostics.add(diagnostic);
+        }
+    }
+
+    /** Goes to the end of the item that began at start: the next line break outside of its braces. */
+    private void skip(int start, String end) {
+        int failed = index;
+        int depth = 0;
+        for (index = start; !at(TokenType.END); index++) {
+            if (at("{")) {
+                depth++;
+            } else if (at("}")) {
+                if (depth == 0 && end != null) {
+                    return;
+                }
+                depth = Math.max(0, depth - 1);
+            } else if (at(TokenType.NEWLINE) && depth == 0 && index >= failed) {
+                index++;
+                return;
+            }
+        }
+    }
+
+    private void rejectForeignWord() {
+        TokenType following = at(TokenType.END) ? TokenType.END : tokens.get(index + 1).type();
+        if (at(TokenType.NAME) && FOREIGN_WORDS.containsKey(current().text())
+                && (following == TokenType.NAME || following == TokenType.TYPE_NAME || tokens.get(index + 1).is("{"))) {
+            throw error("'" + current().text() + "' does not exist in Kilan", FOREIGN_WORDS.get(current().text()));
+        }
+    }
+
+    // Tokens
+
+    private Token current() {
+        return tokens.get(index);
+    }
+
+    private Position here() {
+        return current().at();
+    }
+
+    private Token next() {
+        return tokens.get(index++);
+    }
+
+    private boolean at(String text) {
+        return current().is(text);
+    }
+
+    private boolean at(TokenType type) {
+        return current().type() == type;
+    }
+
+    private boolean accept(String text) {
+        if (!at(text)) {
+            return false;
+        }
+        index++;
+        return true;
+    }
+
+    /** Words that have a meaning only in one place, such as {@code none}. */
+    private boolean acceptName(String text) {
+        if (!at(TokenType.NAME) || !current().text().equals(text)) {
+            return false;
+        }
+        index++;
+        return true;
+    }
+
+    private Position expect(String text) {
+        if (!at(text)) {
+            throw error("expected '" + text + "', found " + current().describe(), "");
+        }
+        return next().at();
+    }
+
+    private String name() {
+        if (!at(TokenType.NAME)) {
+            throw error("expected a name, found " + current().describe(), at(TokenType.TYPE_NAME) ? "names start with a lowercase letter" : "");
+        }
+        return next().text();
+    }
+
+    private String typeName() {
+        if (!at(TokenType.TYPE_NAME)) {
+            throw error("expected a type or variant name, found " + current().describe(), at(TokenType.NAME) ? "it starts with an uppercase letter" : "");
+        }
+        return next().text();
+    }
+
+    private SyntaxError error(String message, String hint) {
+        return new SyntaxError(new Diagnostic(here(), message, hint));
+    }
+}

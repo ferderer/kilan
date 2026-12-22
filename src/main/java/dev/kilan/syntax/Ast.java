@@ -1,0 +1,156 @@
+package dev.kilan.syntax;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+
+/** The syntax tree. Names and structure follow the grammar in docs/Kilan-Core.md. */
+public sealed interface Ast {
+
+    Position at();
+
+    record File(Position at, List<Import> imports, List<Declaration> declarations) implements Ast {}
+
+    record Import(Position at, boolean exported, List<String> module, List<String> names) implements Ast {}
+
+    // Declarations
+
+    sealed interface Declaration extends Ast {}
+
+    record RecordDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Field> fields) implements Declaration {}
+
+    record Field(Position at, boolean hidden, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
+
+    record EnumDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Variant> variants) implements Declaration {}
+
+    record Variant(Position at, String name, List<Type> payload) implements Ast {}
+
+    record TraitDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Type> bases,
+        List<TraitItem> items) implements Declaration {}
+
+    sealed interface TraitItem extends Ast {}
+
+    record AssociatedType(Position at, String name, List<Type> bounds) implements TraitItem {}
+
+    record ImplDeclaration(Position at, List<TypeParameter> typeParameters, Type trait, Type target, List<ImplItem> items) implements Declaration {}
+
+    sealed interface ImplItem extends Ast {}
+
+    record TypeDefinition(Position at, String name, Type type) implements ImplItem {}
+
+    record FunctionDeclaration(Position at, boolean exported, Signature signature, Block body) implements Declaration, ImplItem {}
+
+    record ValueDeclaration(Position at, boolean exported, Binding binding) implements Declaration {}
+
+    /** {@code catches} is empty for {@code catches all}. */
+    record Signature(Position at, String name, List<TypeParameter> typeParameters, List<Parameter> parameters, Optional<Type> result,
+        List<Type> raises, boolean catchesAll, List<Type> catches) implements TraitItem {}
+
+    /** The receiver is called {@code self}; only its type may be missing. */
+    record Parameter(Position at, boolean mutable, String name, Optional<Type> type) implements Ast {}
+
+    record TypeParameter(Position at, String name, List<Type> bounds) implements Ast {}
+
+    // Types
+
+    sealed interface Type extends Ast {}
+
+    /** {@code R.Position} has the member {@code Position}. */
+    record NamedType(Position at, String name, List<Type> arguments, Optional<String> member) implements Type {}
+
+    /** Without {@code raises} any error is allowed; an empty list stands for {@code raises none}. */
+    record FunctionType(Position at, List<Type> parameters, Optional<Type> result, Optional<List<Type>> raises) implements Type {}
+
+    /** A set of errors as type argument; empty for {@code none}. */
+    record ErrorSet(Position at, List<Type> errors) implements Type {}
+
+    // Statements
+
+    sealed interface Statement extends Ast {}
+
+    record Block(Position at, List<Statement> statements) implements Statement {}
+
+    record Binding(Position at, boolean mutable, String name, Optional<Type> type, Expression value) implements Statement {}
+
+    /** The target {@code order.customer.name} is a path of names. */
+    record Assignment(Position at, List<String> target, Expression value) implements Statement {}
+
+    /** {@code otherwise} is a block or another {@code if}. */
+    record If(Position at, Expression condition, Block then, Optional<Statement> otherwise) implements Statement {}
+
+    record While(Position at, Expression condition, Block body) implements Statement {}
+
+    record For(Position at, String name, Expression items, Block body) implements Statement {}
+
+    record Return(Position at, Optional<Expression> value) implements Statement {}
+
+    record Raise(Position at, Expression error) implements Statement {}
+
+    record Break(Position at) implements Statement {}
+
+    record Continue(Position at) implements Statement {}
+
+    record ExpressionStatement(Position at, Expression expression) implements Statement {}
+
+    // Expressions
+
+    sealed interface Expression extends Ast {}
+
+    record IntegerLiteral(Position at, long value) implements Expression {}
+
+    record DecimalLiteral(Position at, BigDecimal value) implements Expression {}
+
+    record BooleanLiteral(Position at, boolean value) implements Expression {}
+
+    record StringLiteral(Position at, String value) implements Expression {}
+
+    /** A string with expressions; static parts are string literals. */
+    record Interpolation(Position at, List<Expression> parts) implements Expression {}
+
+    /** {@code type} is missing in a nested literal. */
+    record RecordLiteral(Position at, Optional<NamedType> type, List<FieldValue> fields) implements Expression {}
+
+    record FieldValue(Position at, String name, Expression value) implements Ast {}
+
+    record ListLiteral(Position at, List<Item> items) implements Expression {}
+
+    record Item(Position at, Optional<Expression> key, Expression value) implements Ast {}
+
+    /** A variable, a function or {@code self}. */
+    record Name(Position at, String name) implements Expression {}
+
+    /** A variant or a type, as in {@code Draft} or {@code PaymentError.CardExpired}. */
+    record TypeName(Position at, String name, List<Type> arguments) implements Expression {}
+
+    record Member(Position at, Expression target, String name) implements Expression {}
+
+    record Call(Position at, Expression target, List<Type> typeArguments, List<Expression> arguments) implements Expression {}
+
+    record Unary(Position at, String operator, Expression operand) implements Expression {}
+
+    record Binary(Position at, String operator, Expression left, Expression right) implements Expression {}
+
+    record Choice(Position at, Expression condition, Expression then, Expression otherwise) implements Expression {}
+
+    record Lambda(Position at, List<String> parameters, Statement body) implements Expression {}
+
+    record Match(Position at, Expression subject, List<Arm> arms) implements Expression {}
+
+    record Catch(Position at, Expression expression, List<Arm> arms) implements Expression {}
+
+    record Capture(Position at, Expression expression) implements Expression {}
+
+    /** The body is a block, an exit such as {@code return}, or an expression statement that yields the value. */
+    record Arm(Position at, Pattern pattern, Statement body) implements Ast {}
+
+    // Patterns
+
+    sealed interface Pattern extends Ast {}
+
+    record LiteralPattern(Position at, Expression literal) implements Pattern {}
+
+    /** Matches everything, or in {@code catch} every error of the type. */
+    record VariablePattern(Position at, String name, Optional<Type> type) implements Pattern {}
+
+    record VariantPattern(Position at, Optional<String> enumName, String name, List<Pattern> payload) implements Pattern {}
+}
