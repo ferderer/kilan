@@ -30,7 +30,7 @@ A lowercase name in a pattern therefore always binds a variable, and an uppercas
 A newline does not end a statement if
 
 - the line ends with a comma, an opening bracket, `=`, `=>`, `->`, `?`, `:` or a binary operator, except `>`, which also ends type arguments, or
-- the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `raises`, `catches`, `catch` or `else`.
+- the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `raises`, `catch` or `else`.
 
 **Literals.** `42`, `1_000`, `19.90`, `true`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\"`, `\\`, `\{` and `\}`.
 
@@ -55,7 +55,7 @@ Types known to the language: `Bool`, `Int` (64-bit signed), `Decimal`, `String`.
 
 `Option`, `Result`, `Vector`, `Set` and `Map` belong to the standard library. A prototype may implement them natively, but they get no special rules apart from the literals in §5.
 
-## 4. Records and enums
+## 4. Records, enums and unions
 
 ```kl
 pub record Customer {
@@ -72,6 +72,7 @@ pub enum PaymentError {
 
 - A field with a default value may be omitted when the record is created. All other fields are required.
 - Fields are as visible as their record. **Candidate:** a field marked `private` is visible only in its own module; other modules then cannot use the record literal and need a function.
+- A variant may carry values, given by their types: `LimitExceeded(Decimal)`. They are read with `match`.
 - Declaring or importing an enum brings its variants into scope. If two enums share a variant name, it is written `PaymentError.CardExpired`.
 
 A field of a `var` can be changed:
@@ -83,6 +84,40 @@ fn rename(customer: Customer, name: String) -> Customer {
     return renamed
 }
 ```
+
+**Constants per variant.** An enum can declare fields whose values are fixed for each variant:
+
+```kl
+pub enum HttpStatus(code: Int, reason: String) {
+    Ok(200, "OK"),
+    NotFound(404, "Not Found"),
+}
+
+fn status_line(status: HttpStatus) -> String {
+    return "{status.code} {status.reason}"
+}
+```
+
+- Every variant gives a value for every field, in the declared order. Values are constants; calculations belong into functions.
+- The fields can be read from any value of the enum, without `match`, and cannot be changed.
+- An enum has either constants or variants that carry values, not both. The parentheses after the enum name decide which.
+
+**Unions.** `A | B` is a type whose values are values of `A` or of `B`.
+
+```kl
+fn format(value: Int | String) -> String {
+    return match value {
+        number: Int => "#{number}"
+        text: String => text
+    }
+}
+```
+
+- A union is a set: order and repetition do not matter. A value of a smaller union fits wherever a larger one is expected.
+- A pattern `name: Type` selects the values of one type. Variants of enums in the union can be matched directly. The type must be concrete, not a type parameter.
+- Traits cannot be members, because a value could then belong to several members.
+- The compiler forms unions by itself only from error sets. `[1, "a"]` needs an expected type such as `Vector<Int | String>`.
+- An enum is preferred if the alternatives belong together or need names. A union combines types that exist anyway.
 
 ## 5. Literals for records and collections
 
@@ -382,7 +417,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 
 ### 10.1 Declaring and raising
 
-Any record or enum can be an error. `raises` lists a function's own errors.
+Errors are values of enums. `raises` names every error that can reach the caller; a function without it cannot fail.
 
 ```kl
 pub fn load_config(path: Path) -> Config
@@ -419,7 +454,7 @@ There is no `catch` for blocks. To handle the errors of several statements toget
 
 ### 10.3 Rules
 
-- `name: Type` matches all errors of that type. `name` alone matches every remaining error.
+- `name: Type` matches all errors of that type. `name` alone matches every remaining error; its type is the union of these errors.
 - **Candidate:** errors without a matching arm propagate.
 - Defects are not errors and cannot be caught.
 - `capture` turns the outcome into a value of type `Result<T, E>`:
@@ -430,31 +465,62 @@ const outcomes = paths.iterator().map(p => capture read_file(p))
 
 ### 10.4 Callbacks
 
-Errors of a callback pass through without a declaration. `catches` lists those that never reach the caller.
-
-```text
-errors seen by the caller = (callback errors - catches) + raises
-```
-
-```kl
-pub trait Cache {
-    fn update_all(mut self, change: fn(String) -> String)
-    fn load(self, read: fn() -> String) -> String raises LoadError catches DatabaseError
-    fn or_default(self, read: fn() -> String, fallback: String) -> String catches all
-    fn sort(mut self, compare: fn(String, String) -> Ordering raises none)
-}
-```
-
-- The compiler checks that an error named in `catches` cannot escape from any callback.
-- Without `raises`, a callback parameter accepts any errors. `raises IoError` allows at most that error, `raises none` allows none.
-- A callback that is stored instead of called must state its errors in its type. Lazy iterators do so:
+The type of a callback names its errors like any signature. A type parameter stands for errors that the function does not know:
 
 ```kl
 pub fn map<T, U, E, F>(self: InputIterator<T, E>, f: fn(T) -> U raises F)
     -> InputIterator<U, E | F> {
     return MapIterator { source: self, f: f }
 }
+
+pub fn retry<T, E>(attempts: Int, action: fn() -> T raises E) -> T raises E {
+    for _ in 1..attempts {
+        const outcome = capture action()
+        match outcome {
+            Ok(value) => { return value }
+            Err(_) => {}
+        }
+    }
+    return action()
+}
 ```
+
+`E` is an ordinary type parameter. The compiler infers it from the `raises` of the argument; it is `none` if the argument cannot fail. At the call nothing is written: `retry(3, () => read_file(path))` can fail with `IoError`.
+
+| Behaviour | Callback | Function |
+|---|---|---|
+| Pass on | `raises E` | `raises E` |
+| Add own errors | `raises E` | <code>raises E &#124; LoadError</code> |
+| Handle all | `raises E` | nothing |
+| Replace all | `raises E` | `raises LoadError` |
+| Replace some | <code>raises DatabaseError &#124; E</code> | <code>raises LoadError &#124; E</code> |
+
+- In the last row, `E` is the remainder without `DatabaseError`. A callback can therefore have only one type parameter in its `raises`.
+- A callback without `raises` cannot fail. This also holds for stored callbacks.
+- `E` may only be replaced by enums or unions of enums if it stands after `raises`.
+
+A component that stores callbacks is a boundary. It turns errors into something else instead of passing them on, so its signature stays independent of the application:
+
+```kl
+pub record Route {
+    path: String,
+    handle: fn(Request) -> Response,
+}
+
+pub fn get<E>(
+    mut self: Router,
+    path: String,
+    handler: fn(Request) -> Response raises E,
+    on_error: fn(E) -> Response,
+) {
+    self.routes.add(Route {
+        path: path,
+        handle: request => handler(request) catch error => on_error(error),
+    })
+}
+```
+
+If a handler gets a new error that its `on_error` does not accept, the registration does not compile.
 
 ## 11. Modules
 
@@ -491,25 +557,28 @@ name        = lname | uname ;
 declaration = [ "pub" ] ( record | enum | trait | function | binding ) | impl ;
 record      = "record" uname [ type_params ] "{" list(field) "}" ;
 field       = [ "private" ] lname ":" type [ "=" expr ] ;
-enum        = "enum" uname [ type_params ] "{" list(variant) "}" ;
+enum        = "enum" uname [ type_params ] ( "{" list(variant) "}"
+            | "(" list(constant) ")" "{" list(value_variant) "}" ) ;
 variant     = uname [ "(" list(type) ")" ] ;
+constant    = lname ":" type ;
+value_variant = uname "(" list(expr) ")" ;
 trait       = "trait" uname [ type_params ] [ ":" bounds ] "{" { trait_item NL } "}" ;
 trait_item  = signature | "type" uname [ ":" bounds ] ;
-impl        = "impl" [ type_params ] type "for" type "{" { impl_item NL } "}" ;
+impl        = "impl" [ type_params ] simple_type "for" simple_type "{" { impl_item NL } "}" ;
 impl_item   = function | "type" uname "=" type ;
-bounds      = type { "&" type } ;
+bounds      = simple_type { "&" simple_type } ;
 function    = signature block ;
 signature   = "fn" lname [ type_params ] "(" list(param) ")" [ "->" type ]
-              [ "raises" errors ] [ "catches" ( "all" | errors ) ] ;
+              [ "raises" type ] ;
 param       = [ "mut" ] ( "self" [ ":" type ] | lname ":" type ) ;
 
 type_params = "<" list(type_param) ">" ;
 type_param  = uname [ ":" bounds ] ;
-type        = uname [ type_args ] [ "." uname ] | function_type | "(" type ")" ;
+type        = simple_type { "|" simple_type } ;
+simple_type = uname [ type_args ] [ "." uname ] | function_type | "(" type ")" ;
 type_args   = "<" list(type_arg) ">" ;
-type_arg    = "none" | type { "|" type } ;
-function_type = "fn" "(" list(type) ")" [ "->" type ] [ "raises" ( "none" | errors ) ] ;
-errors      = type { "|" type } ;
+type_arg    = "none" | type ;
+function_type = "fn" "(" list(type) ")" [ "->" type ] [ "raises" type ] ;
 
 block       = "{" [ statement { NL statement } ] "}" ;
 statement   = binding | assignment | if | while | for | exit | expr ;
@@ -553,8 +622,8 @@ Rules the grammar does not express:
 1. In a `head`, a `{` after a type name starts the block, not a record literal. Inside brackets this restriction does not apply.
 2. After a function name, `<` starts type arguments if a matching `>` followed by `(` can be read as such. This is unambiguous because comparisons cannot be chained.
 3. After `=>`, a `{` always starts a block.
-4. `raises` belongs to the nearest function type. Parentheses change this.
-5. A pattern `name: Type` is allowed only in `catch`. An unused variable is written with a leading underscore, or `_` alone.
+4. `raises` and `|` belong to the nearest function type. Parentheses change this.
+5. An unused variable is written with a leading underscore, or `_` alone.
 
 ## 13. First acceptance cases
 
@@ -567,7 +636,7 @@ Rules the grammar does not express:
 | C-05 | Function with `->` that can end without `return` | Compile error |
 | C-06 | Undeclared error leaves a public function | Compile error naming call and error |
 | C-07 | `map` with a callback that cannot fail | No error at the caller |
-| C-08 | `catches X` although X can escape | Compile error |
+| C-08 | Callback `raises E`, function calls it without handling or naming `E` | Compile error |
 | C-09 | Collect the same iterator into `Vector` and `Set` | Decided by the expected type |
 | C-10 | Import past the face of a directory | Compile error naming the permitted module |
 | C-11 | Circular import | Compile error showing the circle |
@@ -577,6 +646,9 @@ Rules the grammar does not express:
 | C-15 | Implement `Bidirectional` without `Forward` | Compile error |
 | C-16 | Function changes a `mut` parameter, then raises an error | Caller sees the change |
 | C-17 | Read a variable in other arguments while passing it as `mut` | Accepted; arguments see the old value |
+| C-18 | `raise` with a value that is not an enum | Compile error |
+| C-19 | `match` on a union without one member | Compile error naming the member |
+| C-20 | Register a handler with an error that `on_error` does not accept | Compile error naming the error |
 
 ## 14. Open points
 
@@ -584,3 +656,5 @@ Rules the grammar does not express:
 2. Precision and rounding of `Decimal` (§3)
 3. Compile-time constants: is a `const` at module level enough?
 4. Final name of `capture`
+5. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
+6. Listing all variants of an enum, for example to find a status by its code
