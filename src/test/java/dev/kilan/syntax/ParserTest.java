@@ -95,16 +95,38 @@ class ParserTest {
     @Test
     void readsErrorsOfFunctionsAndCallbacks() {
         var function = (FunctionDeclaration) declaration("""
-            pub fn load<T>(read: fn() -> T raises none, retry: fn() -> T) -> T
-                raises LoadError | IoError catches DatabaseError {
+            pub fn load<T, E>(read: fn() -> T raises DatabaseError | E, fallback: fn() -> T) -> T
+                raises LoadError | E {
                 return read()
             }
             """);
         Signature signature = function.signature();
-        assertEquals(2, signature.raises().size());
-        assertEquals(1, signature.catches().size());
-        assertEquals(Optional.of(List.of()), ((FunctionType) signature.parameters().get(0).type().orElseThrow()).raises());
+        assertEquals(2, assertInstanceOf(UnionType.class, signature.raises().orElseThrow()).members().size());
+        var read = (FunctionType) signature.parameters().get(0).type().orElseThrow();
+        assertEquals("T", ((NamedType) read.result().orElseThrow()).name());
+        assertEquals(2, assertInstanceOf(UnionType.class, read.raises().orElseThrow()).members().size());
         assertEquals(Optional.empty(), ((FunctionType) signature.parameters().get(1).type().orElseThrow()).raises());
+    }
+
+    @Test
+    void readsUnionsWhereverATypeStands() {
+        var function = (FunctionDeclaration) declaration("fn f(value: Int | String) -> Result<Int, IoError | ParseError> { }");
+        assertInstanceOf(UnionType.class, function.signature().parameters().getFirst().type().orElseThrow());
+        assertInstanceOf(UnionType.class, ((NamedType) function.signature().result().orElseThrow()).arguments().get(1));
+        var none = (Binding) statements("const x: InputIterator<Int, none> = y").getFirst();
+        assertEquals(List.of(), ((UnionType) ((NamedType) none.type().orElseThrow()).arguments().get(1)).members());
+        var match = assertInstanceOf(Match.class, expression("match a {\n b: Int => b\n Some(c: String) => c\n}"));
+        assertTrue(((VariablePattern) match.arms().getFirst().pattern()).type().isPresent());
+    }
+
+    @Test
+    void readsConstantsAndPayloadsOfVariants() {
+        var status = (EnumDeclaration) declaration("enum HttpStatus(code: Int, reason: String) {\n    Ok(200, \"OK\"),\n    NotFound(404, \"Not Found\"),\n}");
+        assertEquals(List.of("code", "reason"), status.constants().stream().map(Constant::name).toList());
+        assertEquals("404", show(status.variants().get(1).values().getFirst()));
+        var option = (EnumDeclaration) declaration("enum Option<T> { Some(T), None }");
+        assertEquals(1, option.variants().getFirst().payload().size());
+        assertEquals(List.of(), option.variants().getFirst().values());
     }
 
     @Test
@@ -133,7 +155,7 @@ class ParserTest {
         "try { f() };              2:1: 'try' does not exist in Kilan (put the statements into a function and use 'catch' on its call)",
         "const a = 99999999999999999999; 2:11: the number is too large for 'Int'",
         "const a: int = 1;         2:10: expected a type, found 'int' (type names start with an uppercase letter)",
-        "match a { b: Int => c };  2:12: a type in a pattern is allowed only in 'catch'",
+        "enum;                    2:1: expected an expression, found 'enum'",
         "const a = \"\\q\";        2:12: unknown escape '\\q' (allowed are \\n \\t \\\" \\\\ \\{ \\})",
     })
     void explainsMistakes(String statement, String expected) {

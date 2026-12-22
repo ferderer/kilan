@@ -21,9 +21,14 @@ public sealed interface Ast {
 
     record Field(Position at, boolean hidden, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
 
-    record EnumDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Variant> variants) implements Declaration {}
+    /** {@code constants} are the fields whose values are fixed for each variant. */
+    record EnumDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Constant> constants,
+        List<Variant> variants) implements Declaration {}
 
-    record Variant(Position at, String name, List<Type> payload) implements Ast {}
+    record Constant(Position at, String name, Type type) implements Ast {}
+
+    /** A variant has values if its enum declares constants, otherwise it may have a payload. */
+    record Variant(Position at, String name, List<Type> payload, List<Expression> values) implements Ast {}
 
     record TraitDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Type> bases,
         List<TraitItem> items) implements Declaration {}
@@ -42,9 +47,9 @@ public sealed interface Ast {
 
     record ValueDeclaration(Position at, boolean exported, Binding binding) implements Declaration {}
 
-    /** {@code catches} is empty for {@code catches all}. */
+    /** {@code raises} names every error that can reach the caller. */
     record Signature(Position at, String name, List<TypeParameter> typeParameters, List<Parameter> parameters, Optional<Type> result,
-        List<Type> raises, boolean catchesAll, List<Type> catches) implements TraitItem {}
+        Optional<Type> raises) implements TraitItem {}
 
     /** The receiver is called {@code self}; only its type may be missing. */
     record Parameter(Position at, boolean mutable, String name, Optional<Type> type) implements Ast {}
@@ -58,11 +63,10 @@ public sealed interface Ast {
     /** {@code R.Position} has the member {@code Position}. */
     record NamedType(Position at, String name, List<Type> arguments, Optional<String> member) implements Type {}
 
-    /** Without {@code raises} any error is allowed; an empty list stands for {@code raises none}. */
-    record FunctionType(Position at, List<Type> parameters, Optional<Type> result, Optional<List<Type>> raises) implements Type {}
+    record FunctionType(Position at, List<Type> parameters, Optional<Type> result, Optional<Type> raises) implements Type {}
 
-    /** A set of errors as type argument; empty for {@code none}. */
-    record ErrorSet(Position at, List<Type> errors) implements Type {}
+    /** {@code A | B}; without members it stands for {@code none}. */
+    record UnionType(Position at, List<Type> members) implements Type {}
 
     // Statements
 
@@ -149,7 +153,7 @@ public sealed interface Ast {
 
     record LiteralPattern(Position at, Expression literal) implements Pattern {}
 
-    /** Matches everything, or in {@code catch} every error of the type. */
+    /** Matches everything, or with a type only the values of that type. */
     record VariablePattern(Position at, String name, Optional<Type> type) implements Pattern {}
 
     record VariantPattern(Position at, Optional<String> enumName, String name, List<Pattern> payload) implements Pattern {}

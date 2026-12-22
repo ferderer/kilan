@@ -112,7 +112,11 @@ public final class Parser {
             }
             case "enum" -> {
                 next();
-                yield new EnumDeclaration(at, exported, typeName(), typeParameters(), braced(this::variant));
+                String name = typeName();
+                List<TypeParameter> typeParameters = typeParameters();
+                boolean constant = accept("(");
+                List<Constant> constants = constant ? list(")", this::constant) : List.of();
+                yield new EnumDeclaration(at, exported, name, typeParameters, constants, braced(() -> variant(constant)));
             }
             case "trait" -> {
                 next();
@@ -124,9 +128,9 @@ public final class Parser {
                 }
                 next();
                 List<TypeParameter> typeParameters = typeParameters();
-                Type trait = type();
+                Type trait = simpleType();
                 expect("for");
-                yield new ImplDeclaration(at, typeParameters, trait, type(), body(this::implItem));
+                yield new ImplDeclaration(at, typeParameters, trait, simpleType(), body(this::implItem));
             }
             case "fn" -> function(exported);
             case "const", "var" -> new ValueDeclaration(at, exported, binding());
@@ -142,8 +146,21 @@ public final class Parser {
         return new Field(at, hidden, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
     }
 
-    private Variant variant() {
-        return new Variant(here(), typeName(), accept("(") ? list(")", this::type) : List.of());
+    private Constant constant() {
+        Position at = here();
+        String name = name();
+        expect(":");
+        return new Constant(at, name, type());
+    }
+
+    private Variant variant(boolean constant) {
+        Position at = here();
+        String name = typeName();
+        if (constant) {
+            expect("(");
+            return new Variant(at, name, List.of(), list(")", this::expression));
+        }
+        return new Variant(at, name, accept("(") ? list(")", this::type) : List.of(), List.of());
     }
 
     private TraitItem traitItem() {
@@ -171,11 +188,7 @@ public final class Parser {
         List<TypeParameter> typeParameters = typeParameters();
         expect("(");
         List<Parameter> parameters = list(")", this::parameter);
-        Optional<Type> result = result();
-        List<Type> raises = accept("raises") ? errors() : List.of();
-        boolean catches = accept("catches");
-        boolean catchesAll = catches && acceptName("all");
-        return new Signature(at, name, typeParameters, parameters, result, raises, catchesAll, catches && !catchesAll ? errors() : List.of());
+        return new Signature(at, name, typeParameters, parameters, result(), raises());
     }
 
     private Parameter parameter() {
@@ -194,12 +207,18 @@ public final class Parser {
     }
 
     private List<Type> bounds() {
-        return accept(":") ? separated("&") : List.of();
+        return accept(":") ? separated("&", this::simpleType) : List.of();
     }
 
     // Types
 
     private Type type() {
+        Position at = here();
+        List<Type> members = separated("|", this::simpleType);
+        return members.size() == 1 ? members.getFirst() : new UnionType(at, members);
+    }
+
+    private Type simpleType() {
         Position at = here();
         if (accept("(")) {
             Type type = type();
@@ -209,9 +228,7 @@ public final class Parser {
         if (accept("fn")) {
             expect("(");
             List<Type> parameters = list(")", this::type);
-            Optional<Type> result = result();
-            Optional<List<Type>> raises = accept("raises") ? Optional.of(acceptName("none") ? List.of() : errors()) : Optional.empty();
-            return new FunctionType(at, parameters, result, raises);
+            return new FunctionType(at, parameters, result(), raises());
         }
         if (at(TokenType.NAME)) {
             throw error("expected a type, found " + current().describe(), "type names start with an uppercase letter");
@@ -223,27 +240,23 @@ public final class Parser {
         return accept("->") ? Optional.of(type()) : Optional.empty();
     }
 
+    private Optional<Type> raises() {
+        return accept("raises") ? Optional.of(type()) : Optional.empty();
+    }
+
     private List<Type> typeArguments() {
         return accept("<") ? list(">", this::typeArgument) : List.of();
     }
 
     private Type typeArgument() {
         Position at = here();
-        if (acceptName("none")) {
-            return new ErrorSet(at, List.of());
-        }
-        List<Type> types = errors();
-        return types.size() == 1 ? types.getFirst() : new ErrorSet(at, types);
+        return acceptName("none") ? new UnionType(at, List.of()) : type();
     }
 
-    private List<Type> errors() {
-        return separated("|");
-    }
-
-    private List<Type> separated(String separator) {
+    private List<Type> separated(String separator, Supplier<Type> type) {
         List<Type> types = new ArrayList<>();
         do {
-            types.add(type());
+            types.add(type.get());
         } while (accept(separator));
         return List.copyOf(types);
     }
@@ -353,7 +366,7 @@ public final class Parser {
             return new Lambda(at, parameters, arrowBody());
         }
         if (accept("match")) {
-            return new Match(at, head(), body(() -> arm(false)));
+            return new Match(at, head(), body(this::arm));
         }
         if (accept("capture")) {
             return new Capture(at, choice());
@@ -363,7 +376,7 @@ public final class Parser {
             return expression;
         }
         if (at("{")) {
-            return new Catch(at, expression, body(() -> arm(true)));
+            return new Catch(at, expression, body(this::arm));
         }
         Position armAt = here();
         return new Catch(at, expression, List.of(new Arm(armAt, new VariablePattern(armAt, name(), Optional.empty()), arrowBody())));
@@ -540,24 +553,20 @@ public final class Parser {
         return at("{") ? new RecordLiteral(at, Optional.empty(), fieldValues()) : expression();
     }
 
-    private Arm arm(boolean inCatch) {
-        return new Arm(here(), pattern(inCatch), arrowBody());
+    private Arm arm() {
+        return new Arm(here(), pattern(), arrowBody());
     }
 
-    private Pattern pattern(boolean inCatch) {
+    private Pattern pattern() {
         Position at = here();
         if (at(TokenType.NAME)) {
-            String name = name();
-            if (at(":") && !inCatch) {
-                throw error("a type in a pattern is allowed only in 'catch'", "");
-            }
-            return new VariablePattern(at, name, accept(":") ? Optional.of(type()) : Optional.empty());
+            return new VariablePattern(at, name(), accept(":") ? Optional.of(type()) : Optional.empty());
         }
         if (at(TokenType.TYPE_NAME)) {
             String first = typeName();
             Optional<String> enumName = accept(".") ? Optional.of(first) : Optional.empty();
             String name = enumName.isPresent() ? typeName() : first;
-            return new VariantPattern(at, enumName, name, accept("(") ? list(")", () -> pattern(false)) : List.of());
+            return new VariantPattern(at, enumName, name, accept("(") ? list(")", this::pattern) : List.of());
         }
         if (at(TokenType.INTEGER) || at(TokenType.DECIMAL) || at(TokenType.STRING_START) || at("true") || at("false")) {
             Expression literal = literal();
