@@ -21,14 +21,14 @@ public sealed interface Ast {
 
     record Field(Position at, boolean hidden, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
 
-    /** Of the {@code fields}, those without a default value are fixed for each variant. */
-    record EnumDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<EnumField> fields,
-        List<Variant> variants) implements Declaration {}
+    /** Without an underlying type the variants consist of their names only. */
+    record EnumDeclaration(Position at, boolean exported, String name, Optional<Type> underlying, List<Variant> variants) implements Declaration {}
 
-    record EnumField(Position at, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
+    /** The values predefine the first fields of the underlying type. */
+    record Variant(Position at, String name, List<Expression> values) implements Ast {}
 
-    /** A variant has values if its enum declares fields, otherwise it may have a payload. */
-    record Variant(Position at, String name, List<Type> payload, List<Expression> values) implements Ast {}
+    /** {@code type Option<T> = Some<T> | None} */
+    record TypeDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, Type type) implements Declaration {}
 
     record TraitDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Type> bases,
         List<TraitItem> items) implements Declaration {}
@@ -118,7 +118,7 @@ public sealed interface Ast {
     /** A string with expressions; static parts are string literals. */
     record Interpolation(Position at, List<Expression> parts) implements Expression {}
 
-    /** {@code type} is missing in a nested literal. */
+    /** {@code type} is missing in a nested literal. For a variant such as {@code PaymentError.LimitExceeded} it may have a member. */
     record RecordLiteral(Position at, Optional<NamedType> type, List<FieldValue> fields) implements Expression {}
 
     record FieldValue(Position at, String name, Expression value) implements Ast {}
@@ -130,7 +130,7 @@ public sealed interface Ast {
     /** A variable, a function or {@code self}. */
     record Name(Position at, String name) implements Expression {}
 
-    /** A variant or a type, as in {@code Draft} or {@code PaymentError.CardExpired}. */
+    /** A variant, a record without fields or a type, as in {@code Draft}, {@code None} or {@code Set<Int>}. */
     record TypeName(Position at, String name, List<Type> arguments) implements Expression {}
 
     record Member(Position at, Expression target, String name) implements Expression {}
@@ -163,5 +163,6 @@ public sealed interface Ast {
     /** Matches everything, or with a type only the values of that type. */
     record VariablePattern(Position at, String name, Optional<Type> type) implements Pattern {}
 
-    record VariantPattern(Position at, Optional<String> enumName, String name, List<Pattern> payload) implements Pattern {}
+    /** A variant of an enum or a record. The qualifier names the enum or union, the content matches the only field of a record. */
+    record CasePattern(Position at, Optional<String> qualifier, String name, Optional<Pattern> content) implements Pattern {}
 }

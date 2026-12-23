@@ -120,15 +120,26 @@ class ParserTest {
     }
 
     @Test
-    void readsConstantsAndPayloadsOfVariants() {
-        var status = (EnumDeclaration) declaration("enum HttpStatus(code: Int, reason: String) {\n    Ok(200, \"OK\"),\n    NotFound(404, \"Not Found\"),\n}");
-        assertEquals(List.of("code", "reason"), status.fields().stream().map(EnumField::name).toList());
+    void readsEnumsWithAndWithoutUnderlyingType() {
+        var status = (EnumDeclaration) declaration("enum HttpStatus: Int { Ok(200), NotFound(404) }");
+        assertEquals("Int", ((NamedType) status.underlying().orElseThrow()).name());
         assertEquals("404", show(status.variants().get(1).values().getFirst()));
-        var error = (EnumDeclaration) declaration("enum E(code: Int, context: Context = []) { A(1), B(2) }");
-        assertTrue(error.fields().get(1).defaultValue().isPresent());
-        var option = (EnumDeclaration) declaration("enum Option<T> { Some(T), None }");
-        assertEquals(1, option.variants().getFirst().payload().size());
-        assertEquals(List.of(), option.variants().getFirst().values());
+        var plain = (EnumDeclaration) declaration("enum Status {\n    Draft,\n    Active,\n}");
+        assertEquals(Optional.empty(), plain.underlying());
+        var raised = assertInstanceOf(Raise.class, statements("raise PaymentError.LimitExceeded { context: [\"limit\": 1] }").getFirst());
+        assertEquals(Optional.of("LimitExceeded"), assertInstanceOf(RecordLiteral.class, raised.error()).type().orElseThrow().member());
+    }
+
+    @Test
+    void readsNamedUnionsOfRecords() {
+        assertEquals(List.of(), ((RecordDeclaration) declaration("record None")).fields());
+        var option = (TypeDeclaration) declaration("pub type Option<T> = Some<T> | None");
+        assertEquals(2, assertInstanceOf(UnionType.class, option.type()).members().size());
+        var match = assertInstanceOf(Match.class, expression("match a {\n Some(Some(b)) => b\n Result.Ok(c: Int) => c\n None => 0\n}"));
+        var outer = assertInstanceOf(CasePattern.class, match.arms().get(0).pattern());
+        assertInstanceOf(CasePattern.class, outer.content().orElseThrow());
+        assertEquals(Optional.of("Result"), ((CasePattern) match.arms().get(1).pattern()).qualifier());
+        assertEquals(Optional.empty(), ((CasePattern) match.arms().get(2).pattern()).content());
     }
 
     @Test
@@ -160,6 +171,7 @@ class ParserTest {
         "pub provide fn a() -> B { }; 1:5: 'provide' and 'pub' cannot be combined (only the compiler calls these functions)",
         "var count = 0;               1:1: a module has no variables (use 'const', or pass the value to the functions that need it)",
         "provide const a = 1;         1:9: expected 'fn', found 'const'",
+        "enum A<T> { B(T) };          1:7: an enum has no type parameters (for cases with different data use 'type A = B | C' with records)",
     })
     void explainsMistakesInDeclarations(String source, String expected) {
         assertEquals(expected, errors(source));
@@ -191,6 +203,7 @@ class ParserTest {
         "try { f() };              2:1: 'try' does not exist in Kilan (put the statements into a function and use 'catch' on its call)",
         "const a = 99999999999999999999; 2:11: the number is too large for 'Int'",
         "const a: int = 1;         2:10: expected a type, found 'int' (type names start with an uppercase letter)",
+        "match a { Add(b, c) => d };  2:16: only the value of a record with one field can stand in parentheses (match with 'name: Type' and read the fields)",
         "enum;                    2:1: expected an expression, found 'enum'",
         "const a = \"\\q\";        2:12: unknown escape '\\q' (allowed are \\n \\t \\\" \\\\ \\{ \\})",
     })
