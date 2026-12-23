@@ -75,9 +75,9 @@ pub record Customer {
     is_active: Bool = true,
 }
 
-record Some<T> { value: T }
+pub record Some<T> { value: T }
 
-record None
+pub record None
 ```
 
 - A field with a default value may be omitted when the record is created. All other fields are required.
@@ -103,9 +103,9 @@ pub type Option<T> = Some<T> | None
 
 pub type Expression = Number | Variable | Sum
 
-record Number { value: Int }
-record Variable { name: String }
-record Sum { left: Expression, right: Expression }
+pub record Number { value: Int }
+pub record Variable { name: String }
+pub record Sum { left: Expression, right: Expression }
 
 fn evaluate(self: Expression, variables: Map<String, Int>) -> Int {
     return match self {
@@ -632,13 +632,39 @@ policy/
 - The interface of a module consists of its `pub` declarations; `kilan api policy` lists them. What lies deeper is hidden from outside. No file or directory has a special name or role, `common` included.
 - The root directory has no name, so other directories cannot import from it. What all parts need is in a directory such as `common/`.
 
-**Public modules.** A module becomes public through the file `module.toml` in its directory:
+**Reach of a module.** The file `module.toml` in a directory extends the reach of its `pub` declarations:
+
+| `module.toml` | `pub` is visible |
+|---|---|
+| None | One level out |
+| `public = true` | In the whole application |
+| `[package]` | Everywhere, also in other programs |
 
 ```toml
-public = true
+[package]
+name = "dev.ferderer.policy"
+version = "1.2.0"
+
+[dependencies]
+"dev.ferderer.money" = "2.0"
 ```
 
-Its `pub` declarations are then visible everywhere: in the whole program, however deep the module lies, and in programs that use this one as a library. This applies only to the files directly in the directory, not to directories below it, and `pub` is still required. The root directory is always public. **Open:** how a program names a library.
+- The setting applies to the files directly in the directory, not to directories below it. `pub` is still required.
+- Name and version of a package are required. The root directory can state `[dependencies]` without being a package.
+- A package can be taken out of the application. All files in its directory and below therefore import only from there and from packages listed in its `[dependencies]`.
+- The reach is a property of the module, never of a single declaration. Declarations that reach further than their neighbours get a directory of their own:
+
+```text
+sales/policy/
+    service.kl          pub -> visible in sales/
+    events/
+        module.toml     public = true
+        events.kl       pub -> visible in the whole application
+```
+
+**Open:** how a program imports from a package that is not part of it, and which versions satisfy a dependency.
+
+**Complete interfaces.** A `pub` declaration names only types that are visible at least as far as itself. This covers fields, members of unions, underlying types, bounds and signatures, but not the bodies of functions. Whoever sees a declaration can therefore also use it.
 
 Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
 
@@ -832,7 +858,7 @@ Rules the grammar does not express:
 | C-07 | `map` with a callback that cannot fail | No error at the caller |
 | C-08 | Callback `raises E`, function calls it without handling or naming `E` | Compile error |
 | C-09 | Collect the same iterator into `Vector` and `Set` | Decided by the expected type |
-| C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible; accepted if its module is public |
+| C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible; accepted if its module is public or a package |
 | C-11 | Use a name that another directory declares, without importing it | Compile error with the import to add |
 | C-12 | Call a `self` function without a dot | Compile error with the correct form |
 | C-13 | `reverse` on a container without `Bidirectional` | Compile error naming the missing trait |
@@ -855,6 +881,8 @@ Rules the grammar does not express:
 | C-30 | Create a value without a free field that has no default | Compile error naming the field |
 | C-31 | `Option<Option<Int>>`: compare `Some(None)` and `None` | Different values |
 | C-32 | Two files of a directory declare the same `pub` name | Compile error naming the other file |
+| C-33 | Use a type visible only in the file as a field of a `pub` record | Compile error naming both reaches |
+| C-34 | A package imports from the application around it | Compile error naming the package |
 
 ## 15. Open points
 
@@ -862,5 +890,5 @@ Rules the grammar does not express:
 2. Precision and rounding of `Decimal` (§3)
 3. Final name of `capture`
 4. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
-5. Architecture rules checked by the compiler, names of libraries (§11)
+5. Architecture rules checked by the compiler, use of external packages (§11)
 6. Listing all variants of an enum, for example to find a status by its code
