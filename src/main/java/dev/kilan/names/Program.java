@@ -1,7 +1,9 @@
 package dev.kilan.names;
 
+import dev.kilan.names.Module.Reach;
 import dev.kilan.syntax.Diagnostic;
 import dev.kilan.syntax.Parser;
+import dev.kilan.syntax.Position;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -26,7 +28,10 @@ public final class Program {
         }
     }
 
-    private static final SourceFile PRELUDE = prelude();
+    /** The Standard Kilan Library. The compiler contains it as source code. */
+    private static final String LIBRARY = "skl";
+    private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "comparison.kl", "output.kl",
+        "iteration/iterator.kl", "iteration/position.kl", "collections/collections.kl", "algorithms/search.kl", "algorithms/order.kl");
 
     private Program() {}
 
@@ -35,7 +40,16 @@ public final class Program {
         Map<String, List<Diagnostic>> diagnostics = new TreeMap<>();
         Map<List<String>, List<SourceFile>> directories = new LinkedHashMap<>();
         Map<List<String>, ModuleSettings> settings = new HashMap<>();
-        new TreeMap<>(sources).forEach((name, text) -> {
+        Map<String, String> all = new LinkedHashMap<>(new TreeMap<>(sources));
+        all.keySet().removeIf(name -> {
+            boolean reserved = name.startsWith(LIBRARY + "/");
+            if (reserved) {
+                diagnostics.put(name, List.of(new Diagnostic(new Position(1, 1), "the directory '" + LIBRARY + "/' belongs to the standard library", "")));
+            }
+            return reserved;
+        });
+        all.putAll(LIBRARY_SOURCES);
+        all.forEach((name, text) -> {
             List<Diagnostic> found = new ArrayList<>();
             diagnostics.put(name, found);
             List<String> directory = SourceFile.directoryOf(name);
@@ -49,11 +63,11 @@ public final class Program {
         });
         Map<String, Module> modules = new LinkedHashMap<>();
         settings.keySet().forEach(path -> directories.computeIfAbsent(path, d -> new ArrayList<>()));
-        directories.forEach((path, files) ->
-            modules.put(Module.name(path), new Module(path, settings.getOrDefault(path, ModuleSettings.NONE), files)));
+        directories.forEach((path, files) -> modules.put(Module.name(path), module(path, files, settings)));
+        settings.forEach((path, s) -> checkExports(path, s, modules, diagnostics));
         for (Module module : modules.values()) {
             for (SourceFile file : module.files()) {
-                new Resolver(file, module, modules, PRELUDE, diagnostics.get(file.name())).run();
+                new Resolver(file, module, modules, diagnostics.get(file.name())).run();
             }
         }
         List<Finding> findings = new ArrayList<>();
@@ -63,11 +77,45 @@ public final class Program {
         return findings;
     }
 
-    private static SourceFile prelude() {
-        try (InputStream source = Program.class.getResourceAsStream("prelude.kl")) {
-            return new SourceFile("prelude.kl", Parser.parse(new String(source.readAllBytes(), StandardCharsets.UTF_8)).file());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+    private static Module module(List<String> path, List<SourceFile> files, Map<List<String>, ModuleSettings> settings) {
+        ModuleSettings root = settings.getOrDefault(List.of(), ModuleSettings.NONE);
+        Package owner = new Package(List.of(), root.packageName(), root.dependencies());
+        boolean exported = root.packageName() != null && (path.isEmpty() || root.exports().containsKey(Module.name(path)));
+        for (int length = 1; length <= path.size(); length++) {
+            List<String> directory = path.subList(0, length);
+            ModuleSettings s = settings.getOrDefault(directory, ModuleSettings.NONE);
+            if (s.packageName() != null) {
+                owner = new Package(directory, s.packageName(), s.dependencies());
+                exported = length == path.size() || s.exports().containsKey(Module.name(path.subList(length, path.size())));
+            }
         }
+        boolean open = settings.getOrDefault(path, ModuleSettings.NONE).open();
+        return new Module(path, exported ? Reach.WORLD : open ? Reach.PACKAGE : Reach.PARENT, owner, files);
+    }
+
+    private static void checkExports(List<String> path, ModuleSettings settings, Map<String, Module> modules, Map<String, List<Diagnostic>> diagnostics) {
+        settings.exports().forEach((export, line) -> {
+            Module module = modules.get(path.isEmpty() ? export : Module.name(path) + "." + export);
+            if (module == null || !module.owner().path().equals(path)) {
+                diagnostics.get(String.join("/", path) + (path.isEmpty() ? "" : "/") + ModuleSettings.FILE).add(new Diagnostic(new Position(line, 1),
+                    "the package has no module '" + export + "'", module == null ? "" : "it belongs to the package '" + module.owner().name() + "'"));
+            }
+        });
+    }
+
+    private static Map<String, String> library(String... files) {
+        Map<String, String> sources = new LinkedHashMap<>();
+        for (String file : files) {
+            try (InputStream source = Program.class.getResourceAsStream("/dev/kilan/skl/" + file)) {
+                sources.put(LIBRARY + "/" + file, new String(source.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return sources;
+    }
+
+    static boolean isLibrary(Module module) {
+        return module.owner().path().equals(List.of(LIBRARY));
     }
 }

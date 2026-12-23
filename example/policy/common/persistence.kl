@@ -1,4 +1,6 @@
 import common { Database, DatabaseFailure }
+import skl { Option }
+import skl.collections { Vector }
 
 pub trait PolicyRepository {
     fn all(self) -> Vector<PolicyDraft>

@@ -1,0 +1,24 @@
+import skl { Equatable }
+
+pub trait Forward<T> {
+    type Position: Equatable
+
+    fn begin(self) -> Position
+    fn end(self) -> Position
+    fn after(self, position: Position) -> Position
+    fn at(self, position: Position) -> T
+}
+
+pub trait Bidirectional<T>: Forward<T> {
+    fn before(self, position: Position) -> Position
+}
+
+pub trait RandomAccess<T>: Bidirectional<T> {
+    fn advance(self, position: Position, steps: Int) -> Position
+    fn distance(self, first: Position, last: Position) -> Int
+}
+
+pub trait Writable<T>: Forward<T> {
+    fn set(mut self, position: Position, value: T)
+    fn swap(mut self, a: Position, b: Position)
+}

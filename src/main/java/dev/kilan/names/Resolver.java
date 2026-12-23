@@ -28,7 +28,6 @@ final class Resolver {
     private final SourceFile file;
     private final Module module;
     private final Map<String, Module> modules;
-    private final SourceFile prelude;
     private final List<Diagnostic> diagnostics;
 
     /** Types and traits, functions and constants under the names that are valid in this file. */
@@ -42,16 +41,14 @@ final class Resolver {
     /** The 'pub' declaration whose signature is being checked, or null inside of bodies and values. */
     private Declaration exposed;
 
-    Resolver(SourceFile file, Module module, Map<String, Module> modules, SourceFile prelude, List<Diagnostic> diagnostics) {
+    Resolver(SourceFile file, Module module, Map<String, Module> modules, List<Diagnostic> diagnostics) {
         this.file = file;
         this.module = module;
         this.modules = modules;
-        this.prelude = prelude;
         this.diagnostics = diagnostics;
     }
 
     void run() {
-        prelude.syntax().declarations().forEach(d -> bring(prelude, d));
         siblings(file).forEach(this::bringExported);
         declareOwn();
         file.syntax().imports().forEach(this::resolveImport);
@@ -62,8 +59,7 @@ final class Resolver {
 
     /** The other files of the same directory. Their 'pub' declarations need no import. */
     private List<SourceFile> siblings(SourceFile source) {
-        return source == prelude ? List.of()
-            : modules.get(Module.name(source.directory())).files().stream().filter(f -> f != source).toList();
+        return modules.get(Module.name(source.directory())).files().stream().filter(f -> f != source).toList();
     }
 
     private void bringExported(SourceFile source) {
@@ -99,9 +95,13 @@ final class Resolver {
                 }
                 continue;
             }
+            if (BASIC_TYPES.contains(name)) {
+                error(declaration.at(), "'" + name + "' is built in and cannot be declared again", "");
+                continue;
+            }
             Symbol known = declared(name);
             if (known != null) {
-                String where = known.file() == file ? "" : known.file() == prelude ? " by the standard library" : " in '" + known.file().name() + "'";
+                String where = known.file() == file ? "" : " in '" + known.file().name() + "'";
                 error(declaration.at(), "'" + name + "' is already declared" + where, "");
                 continue;
             }
@@ -155,17 +155,14 @@ final class Resolver {
 
     /** A package can be taken out of the application, so it imports only from itself and from the packages it depends on. */
     private void checkDependency(Import statement, Module source) {
-        for (int length = module.path().size(); length >= 0; length--) {
-            Module owner = modules.get(Module.name(module.path().subList(0, length)));
-            if (owner == null || owner.settings().packageName() == null) {
-                continue;
-            }
-            String dependency = source.settings().packageName();
-            if (!source.isIn(owner.path()) && (dependency == null || !owner.settings().dependencies().containsKey(dependency))) {
-                error(statement.at(), "the package '" + owner.settings().packageName() + "' cannot import '" + source.name() + "'",
-                    dependency == null ? "'" + source.name() + "' is not a package" : "add '" + dependency + "' to its dependencies");
-            }
+        Package owner = module.owner();
+        if (owner.name() == null || Module.isIn(source.path(), owner.path()) || Program.isLibrary(source)) {
             return;
+        }
+        String dependency = source.owner().name();
+        if (dependency == null || !owner.dependencies().containsKey(dependency)) {
+            error(statement.at(), "the package '" + owner.name() + "' cannot import '" + source.name() + "'",
+                dependency == null ? "'" + source.name() + "' belongs to no package" : "add '" + dependency + "' to its dependencies");
         }
     }
 
@@ -376,7 +373,7 @@ final class Resolver {
 
     /** Whoever sees a declaration must also see the types it names. */
     private void checkReach(Position at, String name, Symbol type) {
-        if (exposed == null || type.file() == prelude) {
+        if (exposed == null) {
             return;
         }
         Module owner = modules.get(Module.name(type.file().directory()));
@@ -758,8 +755,7 @@ final class Resolver {
                 return find(target, name);
             }
         }
-        Declaration common = find(prelude, name);
-        return common == null ? null : new Symbol(prelude, common, null);
+        return null;
     }
 
     // Messages
@@ -773,7 +769,7 @@ final class Resolver {
         String hidden = "";
         for (Module other : modules.values()) {
             for (SourceFile source : other.files()) {
-                String declared = source == file ? null : find(source, name) != null ? name : enumWith(source, name);
+                String declared = source == file ? null : unionWith(source, name) != null ? unionWith(source, name) : find(source, name) != null ? name : enumWith(source, name);
                 Declaration declaration = declared == null ? null : find(source, declared);
                 if (declaration == null || visibility(declaration) == Visibility.PROVIDED) {
                     continue;
