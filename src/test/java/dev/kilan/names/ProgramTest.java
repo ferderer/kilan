@@ -46,7 +46,7 @@ class ProgramTest {
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "claims/a.kl~ import policy.common { PolicyDraft }~ 1:1: 'PolicyDraft' is not visible here ('pub' in 'policy.common' reaches only the directory 'policy/')",
         "claims/a.kl~ import policy.creation { create_policy }~ 1:1: 'create_policy' is not visible here ('pub' in 'policy.creation' reaches only the directory 'policy/')",
-        "claims/a.kl~ import policy { PolicyService }~ 1:1: 'PolicyService' is private in 'policy/service.kl' (mark it 'pub' there)",
+        "claims/a.kl~ import policy { PolicyService }~ 1:1: 'PolicyService' is not visible outside of 'policy/service.kl' (mark it 'pub' there)",
         "claims/a.kl~ import policy { policies }~ 1:1: 'policies' is a 'provide' function (only the compiler calls it; require its type with 'using')",
         "claims/a.kl~ import policy.service { Policies }~ 1:1: there is no module 'policy.service' ('policy/service.kl' is a file; import its directory 'policy')",
         "claims/a.kl~ import main { run }~ 1:1: there is no module 'main' ('main.kl' is in the root directory, which cannot be imported)",
@@ -54,7 +54,7 @@ class ProgramTest {
         "claims/a.kl~ import common { NotFound }~ 1:1: 'common' does not declare 'NotFound' (it is a variant; import 'HttpStatus')",
         "claims/a.kl~ record A { price: Money }~ 1:19: unknown type 'Money' (add 'import common { Money }')",
         "claims/a.kl~ record A { draft: PolicyDraft }~ 1:19: unknown type 'PolicyDraft' (it exists in 'policy.common' but is not visible here)",
-        "claims/a.kl~ record A { service: ClaimService }~ 1:21: unknown type 'ClaimService' (it is private in 'claims/service.kl')",
+        "claims/a.kl~ record A { service: ClaimService }~ 1:21: unknown type 'ClaimService' (mark it 'pub' in 'claims/service.kl')",
         "claims/a.kl~ record A { claims: Claims }~",
         "claims/a.kl~ record Claims~ 1:1: 'Claims' is already declared in 'claims/service.kl'",
         "claims/a.kl~ record ClaimService~",

@@ -19,7 +19,7 @@ public sealed interface Ast {
 
     record RecordDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Field> fields) implements Declaration {}
 
-    record Field(Position at, boolean hidden, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
+    record Field(Position at, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
 
     /** Without an underlying type the variants consist of their names only. */
     record EnumDeclaration(Position at, boolean exported, String name, Optional<Type> underlying, List<Variant> variants) implements Declaration {}

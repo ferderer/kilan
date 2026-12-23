@@ -139,7 +139,7 @@ final class Resolver {
             } else if (visibility(symbol.declaration()) == Visibility.PROVIDED) {
                 error(statement.at(), "'" + imported + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
             } else if (visibility(symbol.declaration()) == Visibility.PRIVATE) {
-                error(statement.at(), "'" + imported + "' is private in '" + symbol.file().name() + "'", "mark it 'pub' there");
+                error(statement.at(), "'" + imported + "' is not visible outside of '" + symbol.file().name() + "'", "mark it 'pub' there");
             } else if (!source.isVisibleIn(module)) {
                 error(statement.at(), "'" + imported + "' is not visible here",
                     "'pub' in '" + name + "' reaches only the directory '" + String.join("/", source.reach()) + "/'");
@@ -740,7 +740,7 @@ final class Resolver {
                     continue;
                 }
                 if (visibility(declaration) == Visibility.PRIVATE) {
-                    hidden = "it is private in '" + source.name() + "'";
+                    hidden = "mark it 'pub' in '" + source.name() + "'";
                 } else if (other.path().isEmpty()) {
                     hidden = "it exists in the root directory, which cannot be imported";
                 } else if (other.isVisibleIn(module)) {

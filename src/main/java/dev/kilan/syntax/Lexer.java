@@ -8,7 +8,7 @@ import java.util.Set;
 final class Lexer {
 
     private static final Set<String> KEYWORDS = Set.of(
-        "import", "pub", "record", "enum", "trait", "impl", "type", "fn", "private", "mut", "self", "raises",
+        "import", "pub", "record", "enum", "trait", "impl", "type", "fn", "mut", "self", "raises",
         "provide", "using", "with",
         "const", "var", "if", "else", "while", "for", "in", "match", "return", "raise", "break", "continue",
         "catch", "capture", "true", "false");
