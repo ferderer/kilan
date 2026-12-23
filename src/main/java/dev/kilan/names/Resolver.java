@@ -568,7 +568,6 @@ final class Resolver {
                 expression(e.expression());
                 e.arms().forEach(this::arm);
             }
-            case Capture e -> expression(e.expression());
         }
     }
 

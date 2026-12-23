@@ -7,3 +7,8 @@ pub type Result<T, E> = Ok<T> | Err<E>
 
 pub record Ok<T> { value: T }
 pub record Err<E> { error: E }
+
+// Turns the outcome of an action into a value.
+pub fn capture<T, E>(action: fn() -> T raises E) -> Result<T, E> {
+    return Ok(action()) catch error => Err(error)
+}

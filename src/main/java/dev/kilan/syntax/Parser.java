@@ -403,9 +403,6 @@ public final class Parser {
         if (accept("match")) {
             return new Match(at, head(), body(this::arm));
         }
-        if (accept("capture")) {
-            return new Capture(at, choice());
-        }
         Expression expression = choice();
         if (!accept("catch")) {
             return expression;

@@ -11,7 +11,7 @@ final class Lexer {
         "import", "pub", "record", "enum", "trait", "impl", "type", "fn", "mut", "self", "raises",
         "provide", "using", "with",
         "const", "var", "if", "else", "while", "for", "in", "match", "return", "raise", "break", "continue",
-        "catch", "capture", "true", "false");
+        "catch", "true", "false");
 
     /** A line continues after these. '>' is missing because it also ends type arguments. */
     private static final Set<String> CONTINUES_AFTER = Set.of(

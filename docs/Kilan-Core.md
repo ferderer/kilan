@@ -69,7 +69,6 @@ import skl.collections { Map, Vector }
 | `[...]` | `FromItems`, `Vector`, `Entry` |
 | `..` | A range type |
 | `==` | `Equatable` |
-| `capture` | `Result` |
 
 They are otherwise ordinary declarations without special rules. The other examples in this document omit imports.
 
@@ -306,7 +305,7 @@ fn describe(count: Int) -> String {
 | Conjunction | `&&` |
 | Disjunction | <code>&#124;&#124;</code> |
 | Choice | `? :` |
-| Error handling | `catch`, `capture` |
+| Error handling | `catch` |
 
 Operands are evaluated from left to right. `&&` and `||` stop as soon as the result is known.
 
@@ -548,10 +547,14 @@ There is no `catch` for blocks. To handle the errors of several statements toget
 - `catch` uses the patterns of §4.4. The type of a name without a type is the union of the errors that are left.
 - **Candidate:** errors without a matching arm propagate.
 - Defects are not errors and cannot be caught.
-- `capture` turns the outcome into a value of type `Result<T, E>`:
+- The SKL function `capture` turns the outcome into a value of type `Result<T, E>`. It is written in Kilan and needs no support by the language:
 
 ```kl
-const outcomes = paths.iterator().map(p => capture read_file(p))
+pub fn capture<T, E>(action: fn() -> T raises E) -> Result<T, E> {
+    return Ok(action()) catch error => Err(error)
+}
+
+const outcomes = paths.iterator().map(p => capture(() => read_file(p)))
 ```
 
 ### 10.4 Callbacks
@@ -566,8 +569,7 @@ pub fn map<T, U, E, F>(self: InputIterator<T, E>, f: fn(T) -> U raises F)
 
 pub fn retry<T, E>(attempts: Int, action: fn() -> T raises E) -> T raises E {
     for _ in 1..attempts {
-        const outcome = capture action()
-        match outcome {
+        match capture(action) {
             Ok(value) => { return value }
             Err(_) => {}
         }
@@ -830,7 +832,7 @@ for         = "for" lname "in" head block ;
 with        = "with" "(" list([ lname "=" ] expr) ")" block ;
 exit        = "return" [ expr ] | "raise" expr | "break" | "continue" ;
 
-expr        = lambda | match | "capture" choice | choice [ catch ] ;
+expr        = lambda | match | choice [ catch ] ;
 lambda      = ( lname | "(" list(lname) ")" ) "=>" body ;
 match       = "match" head "{" arm { NL arm } "}" ;
 catch       = "catch" ( lname "=>" body | "{" arm { NL arm } "}" ) ;
@@ -912,7 +914,6 @@ Rules the grammar does not express:
 
 1. Duplicate keys in map and set literals (§5)
 2. Precision and rounding of `Decimal` (§3)
-3. Final name of `capture`
-4. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
-5. Architecture rules checked by the compiler, use of external packages (§11)
-6. Listing all variants of an enum, for example to find a status by its code
+3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
+4. Architecture rules checked by the compiler, use of external packages (§11)
+5. Listing all variants of an enum, for example to find a status by its code
