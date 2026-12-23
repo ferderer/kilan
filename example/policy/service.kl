@@ -1,0 +1,24 @@
+import policy.common.persistence { PolicyRepository }
+
+// What other parts of the application may do with policies.
+pub trait Policies {
+    fn count(self) -> Int
+    fn exists(self, id: Int) -> Bool
+}
+
+record PolicyService { repository: PolicyRepository }
+
+impl Policies for PolicyService {
+    fn count(self) -> Int { return self.repository.all().size() }
+
+    fn exists(self, id: Int) -> Bool {
+        return match self.repository.find(id) {
+            Some(_) => true
+            None => false
+        }
+    }
+}
+
+provide fn policies() using (repository: PolicyRepository) -> Policies {
+    return PolicyService(repository)
+}

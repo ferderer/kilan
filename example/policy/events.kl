@@ -1,0 +1,1 @@
+pub record PolicyCreated { id: Int }

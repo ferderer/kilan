@@ -11,7 +11,7 @@ public sealed interface Ast {
 
     record File(Position at, List<Import> imports, List<Declaration> declarations) implements Ast {}
 
-    record Import(Position at, boolean exported, List<String> module, List<String> names) implements Ast {}
+    record Import(Position at, List<String> module, List<String> names) implements Ast {}
 
     // Declarations
 

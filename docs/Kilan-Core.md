@@ -54,7 +54,7 @@ count = count + 1
 
 Types known to the language: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
 
-`Option`, `Result`, `Vector`, `Set` and `Map` belong to the standard library. `Option<T>` is `Some<T> | None`, `Result<T, E>` is `Ok<T> | Err<E>`. **Candidate:** these names need no import. A prototype may implement them natively, but they get no special rules apart from the literals in §5.
+`Option`, `Result`, `Vector`, `Set` and `Map` belong to the standard library. `Option<T>` is `Some<T> | None`, `Result<T, E>` is `Ok<T> | Err<E>`. These names and the traits of §8 and §9 are always available and cannot be declared again. A prototype may implement them natively, but they get no special rules apart from the literals in §5.
 
 ## 4. Records, unions and enums
 
@@ -238,6 +238,7 @@ pub fn total(self: Order) -> Int {
 ```
 
 - A value is returned only with `return`. A function without `->` returns nothing.
+- **Candidate:** a local name must differ from the other local names in scope. It may hide a name of the module.
 - There is no overloading: a name denotes one function per module, or one per type if the function has `self`.
 - A function with `self` is called only as `order.total()`, all others only as `rename(customer, "Bob")`.
 - **Candidate:** outside of `trait` and `impl`, `self` states its type and the function must be in the module that declares that type.
@@ -609,21 +610,27 @@ fn error_response(error: WebError) -> Response {
 A file is a module. Its name follows from its path: `policies/creation/validation.kl` is `policies.creation.validation`.
 
 ```kl
-import common.types { CustomerId, Money }
-import policies { Policy, create_policy }
+import common.domain { Money }
+import policy.service { Policies, Policy }
 ```
 
-Imports name each declaration. There is no `*` and no renaming. Everything is private to its file unless marked `pub`.
+Imports name each declaration by the file that contains it. There is no `*`, no renaming and no passing on of imported names. A function with `self` needs no import; it belongs to its type.
 
-**Candidate — visibility rules:**
+**Visibility.** A declaration is private to its file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it. In the root directory it is visible everywhere, also to programs that use this one as a library.
 
-1. **Face.** From outside, a directory is visible only through the file with its own name: `policies/policies.kl` is the module `policies`. It may pass on names with `pub import`.
-2. **Reach.** A file may import whatever lies directly in one of its enclosing directories: neighbouring files, and neighbouring directories through their face.
-3. **Common.** Files in a `common` directory count as lying in the directory around it. They need no face.
-4. **Config.** Only the root module `main` may import from `config`.
-5. **No cycles.** Modules must not import each other in a circle. A file therefore cannot import the face of a directory that contains it if that face uses the file.
+```text
+policy/
+    service.kl          pub -> visible in the whole program
+    events.kl           pub -> visible in the whole program
+    common/
+        domain.kl       pub -> visible in policy/
+    creation/
+        creation.kl     pub -> visible in policy/
+```
 
-Example: `claims/filing/filing.kl` may import `claims.common.claim`, `common.types` and `policies`, but not `policies.creation`.
+The interface of a directory therefore consists of the `pub` declarations of the files directly in it; `kilan api policy` lists them. What lies deeper is hidden from outside. No file has a special name or role, `common` included.
+
+Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
 
 A program starts with `main` in `main.kl`. If it ends with an error, the exit code is not zero.
 
@@ -645,8 +652,9 @@ fn list_policies() using (policies: Policies) {
 
 The compiler adds these arguments to the call. It takes them from the enclosing `with` blocks and from the `using` of the function that contains the call, and nowhere else. Nothing is searched at run time.
 
-- The type decides, not the name. A trait is satisfied by any value whose type implements it.
-- A missing value is a compile-time error. So are two matching values, even if one is nested deeper. The call then names the intended one: `write_rows(rows) using (db = target)`.
+- The type decides. A trait is satisfied by any value whose type implements it.
+- If several values have a matching type, the one with the name of the parameter is taken: `using (report_db: Database)` takes `report_db`. The name of a `provide` function is the name of its service.
+- A missing value is a compile-time error, and so are several matching values of which none has the right name. How deeply they are nested makes no difference. A call can also state the value: `write_rows(rows) using (db = target)`.
 - `using` passes access, not a copy.
 
 ### 12.2 Providing for a block: `with`
@@ -689,10 +697,10 @@ fn main() using (system: System) raises DatabaseError {
 }
 ```
 
-- `provide` is a visibility of its own beside private and `pub`, and cannot be combined with `pub`. Such a function can neither be called nor imported, not even in its own file. It has no ordinary parameters.
+- `provide` is a visibility of its own beside private and `pub`, and cannot be combined with `pub`. Such a function can neither be called nor imported, not even in its own file. It has no ordinary parameters. Several functions can provide the same type under different names.
 - The compiler uses these functions for calls in `main`, in tests and for the `using` of other `provide` functions. In all other functions a missing value remains an error; otherwise they could obtain services without declaring it.
 - It builds only what is needed, dependencies first, and each service once. Errors belong to the call that needs the service. Services are cleaned up in reverse order.
-- A cycle is a compile-time error. So are two `provide` functions for the same type, if it is needed.
+- A cycle is a compile-time error.
 - A value from `with` takes precedence over `provide`. What depends on it is built for that block. A test replaces services this way:
 
 ```kl
@@ -725,7 +733,7 @@ Notation: `[x]` optional, `{x}` repeated, `|` alternative. `list(x)` stands for 
 
 ```ebnf
 file        = { import NL } { declaration NL } ;
-import      = [ "pub" ] "import" lname { "." lname } "{" list(name) "}" ;
+import      = "import" lname { "." lname } "{" list(name) "}" ;
 name        = lname | uname ;
 
 declaration = [ "pub" ] ( record | union | enum | trait | function | constant ) | "provide" function | impl ;
@@ -814,8 +822,8 @@ Rules the grammar does not express:
 | C-07 | `map` with a callback that cannot fail | No error at the caller |
 | C-08 | Callback `raises E`, function calls it without handling or naming `E` | Compile error |
 | C-09 | Collect the same iterator into `Vector` and `Set` | Decided by the expected type |
-| C-10 | Import past the face of a directory | Compile error naming the permitted module |
-| C-11 | Circular import | Compile error showing the circle |
+| C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible |
+| C-11 | Use a name that another file declares, without importing it | Compile error with the import to add |
 | C-12 | Call a `self` function without a dot | Compile error with the correct form |
 | C-13 | `reverse` on a container without `Bidirectional` | Compile error naming the missing trait |
 | C-14 | Use a position after removing elements | Some element or a defect, never foreign memory |
@@ -827,7 +835,7 @@ Rules the grammar does not express:
 | C-20 | Register a handler with an error that does not satisfy `WebError` | Compile error naming the error |
 | C-21 | `var` at module level | Compile error |
 | C-22 | Call without a value for `using`, outside of `main` and tests | Compile error naming the type, even if a `provide` function exists |
-| C-23 | Two matching values for `using` | Compile error naming both |
+| C-23 | Two matching values for `using`, none with the name of the parameter | Compile error naming both |
 | C-24 | Call or import a `provide` function | Compile error |
 | C-25 | Circular `provide` functions | Compile error showing the circle |
 | C-26 | Replace a repository with `with` in a test | Services built by `provide` receive the replacement |
@@ -843,4 +851,5 @@ Rules the grammar does not express:
 2. Precision and rounding of `Decimal` (§3)
 3. Final name of `capture`
 4. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
-5. Listing all variants of an enum, for example to find a status by its code
+5. Architecture rules checked by the compiler (§11)
+6. Listing all variants of an enum, for example to find a status by its code

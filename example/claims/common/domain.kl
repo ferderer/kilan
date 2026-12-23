@@ -1,0 +1,5 @@
+import common.domain { Money }
+
+pub record Claim { id: Int, policy_id: Int, amount: Money }
+
+pub enum ClaimError { PolicyUnknown }

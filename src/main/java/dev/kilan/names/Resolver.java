@@ -1,0 +1,693 @@
+package dev.kilan.names;
+
+import dev.kilan.syntax.Ast;
+import dev.kilan.syntax.Ast.*;
+import dev.kilan.syntax.Diagnostic;
+import dev.kilan.syntax.Position;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Checks every name of one module: whether it exists, is visible, is unambiguous and may be used in this place.
+ * What depends on types, such as the fields and functions after a dot, is left to the type checker.
+ */
+final class Resolver {
+
+    private static final Set<String> BASIC_TYPES = Set.of("Bool", "Int", "Decimal", "String");
+
+    /** @param origin the enum or union that brought the name along, or null if it was declared or imported itself */
+    private record Symbol(Module module, Declaration declaration, String origin) {}
+
+    private final Module module;
+    private final Map<String, Module> modules;
+    private final Module prelude;
+    private final List<Diagnostic> diagnostics;
+
+    /** Types and traits, functions and constants under the names that are valid in this module. */
+    private final Map<String, List<Symbol>> symbols = new LinkedHashMap<>();
+    /** The enums in scope for each variant. */
+    private final Map<String, Set<String>> variants = new HashMap<>();
+
+    private final Scope scope = new Scope();
+    private final Set<String> typeParameters = new HashSet<>();
+    private boolean hasSelfType = false;
+
+    Resolver(Module module, Map<String, Module> modules, Module prelude, List<Diagnostic> diagnostics) {
+        this.module = module;
+        this.modules = modules;
+        this.prelude = prelude;
+        this.diagnostics = diagnostics;
+    }
+
+    void run() {
+        prelude.file().declarations().forEach(d -> bring(prelude, d));
+        declareOwn();
+        module.file().imports().forEach(this::resolveImport);
+        module.file().declarations().forEach(this::declaration);
+    }
+
+    // The names of the module
+
+    private void declareOwn() {
+        Set<String> receivers = new HashSet<>();
+        for (Declaration declaration : module.file().declarations()) {
+            String name = nameOf(declaration);
+            if (name == null) {
+                continue;
+            }
+            if (declaration instanceof FunctionDeclaration f && receiver(f.signature()).isPresent()) {
+                Optional<Type> type = receiver(f.signature()).get().type();
+                if (type.isEmpty()) {
+                    error(f.at(), "'self' needs a type here", "write 'self: Order'");
+                } else if (type.get() instanceof NamedType t && !receivers.add(t.name() + "." + name)) {
+                    error(f.at(), "'" + t.name() + "' already has a function '" + name + "'", "");
+                }
+                continue;
+            }
+            if (symbols.getOrDefault(name, List.of()).stream().anyMatch(s -> s.origin() == null)) {
+                boolean own = symbols.get(name).stream().anyMatch(s -> s.module() == module);
+                error(declaration.at(), "'" + name + "' is already declared" + (own ? "" : " by the standard library"), "");
+                continue;
+            }
+            bring(module, declaration);
+        }
+    }
+
+    private void resolveImport(Import statement) {
+        String name = String.join(".", statement.module());
+        Module source = modules.get(name);
+        if (source == null) {
+            Optional<Module> file = modules.values().stream().filter(m -> m.directory().equals(statement.module())).findFirst();
+            error(statement.at(), "there is no module '" + name + "'",
+                file.map(m -> "'" + name + "' is a directory; name the file, as in '" + m.name() + "'").orElse(""));
+            return;
+        }
+        if (source == module) {
+            error(statement.at(), "a module cannot import itself", "");
+            return;
+        }
+        for (String imported : statement.names()) {
+            Declaration declaration = find(source, imported);
+            if (declaration == null) {
+                String owner = enumWith(source, imported);
+                error(statement.at(), "'" + name + "' does not declare '" + imported + "'",
+                    owner != null ? "it is a variant; import '" + owner + "'"
+                        : hasReceiver(source, imported) ? "a function with 'self' needs no import, it belongs to its type" : suggestion(imported));
+            } else if (visibility(declaration) == Visibility.PROVIDED) {
+                error(statement.at(), "'" + imported + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
+            } else if (visibility(declaration) == Visibility.PRIVATE) {
+                error(statement.at(), "'" + imported + "' is private in '" + name + "'", "mark it 'pub' there");
+            } else if (!source.isVisibleIn(module)) {
+                error(statement.at(), "'" + imported + "' is not visible here",
+                    "'pub' in '" + name + "' reaches only the directory '" + String.join("/", source.reach()) + "/'");
+            } else if (symbols.getOrDefault(imported, List.of()).stream().anyMatch(s -> s.origin() == null)) {
+                error(statement.at(), "'" + imported + "' is already declared or imported", "");
+            } else {
+                bring(source, declaration);
+            }
+        }
+    }
+
+    /** Adds a declaration under its name, together with the variants of an enum or the records of a union. */
+    private void bring(Module source, Declaration declaration) {
+        add(nameOf(declaration), new Symbol(source, declaration, null));
+        if (declaration instanceof EnumDeclaration e) {
+            e.variants().forEach(v -> variants.computeIfAbsent(v.name(), k -> new TreeSet<>()).add(e.name()));
+        } else if (declaration instanceof TypeDeclaration t) {
+            for (String member : members(t)) {
+                Declaration record = find(source, member);
+                if (record instanceof RecordDeclaration && source != module) {
+                    add(member, new Symbol(source, record, t.name()));
+                }
+            }
+        }
+    }
+
+    private void add(String name, Symbol symbol) {
+        if (name == null) {
+            return;
+        }
+        List<Symbol> known = symbols.computeIfAbsent(name, k -> new ArrayList<>());
+        if (known.stream().noneMatch(s -> s.declaration() == symbol.declaration())) {
+            known.add(symbol);
+        } else if (symbol.origin() == null) {
+            known.replaceAll(s -> s.declaration() == symbol.declaration() ? symbol : s);
+        }
+    }
+
+    // Declarations
+
+    private void declaration(Declaration declaration) {
+        switch (declaration) {
+            case RecordDeclaration d -> withTypeParameters(d.typeParameters(), () -> {
+                unique(d.fields(), Field::name, "field");
+                for (Field field : d.fields()) {
+                    type(field.type());
+                    field.defaultValue().ifPresent(this::constant);
+                }
+            });
+            case EnumDeclaration d -> {
+                unique(d.variants(), Variant::name, "variant");
+                d.underlying().ifPresent(this::type);
+                d.variants().forEach(v -> v.values().forEach(this::constant));
+            }
+            case TypeDeclaration d -> withTypeParameters(d.typeParameters(), () -> type(d.type()));
+            case TraitDeclaration d -> withTypeParameters(d.typeParameters(), () -> {
+                d.bases().forEach(this::type);
+                Set<String> associated = associatedTypes(module, d, new HashSet<>());
+                inType(associated, () -> {
+                    for (TraitItem item : d.items()) {
+                        switch (item) {
+                            case AssociatedType a -> a.bounds().forEach(this::type);
+                            case Signature s -> function(s, null);
+                        }
+                    }
+                });
+            });
+            case ImplDeclaration d -> withTypeParameters(d.typeParameters(), () -> {
+                type(d.trait());
+                type(d.target());
+                Set<String> associated = new HashSet<>();
+                if (d.trait() instanceof NamedType t) {
+                    symbols.getOrDefault(t.name(), List.of()).stream()
+                        .filter(s -> s.declaration() instanceof TraitDeclaration)
+                        .forEach(s -> associated.addAll(associatedTypes(s.module(), (TraitDeclaration) s.declaration(), new HashSet<>())));
+                }
+                inType(associated, () -> {
+                    for (ImplItem item : d.items()) {
+                        switch (item) {
+                            case TypeDefinition t -> type(t.type());
+                            case FunctionDeclaration f -> function(f.signature(), f.body());
+                        }
+                    }
+                });
+            });
+            case FunctionDeclaration d -> function(d.signature(), d.body());
+            case ValueDeclaration d -> {
+                d.binding().type().ifPresent(this::type);
+                constant(d.binding().value());
+            }
+        }
+    }
+
+    private void function(Signature signature, Block body) {
+        withTypeParameters(signature.typeParameters(), () -> {
+            scope.open();
+            for (Parameter parameter : signature.parameters()) {
+                parameter.type().ifPresent(this::type);
+                declare(parameter.at(), parameter.name(), parameter.mutable());
+            }
+            for (Parameter parameter : signature.using()) {
+                parameter.type().ifPresent(this::type);
+                declare(parameter.at(), parameter.name(), parameter.mutable());
+            }
+            signature.result().ifPresent(this::type);
+            signature.raises().ifPresent(this::type);
+            if (body != null) {
+                block(body);
+            }
+            scope.close();
+        });
+    }
+
+    private void withTypeParameters(List<TypeParameter> parameters, Runnable content) {
+        List<String> added = new ArrayList<>();
+        for (TypeParameter parameter : parameters) {
+            if (typeParameters.add(parameter.name())) {
+                added.add(parameter.name());
+            } else {
+                error(parameter.at(), "'" + parameter.name() + "' is already declared", "");
+            }
+        }
+        parameters.forEach(p -> p.bounds().forEach(this::type));
+        content.run();
+        added.forEach(typeParameters::remove);
+    }
+
+    /** The inside of a trait or impl, where Self and the associated types are known. */
+    private void inType(Set<String> associated, Runnable content) {
+        Set<String> added = new HashSet<>(associated);
+        added.removeIf(name -> !typeParameters.add(name));
+        hasSelfType = true;
+        content.run();
+        hasSelfType = false;
+        typeParameters.removeAll(added);
+    }
+
+    private Set<String> associatedTypes(Module source, TraitDeclaration trait, Set<TraitDeclaration> seen) {
+        Set<String> result = new HashSet<>();
+        if (!seen.add(trait)) {
+            return result;
+        }
+        trait.items().stream().filter(i -> i instanceof AssociatedType).forEach(i -> result.add(((AssociatedType) i).name()));
+        for (Type base : trait.bases()) {
+            if (base instanceof NamedType t) {
+                Symbol symbol = lookup(source, t.name());
+                if (symbol != null && symbol.declaration() instanceof TraitDeclaration b) {
+                    result.addAll(associatedTypes(symbol.module(), b, seen));
+                }
+            }
+        }
+        return result;
+    }
+
+    private <T extends Ast> void unique(List<T> items, java.util.function.Function<T, String> name, String kind) {
+        Set<String> seen = new HashSet<>();
+        for (T item : items) {
+            if (!seen.add(name.apply(item))) {
+                error(item.at(), "the " + kind + " '" + name.apply(item) + "' is declared twice", "");
+            }
+        }
+    }
+
+    // Types
+
+    private void type(Type type) {
+        switch (type) {
+            case NamedType t -> {
+                t.arguments().forEach(this::type);
+                if (typeParameters.contains(t.name()) || BASIC_TYPES.contains(t.name())) {
+                    return;
+                }
+                if (t.name().equals("Self")) {
+                    if (!hasSelfType) {
+                        error(t.at(), "'Self' exists only in a trait or impl", "");
+                    }
+                    return;
+                }
+                List<Symbol> found = symbols.getOrDefault(t.name(), List.of());
+                if (t.member().isPresent()) {
+                    found.stream().findFirst().ifPresentOrElse(s -> qualified(t.at(), s, t.member().get()), () -> unknown(t.at(), t.name(), "type"));
+                } else if (found.isEmpty()) {
+                    if (variants.containsKey(t.name())) {
+                        error(t.at(), "'" + t.name() + "' is a variant, not a type", "the type is '" + variants.get(t.name()).iterator().next() + "'");
+                    } else {
+                        unknown(t.at(), t.name(), "type");
+                    }
+                } else if (found.size() > 1) {
+                    ambiguous(t.at(), t.name(), found, Set.of());
+                }
+            }
+            case FunctionType t -> {
+                t.parameters().forEach(this::type);
+                t.using().forEach(this::type);
+                t.result().ifPresent(this::type);
+                t.raises().ifPresent(this::type);
+            }
+            case UnionType t -> t.members().forEach(this::type);
+        }
+    }
+
+    /** An uppercase name in an expression or pattern: a variant or a record. */
+    private void caseName(Position at, String name) {
+        List<Symbol> types = symbols.getOrDefault(name, List.of());
+        Set<String> enums = variants.getOrDefault(name, Set.of());
+        if (types.size() + enums.size() > 1) {
+            ambiguous(at, name, types, enums);
+        } else if (types.isEmpty() && enums.isEmpty()) {
+            unknown(at, name, "variant or record");
+        }
+    }
+
+    private void qualified(Position at, Symbol owner, String name) {
+        boolean known = switch (owner.declaration()) {
+            case EnumDeclaration e -> e.variants().stream().anyMatch(v -> v.name().equals(name));
+            case TypeDeclaration t -> members(t).contains(name);
+            default -> true;
+        };
+        if (!known) {
+            error(at, "'" + nameOf(owner.declaration()) + "' has no '" + name + "'", "");
+        }
+    }
+
+    private void ambiguous(Position at, String name, List<Symbol> types, Set<String> enums) {
+        List<String> forms = new ArrayList<>();
+        for (Symbol symbol : types) {
+            String union = symbol.origin() != null ? symbol.origin() : unionWith(symbol.module(), name);
+            if (union != null) {
+                forms.add("'" + union + "." + name + "'");
+            }
+        }
+        enums.forEach(e -> forms.add("'" + e + "." + name + "'"));
+        error(at, "'" + name + "' is ambiguous", "write " + String.join(" or ", forms));
+    }
+
+    // Statements
+
+    private void block(Block block) {
+        scope.open();
+        block.statements().forEach(this::statement);
+        scope.close();
+    }
+
+    private void statement(Statement statement) {
+        switch (statement) {
+            case Block s -> block(s);
+            case Binding s -> {
+                s.type().ifPresent(this::type);
+                expression(s.value());
+                declare(s.at(), s.name(), s.mutable());
+            }
+            case Assignment s -> {
+                expression(s.value());
+                assignment(s);
+            }
+            case If s -> {
+                expression(s.condition());
+                block(s.then());
+                s.otherwise().ifPresent(this::statement);
+            }
+            case While s -> {
+                expression(s.condition());
+                block(s.body());
+            }
+            case For s -> {
+                expression(s.items());
+                scope.open();
+                declare(s.at(), s.name(), false);
+                block(s.body());
+                scope.close();
+            }
+            case With s -> {
+                scope.open();
+                for (Provision provision : s.values()) {
+                    expression(provision.value());
+                    provision.name().ifPresent(name -> declare(provision.at(), name, false));
+                }
+                block(s.body());
+                scope.close();
+            }
+            case Return s -> s.value().ifPresent(this::expression);
+            case Raise s -> expression(s.error());
+            case Break s -> { }
+            case Continue s -> { }
+            case ExpressionStatement s -> expression(s.expression());
+        }
+    }
+
+    private void assignment(Assignment assignment) {
+        String name = assignment.target().getFirst();
+        Scope.Local local = scope.find(name);
+        if (local == null) {
+            if (symbols.containsKey(name)) {
+                error(assignment.at(), "'" + name + "' cannot be changed", "only variables declared with 'var' can");
+            } else {
+                unknown(assignment.at(), name, "variable");
+            }
+        } else if (!local.mutable()) {
+            error(assignment.at(), "'" + name + "' cannot be changed", "declare it with 'var', or a parameter with 'mut'");
+        } else if (local.lambda() < scope.lambda) {
+            error(assignment.at(), "a lambda cannot change '" + name + "'", "it works with a copy; return the new value instead");
+        }
+    }
+
+    private void declare(Position at, String name, boolean mutable) {
+        if (name.startsWith("_")) {
+            return;
+        }
+        if (scope.find(name) != null) {
+            error(at, "'" + name + "' is already declared here", "choose another name");
+        }
+        scope.add(name, mutable);
+    }
+
+    // Expressions
+
+    private void expression(Expression expression) {
+        switch (expression) {
+            case IntegerLiteral e -> { }
+            case DecimalLiteral e -> { }
+            case BooleanLiteral e -> { }
+            case StringLiteral e -> { }
+            case Interpolation e -> e.parts().forEach(this::expression);
+            case RecordLiteral e -> {
+                e.type().ifPresent(t -> {
+                    if (t.member().isPresent()) {
+                        type(t);
+                    } else {
+                        t.arguments().forEach(this::type);
+                        caseName(t.at(), t.name());
+                    }
+                });
+                unique(e.fields(), FieldValue::name, "field");
+                e.fields().forEach(f -> expression(f.value()));
+            }
+            case ListLiteral e -> e.items().forEach(i -> {
+                i.key().ifPresent(this::expression);
+                expression(i.value());
+            });
+            case Name e -> name(e);
+            case TypeName e -> {
+                e.arguments().forEach(this::type);
+                caseName(e.at(), e.name());
+            }
+            case Member e -> {
+                if (e.target() instanceof TypeName t) {
+                    boolean variant = Character.isUpperCase(e.name().charAt(0));
+                    type(new NamedType(t.at(), t.name(), t.arguments(), variant ? Optional.of(e.name()) : Optional.empty()));
+                } else {
+                    expression(e.target());
+                }
+            }
+            case Call e -> {
+                expression(e.target());
+                e.typeArguments().forEach(this::type);
+                e.arguments().forEach(this::expression);
+                e.using().forEach(p -> expression(p.value()));
+            }
+            case Unary e -> expression(e.operand());
+            case Binary e -> {
+                expression(e.left());
+                expression(e.right());
+            }
+            case Choice e -> {
+                expression(e.condition());
+                expression(e.then());
+                expression(e.otherwise());
+            }
+            case Lambda e -> {
+                scope.open();
+                scope.lambda++;
+                e.parameters().forEach(p -> declare(e.at(), p, false));
+                statement(e.body());
+                scope.lambda--;
+                scope.close();
+            }
+            case Match e -> {
+                expression(e.subject());
+                e.arms().forEach(this::arm);
+            }
+            case Catch e -> {
+                expression(e.expression());
+                e.arms().forEach(this::arm);
+            }
+            case Capture e -> expression(e.expression());
+        }
+    }
+
+    private void name(Name name) {
+        if (scope.find(name.name()) != null) {
+            return;
+        }
+        if (name.name().equals("self")) {
+            error(name.at(), "this function has no 'self'", "");
+            return;
+        }
+        List<Symbol> found = symbols.getOrDefault(name.name(), List.of());
+        if (!found.isEmpty()) {
+            if (visibility(found.getFirst().declaration()) == Visibility.PROVIDED) {
+                error(name.at(), "'" + name.name() + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
+            }
+        } else if (hasReceiver(module, name.name())) {
+            error(name.at(), "'" + name.name() + "' is a function with 'self'", "call it as 'value." + name.name() + "(...)'");
+        } else {
+            unknown(name.at(), name.name(), "name");
+        }
+    }
+
+    private void arm(Arm arm) {
+        scope.open();
+        pattern(arm.pattern());
+        statement(arm.body());
+        scope.close();
+    }
+
+    private void pattern(Pattern pattern) {
+        switch (pattern) {
+            case LiteralPattern p -> { }
+            case VariablePattern p -> {
+                p.type().ifPresent(t -> {
+                    type(t);
+                    if (t instanceof NamedType n && typeParameters.contains(n.name()) && n.member().isEmpty()) {
+                        error(t.at(), "a pattern cannot test for the type parameter '" + n.name() + "'", "");
+                    }
+                });
+                declare(p.at(), p.name(), false);
+            }
+            case CasePattern p -> {
+                if (p.qualifier().isPresent()) {
+                    type(new NamedType(p.at(), p.qualifier().get(), List.of(), Optional.of(p.name())));
+                } else {
+                    caseName(p.at(), p.name());
+                }
+                p.content().ifPresent(this::pattern);
+            }
+        }
+    }
+
+    /** Values outside of functions: no calls, except to create a record with one field. */
+    private void constant(Expression expression) {
+        expression(expression);
+        Position at = notConstant(expression);
+        if (at != null) {
+            error(at, "this value is not constant", "a module and the predefined fields of an enum are not computed at run time");
+        }
+    }
+
+    private Position notConstant(Expression expression) {
+        return switch (expression) {
+            case IntegerLiteral e -> null;
+            case DecimalLiteral e -> null;
+            case BooleanLiteral e -> null;
+            case StringLiteral e -> null;
+            case Name e -> null;
+            case TypeName e -> null;
+            case Interpolation e -> first(e.parts());
+            case RecordLiteral e -> first(e.fields().stream().map(FieldValue::value).toList());
+            case ListLiteral e -> {
+                List<Expression> values = new ArrayList<>();
+                e.items().forEach(i -> {
+                    i.key().ifPresent(values::add);
+                    values.add(i.value());
+                });
+                yield first(values);
+            }
+            case Member e -> notConstant(e.target());
+            case Call e -> e.target() instanceof TypeName ? first(e.arguments()) : e.at();
+            case Unary e -> notConstant(e.operand());
+            case Binary e -> first(List.of(e.left(), e.right()));
+            case Choice e -> first(List.of(e.condition(), e.then(), e.otherwise()));
+            default -> expression.at();
+        };
+    }
+
+    private Position first(List<Expression> expressions) {
+        return expressions.stream().map(this::notConstant).filter(p -> p != null).findFirst().orElse(null);
+    }
+
+    // Searching
+
+    private static String nameOf(Declaration declaration) {
+        return switch (declaration) {
+            case RecordDeclaration d -> d.name();
+            case EnumDeclaration d -> d.name();
+            case TypeDeclaration d -> d.name();
+            case TraitDeclaration d -> d.name();
+            case FunctionDeclaration d -> d.signature().name();
+            case ValueDeclaration d -> d.binding().name();
+            case ImplDeclaration d -> null;
+        };
+    }
+
+    private static Visibility visibility(Declaration declaration) {
+        boolean exported = switch (declaration) {
+            case RecordDeclaration d -> d.exported();
+            case EnumDeclaration d -> d.exported();
+            case TypeDeclaration d -> d.exported();
+            case TraitDeclaration d -> d.exported();
+            case ValueDeclaration d -> d.exported();
+            case FunctionDeclaration d -> d.visibility() == Visibility.EXPORTED;
+            case ImplDeclaration d -> false;
+        };
+        return declaration instanceof FunctionDeclaration f ? f.visibility() : exported ? Visibility.EXPORTED : Visibility.PRIVATE;
+    }
+
+    private static Optional<Parameter> receiver(Signature signature) {
+        return signature.parameters().stream().filter(p -> p.name().equals("self")).findFirst();
+    }
+
+    /** A declaration that can be named on its own, so not a function with 'self'. */
+    private static Declaration find(Module module, String name) {
+        return module.file().declarations().stream()
+            .filter(d -> name.equals(nameOf(d)) && !(d instanceof FunctionDeclaration f && receiver(f.signature()).isPresent()))
+            .findFirst().orElse(null);
+    }
+
+    private static boolean hasReceiver(Module module, String name) {
+        return module.file().declarations().stream()
+            .anyMatch(d -> d instanceof FunctionDeclaration f && f.signature().name().equals(name) && receiver(f.signature()).isPresent());
+    }
+
+    private static String enumWith(Module module, String variant) {
+        return module.file().declarations().stream()
+            .filter(d -> d instanceof EnumDeclaration e && e.variants().stream().anyMatch(v -> v.name().equals(variant)))
+            .map(Resolver::nameOf).findFirst().orElse(null);
+    }
+
+    private static String unionWith(Module module, String member) {
+        return module.file().declarations().stream()
+            .filter(d -> d instanceof TypeDeclaration t && members(t).contains(member))
+            .map(Resolver::nameOf).findFirst().orElse(null);
+    }
+
+    private static List<String> members(TypeDeclaration declaration) {
+        List<Type> types = declaration.type() instanceof UnionType u ? u.members() : List.of(declaration.type());
+        return types.stream().filter(t -> t instanceof NamedType).map(t -> ((NamedType) t).name()).toList();
+    }
+
+    /** What a name means in another module; used to follow the bases of a trait. */
+    private Symbol lookup(Module source, String name) {
+        Declaration own = find(source, name);
+        if (own != null) {
+            return new Symbol(source, own, null);
+        }
+        for (Import statement : source.file().imports()) {
+            Module target = modules.get(String.join(".", statement.module()));
+            if (target != null && statement.names().contains(name) && find(target, name) != null) {
+                return new Symbol(target, find(target, name), null);
+            }
+        }
+        Declaration common = find(prelude, name);
+        return common == null ? null : new Symbol(prelude, common, null);
+    }
+
+    // Messages
+
+    private void unknown(Position at, String name, String kind) {
+        error(at, "unknown " + kind + " '" + name + "'", suggestion(name));
+    }
+
+    /** The import that would make the name known, or the reason why there is none. */
+    private String suggestion(String name) {
+        String hidden = "";
+        for (Module other : modules.values()) {
+            Declaration declaration = other == module ? null : find(other, name);
+            String imported = name;
+            if (declaration == null && other != module && enumWith(other, name) != null) {
+                imported = enumWith(other, name);
+                declaration = find(other, imported);
+            }
+            if (declaration == null || visibility(declaration) == Visibility.PROVIDED) {
+                continue;
+            }
+            if (visibility(declaration) == Visibility.EXPORTED && other.isVisibleIn(module)) {
+                return "add 'import " + other.name() + " { " + imported + " }'";
+            }
+            hidden = "it exists in '" + other.name() + "' but is not visible here";
+        }
+        return hidden;
+    }
+
+    private void error(Position at, String message, String hint) {
+        if (diagnostics.stream().noneMatch(d -> d.at().equals(at) && d.message().equals(message))) {
+            diagnostics.add(new Diagnostic(at, message, hint));
+        }
+    }
+}

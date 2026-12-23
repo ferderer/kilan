@@ -1,0 +1,17 @@
+import claims.common.domain { Claim }
+
+pub trait ClaimRepository {
+    fn all(self) -> Vector<Claim>
+    fn add(self, claim: Claim)
+}
+
+record MemoryClaimRepository
+
+impl ClaimRepository for MemoryClaimRepository {
+    fn all(self) -> Vector<Claim> { return [] }
+    fn add(self, claim: Claim) {}
+}
+
+provide fn claim_repository() -> ClaimRepository {
+    return MemoryClaimRepository
+}

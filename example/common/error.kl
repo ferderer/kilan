@@ -1,0 +1,21 @@
+pub enum Severity: Int { Info(10), Warn(20), Error(30) }
+
+pub enum HttpStatus: Int { NotFound(404), Conflict(409), ServiceUnavailable(503) }
+
+pub record ErrorInfo {
+    status: HttpStatus,
+    severity: Severity,
+    context: Context = [],
+}
+
+pub trait WebError {
+    fn status(self) -> HttpStatus
+}
+
+impl WebError for ErrorInfo {
+    fn status(self) -> HttpStatus { return self.status }
+}
+
+pub enum DatabaseError: ErrorInfo {
+    ConnectionLost(ServiceUnavailable, Error),
+}

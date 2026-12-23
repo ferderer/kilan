@@ -1,0 +1,8 @@
+import claims.common.domain { Claim, ClaimError }
+import claims.common.persistence { ClaimRepository }
+import policy.service { Policies }
+
+pub fn file_claim(claim: Claim) using (policies: Policies, repository: ClaimRepository) raises ClaimError {
+    if !policies.exists(claim.policy_id) { raise PolicyUnknown }
+    repository.add(claim)
+}

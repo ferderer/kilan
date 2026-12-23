@@ -1,0 +1,13 @@
+import common.system { Database, DatabaseFailure, System }
+
+record SqlDatabase { url: String }
+
+impl Database for SqlDatabase {
+    fn execute(self, statement: String) raises DatabaseFailure {
+        if self.url.is_empty() { raise Unavailable }
+    }
+}
+
+provide fn database() using (system: System) -> Database {
+    return SqlDatabase(system.env("DATABASE_URL").or("jdbc:h2:mem"))
+}
