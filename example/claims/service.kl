@@ -1,0 +1,15 @@
+import claims.common.persistence { ClaimRepository }
+
+pub trait Claims {
+    fn count(self) -> Int
+}
+
+record ClaimService { repository: ClaimRepository }
+
+impl Claims for ClaimService {
+    fn count(self) -> Int { return self.repository.all().size() }
+}
+
+provide fn claims() using (repository: ClaimRepository) -> Claims {
+    return ClaimService(repository)
+}

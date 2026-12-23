@@ -1,0 +1,11 @@
+import claims.service { Claims }
+import policy.service { Policies }
+import common.system { System }
+
+fn main() using (system: System) {
+    run()
+}
+
+fn run() using (policies: Policies, claims: Claims) {
+    print("{policies.count()} policies, {claims.count()} claims")
+}

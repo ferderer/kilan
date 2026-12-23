@@ -1,0 +1,24 @@
+import common.system { Database, DatabaseFailure }
+import policy.common.domain { PolicyDraft }
+
+pub trait PolicyRepository {
+    fn all(self) -> Vector<PolicyDraft>
+    fn find(self, id: Int) -> Option<PolicyDraft>
+    fn save(self, draft: PolicyDraft) raises DatabaseFailure
+}
+
+record SqlPolicyRepository { database: Database }
+
+impl PolicyRepository for SqlPolicyRepository {
+    fn all(self) -> Vector<PolicyDraft> { return [] }
+
+    fn find(self, id: Int) -> Option<PolicyDraft> { return None }
+
+    fn save(self, draft: PolicyDraft) raises DatabaseFailure {
+        self.database.execute("insert into policy values ({draft.id})")
+    }
+}
+
+provide fn policy_repository() using (database: Database) -> PolicyRepository {
+    return SqlPolicyRepository(database)
+}

@@ -85,21 +85,24 @@ public final class Parser {
                 if (!declarations.isEmpty()) {
                     throw error("imports must come before all declarations", "");
                 }
-                return imports.add(importNames(exported));
+                if (exported) {
+                    throw error("an import cannot be 'pub'", "declare the name where it has to be visible");
+                }
+                return imports.add(importNames());
             }
             return declarations.add(declaration(exported));
         });
         return new File(at, List.copyOf(imports), List.copyOf(declarations));
     }
 
-    private Import importNames(boolean exported) {
+    private Import importNames() {
         Position at = expect("import");
         List<String> module = new ArrayList<>();
         do {
             module.add(name());
         } while (accept("."));
         expect("{");
-        return new Import(at, exported, List.copyOf(module), list("}", () -> at(TokenType.TYPE_NAME) ? typeName() : name()));
+        return new Import(at, List.copyOf(module), list("}", () -> at(TokenType.TYPE_NAME) ? typeName() : name()));
     }
 
     private Declaration declaration(boolean exported) {

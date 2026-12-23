@@ -1,0 +1,10 @@
+import common.domain { Money }
+
+pub enum PolicyStatus { Draft, Active }
+
+pub record PolicyDraft {
+    id: Int,
+    holder: String,
+    coverage: Money,
+    status: PolicyStatus = Draft,
+}

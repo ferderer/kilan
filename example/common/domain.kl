@@ -1,0 +1,3 @@
+pub record Money { amount: Decimal, currency: Currency }
+
+pub enum Currency { Euro, Dollar }

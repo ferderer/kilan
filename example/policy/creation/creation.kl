@@ -1,0 +1,21 @@
+import common.domain { Money }
+import common.error { DatabaseError }
+import policy.common.domain { PolicyDraft }
+import policy.common.error { PolicyError }
+import policy.common.persistence { PolicyRepository }
+import policy.events { PolicyCreated }
+
+pub record CreatePolicy { holder: String, coverage: Money }
+
+pub fn create_policy(request: CreatePolicy, id: Int)
+    using (repository: PolicyRepository)
+    -> PolicyCreated
+    raises PolicyError | DatabaseError {
+
+    if request.holder.is_empty() {
+        raise HolderMissing { context: ["id": id] }
+    }
+    const draft = PolicyDraft { id: id, holder: request.holder, coverage: request.coverage }
+    repository.save(draft) catch _error => raise ConnectionLost
+    return PolicyCreated(id)
+}
