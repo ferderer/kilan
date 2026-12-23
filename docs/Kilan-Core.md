@@ -671,7 +671,7 @@ export = ["events", "creation.forms"]
 - `export` lists the modules of a package that are visible everywhere, besides the package directory itself. It names whole modules, never single declarations.
 - From outside, only exported modules of a package can be imported, also within the same application. `public = true` ends at the border of the package.
 - Name and version of a package are required; `export` is optional. The root directory can state `[dependencies]` without being a package.
-- A package can be taken out of the application. All files in its directory and below therefore import only from there from packages listed in its `[dependencies]` and from the SKL.
+- A package can be taken out of the application. All files in its directory and below therefore import only from there, from packages listed in its `[dependencies]` and from the SKL.
 - The reach is a property of the module, never of a single declaration. Declarations that reach further than their neighbours get a directory of their own:
 
 ```text
