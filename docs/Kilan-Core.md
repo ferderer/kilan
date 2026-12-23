@@ -81,7 +81,7 @@ record None
 ```
 
 - A field with a default value may be omitted when the record is created. All other fields are required.
-- Fields are as visible as their record. **Candidate:** a field marked `private` is visible only in its own file; other files then cannot use the record literal and need a function.
+- Fields are as visible as their record. To hide them, keep the record in its file and make a trait `pub` that it implements.
 - A record without fields has exactly one value, written like its name: `None`.
 
 A field of a `var` can be changed:
@@ -616,7 +616,7 @@ import policy { Policies, PolicyCreated }
 
 An import names each declaration. There is no `*`, no renaming and no passing on of imported names. A function with `self` needs no import; it belongs to its type.
 
-**Visibility.** A declaration is private to its file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it.
+**Visibility.** A declaration is visible only in its own file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it.
 
 ```text
 policy/
@@ -638,7 +638,7 @@ policy/
 public = true
 ```
 
-Its `pub` declarations are then visible everywhere: in the whole program, however deep the module lies, and in programs that use this one as a library. This applies only to the files directly in the directory, not to directories below it, and what is private stays private. The root directory is always public. **Open:** how a program names a library.
+Its `pub` declarations are then visible everywhere: in the whole program, however deep the module lies, and in programs that use this one as a library. This applies only to the files directly in the directory, not to directories below it, and `pub` is still required. The root directory is always public. **Open:** how a program names a library.
 
 Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
 
@@ -707,7 +707,7 @@ fn main() using (system: System) raises DatabaseError {
 }
 ```
 
-- `provide` is a visibility of its own beside private and `pub`, and cannot be combined with `pub`. Such a function can neither be called nor imported, not even in its own file. It has no ordinary parameters. Several functions can provide the same type under different names.
+- `provide` is a visibility of its own and cannot be combined with `pub`. Such a function can neither be called nor imported, not even in its own file. It has no ordinary parameters. Several functions can provide the same type under different names.
 - The compiler uses these functions for calls in `main`, in tests and for the `using` of other `provide` functions. In all other functions a missing value remains an error; otherwise they could obtain services without declaring it.
 - It builds only what is needed, dependencies first, and each service once. Errors belong to the call that needs the service. Services are cleaned up in reverse order.
 - A cycle is a compile-time error.
@@ -749,7 +749,7 @@ name        = lname | uname ;
 declaration = [ "pub" ] ( record | union | enum | trait | function | constant ) | "provide" function | impl ;
 constant    = "const" lname [ ":" type ] "=" expr ;
 record      = "record" uname [ type_params ] [ "{" list(field) "}" ] ;
-field       = [ "private" ] lname ":" type [ "=" expr ] ;
+field       = lname ":" type [ "=" expr ] ;
 union       = "type" uname [ type_params ] "=" type ;
 enum        = "enum" uname [ ":" type ] "{" list(variant) "}" ;
 variant     = uname [ "(" list(expr) ")" ] ;

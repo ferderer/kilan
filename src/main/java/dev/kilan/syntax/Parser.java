@@ -159,10 +159,9 @@ public final class Parser {
 
     private Field field() {
         Position at = here();
-        boolean hidden = accept("private");
         String name = name();
         expect(":");
-        return new Field(at, hidden, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
+        return new Field(at, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
     }
 
     private Variant variant() {
