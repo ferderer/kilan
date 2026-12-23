@@ -1,6 +1,6 @@
-import claims.service { Claims }
-import policy.service { Policies }
-import common.system { System }
+import claims { Claims }
+import common { System }
+import policy { Policies }
 
 fn main() using (system: System) {
     run()

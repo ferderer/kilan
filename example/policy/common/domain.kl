@@ -1,4 +1,4 @@
-import common.domain { Money }
+import common { Money }
 
 pub enum PolicyStatus { Draft, Active }
 

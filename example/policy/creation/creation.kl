@@ -1,9 +1,6 @@
-import common.domain { Money }
-import common.error { DatabaseError }
-import policy.common.domain { PolicyDraft }
-import policy.common.error { PolicyError }
-import policy.common.persistence { PolicyRepository }
-import policy.events { PolicyCreated }
+import common { DatabaseError, Money }
+import policy { PolicyCreated }
+import policy.common { PolicyDraft, PolicyError, PolicyRepository }
 
 pub record CreatePolicy { holder: String, coverage: Money }
 

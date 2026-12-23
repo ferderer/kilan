@@ -1,4 +1,4 @@
-import common.domain { Money }
+import common { Money }
 
 pub record Claim { id: Int, policy_id: Int, amount: Money }
 

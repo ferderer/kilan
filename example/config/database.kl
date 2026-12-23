@@ -1,4 +1,4 @@
-import common.system { Database, DatabaseFailure, System }
+import common { Database, DatabaseFailure, System }
 
 record SqlDatabase { url: String }
 

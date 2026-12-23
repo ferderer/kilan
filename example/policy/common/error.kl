@@ -1,4 +1,4 @@
-import common.error { ErrorInfo, HttpStatus, Severity }
+import common { ErrorInfo, HttpStatus, Severity }
 
 pub enum PolicyError: ErrorInfo {
     HolderMissing(Conflict, Warn),

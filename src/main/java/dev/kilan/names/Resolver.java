@@ -15,7 +15,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Checks every name of one module: whether it exists, is visible, is unambiguous and may be used in this place.
+ * Checks every name of one file: whether it exists, is visible, is unambiguous and may be used in this place.
  * What depends on types, such as the fields and functions after a dot, is left to the type checker.
  */
 final class Resolver {
@@ -23,14 +23,15 @@ final class Resolver {
     private static final Set<String> BASIC_TYPES = Set.of("Bool", "Int", "Decimal", "String");
 
     /** @param origin the enum or union that brought the name along, or null if it was declared or imported itself */
-    private record Symbol(Module module, Declaration declaration, String origin) {}
+    private record Symbol(SourceFile file, Declaration declaration, String origin) {}
 
+    private final SourceFile file;
     private final Module module;
     private final Map<String, Module> modules;
-    private final Module prelude;
+    private final SourceFile prelude;
     private final List<Diagnostic> diagnostics;
 
-    /** Types and traits, functions and constants under the names that are valid in this module. */
+    /** Types and traits, functions and constants under the names that are valid in this file. */
     private final Map<String, List<Symbol>> symbols = new LinkedHashMap<>();
     /** The enums in scope for each variant. */
     private final Map<String, Set<String>> variants = new HashMap<>();
@@ -39,7 +40,8 @@ final class Resolver {
     private final Set<String> typeParameters = new HashSet<>();
     private boolean hasSelfType = false;
 
-    Resolver(Module module, Map<String, Module> modules, Module prelude, List<Diagnostic> diagnostics) {
+    Resolver(SourceFile file, Module module, Map<String, Module> modules, SourceFile prelude, List<Diagnostic> diagnostics) {
+        this.file = file;
         this.module = module;
         this.modules = modules;
         this.prelude = prelude;
@@ -47,17 +49,38 @@ final class Resolver {
     }
 
     void run() {
-        prelude.file().declarations().forEach(d -> bring(prelude, d));
+        prelude.syntax().declarations().forEach(d -> bring(prelude, d));
+        siblings(file).forEach(this::bringExported);
         declareOwn();
-        module.file().imports().forEach(this::resolveImport);
-        module.file().declarations().forEach(this::declaration);
+        file.syntax().imports().forEach(this::resolveImport);
+        file.syntax().declarations().forEach(this::declaration);
     }
 
-    // The names of the module
+    // The names of the file
+
+    /** The other files of the same directory. Their 'pub' declarations need no import. */
+    private List<SourceFile> siblings(SourceFile source) {
+        return source == prelude ? List.of()
+            : modules.get(Module.name(source.directory())).files().stream().filter(f -> f != source).toList();
+    }
+
+    private void bringExported(SourceFile source) {
+        for (Declaration declaration : source.syntax().declarations()) {
+            String name = nameOf(declaration);
+            if (visibility(declaration) == Visibility.EXPORTED && find(source, name) == declaration && declared(name) == null) {
+                bring(source, declaration);
+            }
+        }
+    }
+
+    /** What the name stands for if it was declared or imported itself. */
+    private Symbol declared(String name) {
+        return symbols.getOrDefault(name, List.of()).stream().filter(s -> s.origin() == null).findFirst().orElse(null);
+    }
 
     private void declareOwn() {
         Set<String> receivers = new HashSet<>();
-        for (Declaration declaration : module.file().declarations()) {
+        for (Declaration declaration : file.syntax().declarations()) {
             String name = nameOf(declaration);
             if (name == null) {
                 continue;
@@ -68,63 +91,87 @@ final class Resolver {
                     error(f.at(), "'self' needs a type here", "write 'self: Order'");
                 } else if (type.get() instanceof NamedType t && !receivers.add(t.name() + "." + name)) {
                     error(f.at(), "'" + t.name() + "' already has a function '" + name + "'", "");
+                } else if (type.get() instanceof NamedType t) {
+                    siblings(file).stream().filter(s -> hasFunction(s, name, t.name())).findFirst().ifPresent(s ->
+                        error(f.at(), "'" + t.name() + "' already has a function '" + name + "'", "see '" + s.name() + "'"));
                 }
                 continue;
             }
-            if (symbols.getOrDefault(name, List.of()).stream().anyMatch(s -> s.origin() == null)) {
-                boolean own = symbols.get(name).stream().anyMatch(s -> s.module() == module);
-                error(declaration.at(), "'" + name + "' is already declared" + (own ? "" : " by the standard library"), "");
+            Symbol known = declared(name);
+            if (known != null) {
+                String where = known.file() == file ? "" : known.file() == prelude ? " by the standard library" : " in '" + known.file().name() + "'";
+                error(declaration.at(), "'" + name + "' is already declared" + where, "");
                 continue;
             }
-            bring(module, declaration);
+            bring(file, declaration);
         }
+    }
+
+    /** Whether another file declares a function with 'self' for the type that this file knows under the given name. */
+    private boolean hasFunction(SourceFile other, String function, String type) {
+        Symbol here = lookup(file, type);
+        Symbol there = lookup(other, type);
+        return here != null && there != null && here.declaration() == there.declaration()
+            && other.syntax().declarations().stream().anyMatch(d -> d instanceof FunctionDeclaration f
+                && f.signature().name().equals(function)
+                && receiver(f.signature()).flatMap(Parameter::type).filter(t -> t instanceof NamedType n && n.name().equals(type)).isPresent());
     }
 
     private void resolveImport(Import statement) {
-        String name = String.join(".", statement.module());
+        String name = Module.name(statement.module());
         Module source = modules.get(name);
         if (source == null) {
-            Optional<Module> file = modules.values().stream().filter(m -> m.directory().equals(statement.module())).findFirst();
-            error(statement.at(), "there is no module '" + name + "'",
-                file.map(m -> "'" + name + "' is a directory; name the file, as in '" + m.name() + "'").orElse(""));
+            error(statement.at(), "there is no module '" + name + "'", missingModule(statement));
             return;
         }
         if (source == module) {
-            error(statement.at(), "a module cannot import itself", "");
+            error(statement.at(), "a module cannot import itself", "files of the same directory see each other's 'pub' declarations");
             return;
         }
         for (String imported : statement.names()) {
-            Declaration declaration = find(source, imported);
-            if (declaration == null) {
-                String owner = enumWith(source, imported);
+            Symbol symbol = find(source, imported);
+            if (symbol == null) {
+                String owner = source.files().stream().map(f -> enumWith(f, imported)).filter(e -> e != null).findFirst().orElse(null);
                 error(statement.at(), "'" + name + "' does not declare '" + imported + "'",
                     owner != null ? "it is a variant; import '" + owner + "'"
-                        : hasReceiver(source, imported) ? "a function with 'self' needs no import, it belongs to its type" : suggestion(imported));
-            } else if (visibility(declaration) == Visibility.PROVIDED) {
+                        : source.files().stream().anyMatch(f -> hasReceiver(f, imported)) ? "a function with 'self' needs no import, it belongs to its type"
+                        : suggestion(imported));
+            } else if (visibility(symbol.declaration()) == Visibility.PROVIDED) {
                 error(statement.at(), "'" + imported + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
-            } else if (visibility(declaration) == Visibility.PRIVATE) {
-                error(statement.at(), "'" + imported + "' is private in '" + name + "'", "mark it 'pub' there");
+            } else if (visibility(symbol.declaration()) == Visibility.PRIVATE) {
+                error(statement.at(), "'" + imported + "' is private in '" + symbol.file().name() + "'", "mark it 'pub' there");
             } else if (!source.isVisibleIn(module)) {
                 error(statement.at(), "'" + imported + "' is not visible here",
                     "'pub' in '" + name + "' reaches only the directory '" + String.join("/", source.reach()) + "/'");
-            } else if (symbols.getOrDefault(imported, List.of()).stream().anyMatch(s -> s.origin() == null)) {
+            } else if (declared(imported) != null) {
                 error(statement.at(), "'" + imported + "' is already declared or imported", "");
             } else {
-                bring(source, declaration);
+                bring(symbol.file(), symbol.declaration());
             }
         }
     }
 
+    private String missingModule(Import statement) {
+        String path = String.join("/", statement.module()) + ".kl";
+        Module parent = modules.get(Module.name(statement.module().subList(0, statement.module().size() - 1)));
+        if (parent == null || parent.files().stream().noneMatch(f -> f.name().equals(path))) {
+            return "";
+        }
+        return parent.path().isEmpty() ? "'" + path + "' is in the root directory, which cannot be imported"
+            : "'" + path + "' is a file; import its directory '" + parent.name() + "'";
+    }
+
     /** Adds a declaration under its name, together with the variants of an enum or the records of a union. */
-    private void bring(Module source, Declaration declaration) {
+    private void bring(SourceFile source, Declaration declaration) {
         add(nameOf(declaration), new Symbol(source, declaration, null));
         if (declaration instanceof EnumDeclaration e) {
             e.variants().forEach(v -> variants.computeIfAbsent(v.name(), k -> new TreeSet<>()).add(e.name()));
         } else if (declaration instanceof TypeDeclaration t) {
             for (String member : members(t)) {
-                Declaration record = find(source, member);
-                if (record instanceof RecordDeclaration && source != module) {
-                    add(member, new Symbol(source, record, t.name()));
+                Symbol symbol = lookup(source, member);
+                if (symbol != null && symbol.declaration() instanceof RecordDeclaration && symbol.file() != file
+                    && symbol.file().directory().equals(source.directory())) {
+                    add(member, new Symbol(symbol.file(), symbol.declaration(), t.name()));
                 }
             }
         }
@@ -161,7 +208,7 @@ final class Resolver {
             case TypeDeclaration d -> withTypeParameters(d.typeParameters(), () -> type(d.type()));
             case TraitDeclaration d -> withTypeParameters(d.typeParameters(), () -> {
                 d.bases().forEach(this::type);
-                Set<String> associated = associatedTypes(module, d, new HashSet<>());
+                Set<String> associated = associatedTypes(file, d, new HashSet<>());
                 inType(associated, () -> {
                     for (TraitItem item : d.items()) {
                         switch (item) {
@@ -178,7 +225,7 @@ final class Resolver {
                 if (d.trait() instanceof NamedType t) {
                     symbols.getOrDefault(t.name(), List.of()).stream()
                         .filter(s -> s.declaration() instanceof TraitDeclaration)
-                        .forEach(s -> associated.addAll(associatedTypes(s.module(), (TraitDeclaration) s.declaration(), new HashSet<>())));
+                        .forEach(s -> associated.addAll(associatedTypes(s.file(), (TraitDeclaration) s.declaration(), new HashSet<>())));
                 }
                 inType(associated, () -> {
                     for (ImplItem item : d.items()) {
@@ -241,7 +288,7 @@ final class Resolver {
         typeParameters.removeAll(added);
     }
 
-    private Set<String> associatedTypes(Module source, TraitDeclaration trait, Set<TraitDeclaration> seen) {
+    private Set<String> associatedTypes(SourceFile source, TraitDeclaration trait, Set<TraitDeclaration> seen) {
         Set<String> result = new HashSet<>();
         if (!seen.add(trait)) {
             return result;
@@ -251,7 +298,7 @@ final class Resolver {
             if (base instanceof NamedType t) {
                 Symbol symbol = lookup(source, t.name());
                 if (symbol != null && symbol.declaration() instanceof TraitDeclaration b) {
-                    result.addAll(associatedTypes(symbol.module(), b, seen));
+                    result.addAll(associatedTypes(symbol.file(), b, seen));
                 }
             }
         }
@@ -330,7 +377,7 @@ final class Resolver {
     private void ambiguous(Position at, String name, List<Symbol> types, Set<String> enums) {
         List<String> forms = new ArrayList<>();
         for (Symbol symbol : types) {
-            String union = symbol.origin() != null ? symbol.origin() : unionWith(symbol.module(), name);
+            String union = symbol.origin() != null ? symbol.origin() : unionWith(symbol.file(), name);
             if (union != null) {
                 forms.add("'" + union + "." + name + "'");
             }
@@ -505,7 +552,7 @@ final class Resolver {
             if (visibility(found.getFirst().declaration()) == Visibility.PROVIDED) {
                 error(name.at(), "'" + name.name() + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
             }
-        } else if (hasReceiver(module, name.name())) {
+        } else if (hasReceiver(file, name.name()) || siblings(file).stream().anyMatch(f -> hasReceiver(f, name.name()))) {
             error(name.at(), "'" + name.name() + "' is a function with 'self'", "call it as 'value." + name.name() + "(...)'");
         } else {
             unknown(name.at(), name.name(), "name");
@@ -614,25 +661,37 @@ final class Resolver {
     }
 
     /** A declaration that can be named on its own, so not a function with 'self'. */
-    private static Declaration find(Module module, String name) {
-        return module.file().declarations().stream()
+    private static Declaration find(SourceFile file, String name) {
+        return file.syntax().declarations().stream()
             .filter(d -> name.equals(nameOf(d)) && !(d instanceof FunctionDeclaration f && receiver(f.signature()).isPresent()))
             .findFirst().orElse(null);
     }
 
-    private static boolean hasReceiver(Module module, String name) {
-        return module.file().declarations().stream()
+    /** A declaration of the module, preferably an exported one. */
+    private static Symbol find(Module module, String name) {
+        Symbol result = null;
+        for (SourceFile file : module.files()) {
+            Declaration declaration = find(file, name);
+            if (declaration != null && (result == null || visibility(declaration) == Visibility.EXPORTED)) {
+                result = new Symbol(file, declaration, null);
+            }
+        }
+        return result;
+    }
+
+    private static boolean hasReceiver(SourceFile file, String name) {
+        return file.syntax().declarations().stream()
             .anyMatch(d -> d instanceof FunctionDeclaration f && f.signature().name().equals(name) && receiver(f.signature()).isPresent());
     }
 
-    private static String enumWith(Module module, String variant) {
-        return module.file().declarations().stream()
+    private static String enumWith(SourceFile file, String variant) {
+        return file.syntax().declarations().stream()
             .filter(d -> d instanceof EnumDeclaration e && e.variants().stream().anyMatch(v -> v.name().equals(variant)))
             .map(Resolver::nameOf).findFirst().orElse(null);
     }
 
-    private static String unionWith(Module module, String member) {
-        return module.file().declarations().stream()
+    private static String unionWith(SourceFile file, String member) {
+        return file.syntax().declarations().stream()
             .filter(d -> d instanceof TypeDeclaration t && members(t).contains(member))
             .map(Resolver::nameOf).findFirst().orElse(null);
     }
@@ -642,16 +701,22 @@ final class Resolver {
         return types.stream().filter(t -> t instanceof NamedType).map(t -> ((NamedType) t).name()).toList();
     }
 
-    /** What a name means in another module; used to follow the bases of a trait. */
-    private Symbol lookup(Module source, String name) {
+    /** What a name means in a file. */
+    private Symbol lookup(SourceFile source, String name) {
         Declaration own = find(source, name);
         if (own != null) {
             return new Symbol(source, own, null);
         }
-        for (Import statement : source.file().imports()) {
-            Module target = modules.get(String.join(".", statement.module()));
+        for (SourceFile sibling : siblings(source)) {
+            Declaration declaration = find(sibling, name);
+            if (declaration != null && visibility(declaration) == Visibility.EXPORTED) {
+                return new Symbol(sibling, declaration, null);
+            }
+        }
+        for (Import statement : source.syntax().imports()) {
+            Module target = modules.get(Module.name(statement.module()));
             if (target != null && statement.names().contains(name) && find(target, name) != null) {
-                return new Symbol(target, find(target, name), null);
+                return find(target, name);
             }
         }
         Declaration common = find(prelude, name);
@@ -668,19 +733,22 @@ final class Resolver {
     private String suggestion(String name) {
         String hidden = "";
         for (Module other : modules.values()) {
-            Declaration declaration = other == module ? null : find(other, name);
-            String imported = name;
-            if (declaration == null && other != module && enumWith(other, name) != null) {
-                imported = enumWith(other, name);
-                declaration = find(other, imported);
+            for (SourceFile source : other.files()) {
+                String declared = source == file ? null : find(source, name) != null ? name : enumWith(source, name);
+                Declaration declaration = declared == null ? null : find(source, declared);
+                if (declaration == null || visibility(declaration) == Visibility.PROVIDED) {
+                    continue;
+                }
+                if (visibility(declaration) == Visibility.PRIVATE) {
+                    hidden = "it is private in '" + source.name() + "'";
+                } else if (other.path().isEmpty()) {
+                    hidden = "it exists in the root directory, which cannot be imported";
+                } else if (other.isVisibleIn(module)) {
+                    return "add 'import " + other.name() + " { " + declared + " }'";
+                } else {
+                    hidden = "it exists in '" + other.name() + "' but is not visible here";
+                }
             }
-            if (declaration == null || visibility(declaration) == Visibility.PROVIDED) {
-                continue;
-            }
-            if (visibility(declaration) == Visibility.EXPORTED && other.isVisibleIn(module)) {
-                return "add 'import " + other.name() + " { " + imported + " }'";
-            }
-            hidden = "it exists in '" + other.name() + "' but is not visible here";
         }
         return hidden;
     }
