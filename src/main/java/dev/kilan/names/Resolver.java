@@ -39,6 +39,8 @@ final class Resolver {
     private final Scope scope = new Scope();
     private final Set<String> typeParameters = new HashSet<>();
     private boolean hasSelfType = false;
+    /** The 'pub' declaration whose signature is being checked, or null inside of bodies and values. */
+    private Declaration exposed;
 
     Resolver(SourceFile file, Module module, Map<String, Module> modules, SourceFile prelude, List<Diagnostic> diagnostics) {
         this.file = file;
@@ -128,6 +130,7 @@ final class Resolver {
             error(statement.at(), "a module cannot import itself", "files of the same directory see each other's 'pub' declarations");
             return;
         }
+        checkDependency(statement, source);
         for (String imported : statement.names()) {
             Symbol symbol = find(source, imported);
             if (symbol == null) {
@@ -141,13 +144,28 @@ final class Resolver {
             } else if (visibility(symbol.declaration()) == Visibility.PRIVATE) {
                 error(statement.at(), "'" + imported + "' is not visible outside of '" + symbol.file().name() + "'", "mark it 'pub' there");
             } else if (!source.isVisibleIn(module)) {
-                error(statement.at(), "'" + imported + "' is not visible here",
-                    "'pub' in '" + name + "' reaches only the directory '" + String.join("/", source.reach()) + "/'");
+                error(statement.at(), "'" + imported + "' is not visible here", "it is visible only " + source.describeReach());
             } else if (declared(imported) != null) {
                 error(statement.at(), "'" + imported + "' is already declared or imported", "");
             } else {
                 bring(symbol.file(), symbol.declaration());
             }
+        }
+    }
+
+    /** A package can be taken out of the application, so it imports only from itself and from the packages it depends on. */
+    private void checkDependency(Import statement, Module source) {
+        for (int length = module.path().size(); length >= 0; length--) {
+            Module owner = modules.get(Module.name(module.path().subList(0, length)));
+            if (owner == null || owner.settings().packageName() == null) {
+                continue;
+            }
+            String dependency = source.settings().packageName();
+            if (!source.isIn(owner.path()) && (dependency == null || !owner.settings().dependencies().containsKey(dependency))) {
+                error(statement.at(), "the package '" + owner.settings().packageName() + "' cannot import '" + source.name() + "'",
+                    dependency == null ? "'" + source.name() + "' is not a package" : "add '" + dependency + "' to its dependencies");
+            }
+            return;
         }
     }
 
@@ -192,6 +210,7 @@ final class Resolver {
     // Declarations
 
     private void declaration(Declaration declaration) {
+        exposed = visibility(declaration) == Visibility.EXPORTED ? declaration : null;
         switch (declaration) {
             case RecordDeclaration d -> withTypeParameters(d.typeParameters(), () -> {
                 unique(d.fields(), Field::name, "field");
@@ -258,6 +277,7 @@ final class Resolver {
             signature.result().ifPresent(this::type);
             signature.raises().ifPresent(this::type);
             if (body != null) {
+                exposed = null;
                 block(body);
             }
             scope.close();
@@ -340,6 +360,8 @@ final class Resolver {
                     }
                 } else if (found.size() > 1) {
                     ambiguous(t.at(), t.name(), found, Set.of());
+                } else {
+                    checkReach(t.at(), t.name(), found.getFirst());
                 }
             }
             case FunctionType t -> {
@@ -349,6 +371,20 @@ final class Resolver {
                 t.raises().ifPresent(this::type);
             }
             case UnionType t -> t.members().forEach(this::type);
+        }
+    }
+
+    /** Whoever sees a declaration must also see the types it names. */
+    private void checkReach(Position at, String name, Symbol type) {
+        if (exposed == null || type.file() == prelude) {
+            return;
+        }
+        Module owner = modules.get(Module.name(type.file().directory()));
+        boolean exported = visibility(type.declaration()) == Visibility.EXPORTED;
+        if (!exported || !owner.reachesAsFarAs(module)) {
+            error(at, "'" + name + "' is less visible than '" + nameOf(exposed) + "'",
+                "'" + nameOf(exposed) + "' is visible " + module.describeReach() + ", '" + name + "' only "
+                    + (exported ? owner.describeReach() : "in the file '" + type.file().name() + "'"));
         }
     }
 
@@ -591,7 +627,10 @@ final class Resolver {
 
     /** Values outside of functions: no calls, except to create a record with one field. */
     private void constant(Expression expression) {
+        Declaration outer = exposed;
+        exposed = null;
         expression(expression);
+        exposed = outer;
         Position at = notConstant(expression);
         if (at != null) {
             error(at, "this value is not constant", "a module and the predefined fields of an enum are not computed at run time");

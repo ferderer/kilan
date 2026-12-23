@@ -44,8 +44,8 @@ class ProgramTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
-        "claims/a.kl~ import policy.common { PolicyDraft }~ 1:1: 'PolicyDraft' is not visible here ('pub' in 'policy.common' reaches only the directory 'policy/')",
-        "claims/a.kl~ import policy.creation { create_policy }~ 1:1: 'create_policy' is not visible here ('pub' in 'policy.creation' reaches only the directory 'policy/')",
+        "claims/a.kl~ import policy.common { PolicyDraft }~ 1:1: 'PolicyDraft' is not visible here (it is visible only in 'policy/')",
+        "claims/a.kl~ import policy.creation { create_policy }~ 1:1: 'create_policy' is not visible here (it is visible only in 'policy/')",
         "claims/a.kl~ import policy { PolicyService }~ 1:1: 'PolicyService' is not visible outside of 'policy/service.kl' (mark it 'pub' there)",
         "claims/a.kl~ import policy { policies }~ 1:1: 'policies' is a 'provide' function (only the compiler calls it; require its type with 'using')",
         "claims/a.kl~ import policy.service { Policies }~ 1:1: there is no module 'policy.service' ('policy/service.kl' is a file; import its directory 'policy')",
@@ -126,7 +126,7 @@ class ProgramTest {
 
     @Test
     void bringsTheRecordsOfAUnionAlong() {
-        String shapes = "pub type Shape = Circle | Square\nrecord Circle { radius: Int }\nrecord Square { side: Int }\n";
+        String shapes = "pub type Shape = Circle | Square\npub record Circle { radius: Int }\npub record Square { side: Int }\n";
         String use = """
             import shapes { Shape }
 
@@ -152,8 +152,8 @@ class ProgramTest {
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "public = true~",
         "# shared with everyone | public = true # really~",
-        "public = false~ a/k.kl:1:1: 'C' is not visible here ('pub' in 'x.y' reaches only the directory 'x/')",
-        "``~ a/k.kl:1:1: 'C' is not visible here ('pub' in 'x.y' reaches only the directory 'x/')",
+        "public = false~ a/k.kl:1:1: 'C' is not visible here (it is visible only in 'x/')",
+        "``~ a/k.kl:1:1: 'C' is not visible here (it is visible only in 'x/')",
         "public = true | pubic = true~ x/y/module.toml:2:1: unknown setting 'pubic'",
         "public = true | public = true~ x/y/module.toml:2:1: 'public' is set twice",
     })
@@ -164,8 +164,74 @@ class ProgramTest {
 
     @Test
     void opensOnlyTheDirectoryItself() {
-        assertEquals("a/k.kl:1:1: 'D' is not visible here ('pub' in 'x.y.z' reaches only the directory 'x/y/')", check(Map.of(
+        assertEquals("a/k.kl:1:1: 'D' is not visible here (it is visible only in 'x/y/')", check(Map.of(
             "x/y/c.kl", "pub record C", "x/y/module.toml", "public = true", "x/y/z/d.kl", "pub record D", "a/k.kl", "import x.y.z { D }")));
-        assertEquals("module.toml:1:1: the root directory is always public", check(Map.of("module.toml", "public = true")));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "pub record A { b: B }~ x/y/a.kl:2:19: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
+        "pub record A { d: Vector<D> }~ x/y/a.kl:2:26: 'D' is less visible than 'A' ('A' is visible in 'x/', 'D' only in 'x/y/')",
+        "pub record A { c: C }~",
+        "record A { b: B, d: D }~",
+        "pub type A = B|None~ x/y/a.kl:2:14: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
+        "pub fn a(c: C) raises E {}~ x/y/a.kl:2:23: 'E' is less visible than 'a' ('a' is visible in 'x/', 'E' only in the file 'x/y/a.kl')",
+        "pub fn a() { const _b: B = B(1) }~",
+        "pub trait A { | fn a(self) -> B | }~ x/y/a.kl:3:15: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
+        "provide fn a() -> B { return B(1) }~",
+    })
+    void requiresVisibleTypesInVisibleDeclarations(String declaration, String expected) {
+        String source = "import x.y.z { D }\n" + declaration.replace(" | ", "\n") + "\nrecord B { value: Int }\nenum E { F }";
+        assertEquals(expected == null ? "" : expected, check(Map.of(
+            "x/y/a.kl", source, "x/y/c.kl", "pub record C", "x/y/z/d.kl", "pub record D")));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "[package] | name = \"dev.shop.policy\" | version = \"1.0.0\" | [dependencies] | \"dev.shop.money\" = \"2.0\"~",
+        "[package] | name = \"dev.shop.policy\" | version = \"1.0.0\"~ policy/a.kl:1:1: the package 'dev.shop.policy' cannot import 'money' (add 'dev.shop.money' to its dependencies)",
+        "[package] | name = \"dev.shop.policy\"~ policy/module.toml:1:1: a package needs a version",
+        "public = true | [package] | name = \"dev.shop.policy\" | version = \"1.0.0\"~ policy/module.toml:2:1: a package is always public (remove 'public')",
+        "[dependencies] | \"dev.shop.money\" = \"2.0\"~ policy/module.toml:1:1: only packages and the root directory have dependencies",
+        "[package] | name = policy | version = \"1.0.0\"~ policy/module.toml:2:1: a package needs a name such as \"dev.example.policy\"",
+        "[package] | name = \"dev.shop.policy\" | version = \"new\"~ policy/module.toml:3:1: expected a version such as \"1.2.0\"",
+        "[packet]~ policy/module.toml:1:1: unknown table 'packet'",
+        "public true~ policy/module.toml:1:1: expected a table such as '[package]' or a setting such as 'public = true'",
+    })
+    void readsPackages(String settings, String expected) {
+        Map<String, String> sources = Map.of(
+            "money/money.kl", "pub record Money",
+            "money/module.toml", "[package]\nname = \"dev.shop.money\"\nversion = \"2.0.1\"",
+            "policy/a.kl", "import money { Money }\nimport policy.inner { Inner }\npub record Policy { price: Money }\nrecord Hidden { inner: Inner }",
+            "policy/inner/b.kl", "pub record Inner",
+            "policy/module.toml", settings.replace(" | ", "\n"));
+        String found = check(sources);
+        assertEquals(expected == null ? "" : expected, found.lines().filter(l -> expected == null || !expected.contains("module.toml") || l.contains("module.toml"))
+            .collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    void keepsPackagesSelfContained() {
+        String settings = "[package]\nname = \"dev.shop.policy\"\nversion = \"1.0.0\"";
+        assertEquals("""
+            policy/inner/b.kl:1:1: the package 'dev.shop.policy' cannot import 'common' ('common' is not a package)
+            policy/p.kl:1:1: the package 'dev.shop.policy' cannot import 'common' ('common' is not a package)
+            policy/p.kl:2:24: 'Money' is less visible than 'Policy' ('Policy' is visible everywhere, 'Money' only in the whole application)""",
+            check(Map.of("common/m.kl", "pub record Money", "policy/module.toml", settings,
+                "policy/p.kl", "import common { Money }\npub record Policy { m: Money }",
+                "policy/inner/b.kl", "import common { Money }\nrecord B { m: Money }")));
+    }
+
+    @Test
+    void separatesTheReachOfEventsAndServices() {
+        Map<String, String> sources = new TreeMap<>(Map.of(
+            "sales/policy/service.kl", "pub trait Policies {}",
+            "sales/policy/events/events.kl", "pub record PolicyCreated { id: Int }",
+            "sales/policy/events/module.toml", "public = true",
+            "sales/policy/creation/creation.kl", "import sales.policy.events { PolicyCreated }\npub fn create() -> PolicyCreated { return PolicyCreated(1) }",
+            "audit/log.kl", "import sales.policy.events { PolicyCreated }\nrecord LogEntry { event: PolicyCreated }"));
+        assertEquals("", check(sources));
+        sources.put("audit/log.kl", "import sales.policy { Policies }");
+        assertEquals("audit/log.kl:1:1: 'Policies' is not visible here (it is visible only in 'sales/')", check(sources));
     }
 }

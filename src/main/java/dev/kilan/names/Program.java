@@ -8,11 +8,10 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 
 /** All modules of a program, checked together. */
@@ -35,15 +34,13 @@ public final class Program {
     public static List<Finding> check(Map<String, String> sources) {
         Map<String, List<Diagnostic>> diagnostics = new TreeMap<>();
         Map<List<String>, List<SourceFile>> directories = new LinkedHashMap<>();
-        Set<List<String>> open = new HashSet<>();
+        Map<List<String>, ModuleSettings> settings = new HashMap<>();
         new TreeMap<>(sources).forEach((name, text) -> {
             List<Diagnostic> found = new ArrayList<>();
             diagnostics.put(name, found);
             List<String> directory = SourceFile.directoryOf(name);
             if (name.endsWith(ModuleSettings.FILE)) {
-                if (ModuleSettings.isPublic(text, directory.isEmpty(), found)) {
-                    open.add(directory);
-                }
+                settings.put(directory, ModuleSettings.read(text, directory.isEmpty(), found));
                 return;
             }
             Parser.Result result = Parser.parse(text);
@@ -51,7 +48,9 @@ public final class Program {
             directories.computeIfAbsent(directory, d -> new ArrayList<>()).add(new SourceFile(name, result.file()));
         });
         Map<String, Module> modules = new LinkedHashMap<>();
-        directories.forEach((path, files) -> modules.put(Module.name(path), new Module(path, open.contains(path), files)));
+        settings.keySet().forEach(path -> directories.computeIfAbsent(path, d -> new ArrayList<>()));
+        directories.forEach((path, files) ->
+            modules.put(Module.name(path), new Module(path, settings.getOrDefault(path, ModuleSettings.NONE), files)));
         for (Module module : modules.values()) {
             for (SourceFile file : module.files()) {
                 new Resolver(file, module, modules, PRELUDE, diagnostics.get(file.name())).run();
