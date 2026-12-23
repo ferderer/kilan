@@ -108,15 +108,23 @@ public final class Parser {
         return switch (current().type() == TokenType.KEYWORD ? current().text() : "") {
             case "record" -> {
                 next();
-                yield new RecordDeclaration(at, exported, typeName(), typeParameters(), braced(this::field));
+                yield new RecordDeclaration(at, exported, typeName(), typeParameters(), at("{") ? braced(this::field) : List.of());
             }
             case "enum" -> {
                 next();
                 String name = typeName();
+                if (at("<")) {
+                    throw error("an enum has no type parameters", "for cases with different data use 'type A = B | C' with records");
+                }
+                Optional<Type> underlying = accept(":") ? Optional.of(type()) : Optional.empty();
+                yield new EnumDeclaration(at, exported, name, underlying, braced(this::variant));
+            }
+            case "type" -> {
+                next();
+                String name = typeName();
                 List<TypeParameter> typeParameters = typeParameters();
-                boolean hasFields = accept("(");
-                List<EnumField> fields = hasFields ? list(")", this::enumField) : List.of();
-                yield new EnumDeclaration(at, exported, name, typeParameters, fields, braced(() -> variant(hasFields)));
+                expect("=");
+                yield new TypeDeclaration(at, exported, name, typeParameters, type());
             }
             case "trait" -> {
                 next();
@@ -154,20 +162,8 @@ public final class Parser {
         return new Field(at, hidden, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
     }
 
-    private EnumField enumField() {
-        Position at = here();
-        String name = name();
-        expect(":");
-        return new EnumField(at, name, type(), accept("=") ? Optional.of(expression()) : Optional.empty());
-    }
-
-    private Variant variant(boolean hasFields) {
-        Position at = here();
-        String name = typeName();
-        if (hasFields) {
-            return new Variant(at, name, List.of(), accept("(") ? list(")", this::expression) : List.of());
-        }
-        return new Variant(at, name, accept("(") ? list(")", this::type) : List.of(), List.of());
+    private Variant variant() {
+        return new Variant(here(), typeName(), accept("(") ? list(")", this::expression) : List.of());
     }
 
     private TraitItem traitItem() {
@@ -486,8 +482,13 @@ public final class Parser {
             case TYPE_NAME -> {
                 String name = next().text();
                 List<Type> arguments = typeArguments();
+                Optional<String> member = Optional.empty();
+                if (!inHead && at(".") && tokens.get(index + 1).type() == TokenType.TYPE_NAME && tokens.get(index + 2).is("{")) {
+                    next();
+                    member = Optional.of(typeName());
+                }
                 yield at("{") && !inHead
-                    ? new RecordLiteral(at, Optional.of(new NamedType(at, name, arguments, Optional.empty())), fieldValues())
+                    ? new RecordLiteral(at, Optional.of(new NamedType(at, name, arguments, member)), fieldValues())
                     : new TypeName(at, name, arguments);
             }
             case KEYWORD, SYMBOL -> switch (token.text()) {
@@ -601,9 +602,17 @@ public final class Parser {
         }
         if (at(TokenType.TYPE_NAME)) {
             String first = typeName();
-            Optional<String> enumName = accept(".") ? Optional.of(first) : Optional.empty();
-            String name = enumName.isPresent() ? typeName() : first;
-            return new VariantPattern(at, enumName, name, accept("(") ? list(")", this::pattern) : List.of());
+            Optional<String> qualifier = accept(".") ? Optional.of(first) : Optional.empty();
+            String name = qualifier.isPresent() ? typeName() : first;
+            if (!accept("(")) {
+                return new CasePattern(at, qualifier, name, Optional.empty());
+            }
+            Pattern content = pattern();
+            if (at(",")) {
+                throw error("only the value of a record with one field can stand in parentheses", "match with 'name: Type' and read the fields");
+            }
+            expect(")");
+            return new CasePattern(at, qualifier, name, Optional.of(content));
         }
         if (at(TokenType.INTEGER) || at(TokenType.DECIMAL) || at(TokenType.STRING_START) || at("true") || at("false")) {
             Expression literal = literal();

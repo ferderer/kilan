@@ -10,7 +10,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 
 | Stage | Content |
 |---|---|
-| **Core (this document)** | `const`/`var`, `record`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
+| **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); built-in `test` blocks |
 | **Later** | `own`, `resource`, `share`, language blocks, `spec`, object stores, concurrency, index syntax `a[i]`, compound assignment, default trait methods, `catch` for blocks |
 
@@ -54,9 +54,19 @@ count = count + 1
 
 Types known to the language: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
 
-`Option`, `Result`, `Vector`, `Set` and `Map` belong to the standard library. A prototype may implement them natively, but they get no special rules apart from the literals in §5.
+`Option`, `Result`, `Vector`, `Set` and `Map` belong to the standard library. `Option<T>` is `Some<T> | None`, `Result<T, E>` is `Ok<T> | Err<E>`. **Candidate:** these names need no import. A prototype may implement them natively, but they get no special rules apart from the literals in §5.
 
-## 4. Records, enums and unions
+## 4. Records, unions and enums
+
+Three constructs build new types, each with one task:
+
+| Construct | Meaning |
+|---|---|
+| Record | Several fields belong together |
+| Union | One of several types |
+| Enum | Named, predefined values of one type |
+
+### 4.1 Records
 
 ```kl
 pub record Customer {
@@ -65,16 +75,14 @@ pub record Customer {
     is_active: Bool = true,
 }
 
-pub enum PaymentError {
-    CardExpired,
-    LimitExceeded(Decimal),
-}
+record Some<T> { value: T }
+
+record None
 ```
 
 - A field with a default value may be omitted when the record is created. All other fields are required.
 - Fields are as visible as their record. **Candidate:** a field marked `private` is visible only in its own module; other modules then cannot use the record literal and need a function.
-- A variant may carry values, given by their types: `LimitExceeded(Decimal)`. They are read with `match`.
-- Declaring or importing an enum brings its variants into scope. If two enums share a variant name, it is written `PaymentError.CardExpired`.
+- A record without fields has exactly one value, written like its name: `None`.
 
 A field of a `var` can be changed:
 
@@ -86,10 +94,55 @@ fn rename(customer: Customer, name: String) -> Customer {
 }
 ```
 
-**Fields of enums.** An enum can declare fields that every variant has:
+### 4.2 Unions
+
+`A | B` is a type whose values are the values of `A` and of `B`. `type` gives it a name.
 
 ```kl
-pub enum PaymentError(status: HttpStatus, severity: Severity, context: Context = []) {
+pub type Option<T> = Some<T> | None
+
+pub type Expression = Number | Variable | Sum
+
+record Number { value: Int }
+record Variable { name: String }
+record Sum { left: Expression, right: Expression }
+
+fn evaluate(self: Expression, variables: Map<String, Int>) -> Int {
+    return match self {
+        Number(value) => value
+        Variable(name) => variables.get(name).or(0)
+        sum: Sum => sum.left.evaluate(variables) + sum.right.evaluate(variables)
+    }
+}
+```
+
+- A union is a set: order and repetition do not matter. A value of a smaller union fits wherever a larger one is expected, and a value of a member fits wherever the union is expected.
+- Members can be records, enums, basic types such as `Int`, and other unions, whose members are then included. Traits cannot be members, because a value could then belong to several members.
+- **Candidate:** two members must not be the same generic type with different arguments, as in `Some<Int> | Some<String>`.
+- `type` names a type but does not create a new one. A named union may contain itself only through a field of a record.
+- A union satisfies a trait if all its members do. Functions with `self` can be declared for a named union and are then available on its members.
+- The compiler forms unions by itself only from error sets. `[1, "a"]` needs an expected type such as `Vector<Int | String>`, and `var found = Some(1)` has the type `Some<Int>`, not `Option<Int>`.
+
+### 4.3 Enums
+
+**Definition.** An enum is a finite, closed set of named variants. Each variant predefines all or some fields of a value of the underlying type. A value of the enum is the pair of a variant's name and a value of the underlying type that agrees with it.
+
+```kl
+pub enum PolicyStatus { Draft, Active, Cancelled }
+
+pub enum HttpStatus: Int {
+    NotFound(404),
+    UnprocessableEntity(422),
+    ServiceUnavailable(503),
+}
+
+pub record ErrorInfo {
+    status: HttpStatus,
+    severity: Severity,
+    context: Context = [],
+}
+
+pub enum PaymentError: ErrorInfo {
     GatewayUnavailable(ServiceUnavailable, Error),
     LimitExceeded(UnprocessableEntity, Warn),
 }
@@ -101,34 +154,47 @@ fn check_limit(amount: Decimal, limit: Decimal) raises PaymentError {
 }
 ```
 
-- A field without a default value is fixed: every variant gives its value, in the declared order. These values must be constant, like those of a module-level `const`.
-- A field with a default value can be set when a value is created, by name as in a record literal.
-- All fields can be read without `match`: `error.status`. They cannot be changed.
-- `match` looks only at the variant, `==` also at the fields.
-- An enum has either fields or variants that carry values, not both. The parentheses after the enum name decide which.
+- The underlying type follows the colon. Without it, a value consists of its name only.
+- If the underlying type is a record, the variants give values for its first fields, in order. Every variant must give the same number; the predefined fields are derived from this. The other fields are free and are set when a value is created, by name as in a record literal. Free fields with a default value may be omitted.
+- If it is any other type, every variant gives exactly one value.
+- Predefined values are constant, like those of a module-level `const`.
+- Fields can be read without `match`: `error.status`. If the underlying type is not a record, the value is `status.value`. Nothing can be changed.
+- `match` looks only at the name. `==` compares name and value. Two variants with equal values are therefore different.
+- An enum satisfies the traits of its underlying type and has its functions, except where they take `mut self` or use `Self` elsewhere. **Candidate:** an `impl` for the enum itself takes precedence.
+- An enum value is not a value of the underlying type: `NotFound` cannot be passed as an `Int`.
 
 `Context` is a library collection from names to simple values. It accompanies an error into logs and responses. A value that the program itself needs gets a field of its own.
 
-**Unions.** `A | B` is a type whose values are values of `A` or of `B`.
+### 4.4 Matching
 
 ```kl
-fn format(value: Int | String) -> String {
+fn format(value: Int | String | PolicyStatus) -> String {
     return match value {
         number: Int => "#{number}"
         text: String => text
+        Draft => "draft"
+        status: PolicyStatus => "final"
     }
 }
 ```
 
-- A union is a set: order and repetition do not matter. A value of a smaller union fits wherever a larger one is expected.
-- A pattern `name: Type` selects the values of one type. Variants of enums in the union can be matched directly. The type must be concrete, not a type parameter.
-- Traits cannot be members, because a value could then belong to several members.
-- The compiler forms unions by itself only from error sets. `[1, "a"]` needs an expected type such as `Vector<Int | String>`.
-- An enum is preferred if the alternatives belong together or need names. A union combines types that exist anyway.
+| Pattern | Matches |
+|---|---|
+| `name: Type` | All values of the type, bound to the name |
+| `Draft` | A variant of an enum, or all values of a record |
+| `Some(pattern)` | A record with exactly one field whose value matches |
+| `name`, `_` | Everything that is left |
+| `42`, `"text"`, `true` | The literal |
+
+- The fields of a record with several fields are read through the name: `sum: Sum => sum.left`.
+- The type in a pattern must not be a type parameter alone.
+- Declaring or importing an enum brings its variants into scope, a named union its records from the same module. If a name is not unique, it is written with the enum or union: `HttpStatus.NotFound`.
+
+A trait is open: any module can add a type. A union is closed: any module can add a function. Unions suit cases that are fixed, such as `Option` or a syntax tree; traits suit operations that are fixed, such as a repository.
 
 ## 5. Literals for records and collections
 
-The outermost record literal names its type. Nested record literals omit it, because the field or element type is known.
+A record with exactly one field takes its value in parentheses: `Some(1)`. All others name their fields. The outermost record literal names its type. Nested record literals omit it, because the field or element type is known.
 
 ```kl
 const order = Order {
@@ -196,7 +262,7 @@ One rule covers all constructs: **after `=>` stands an expression, inside `{ }` 
 fn label(status: OrderStatus) -> String {
     return match status {
         Draft => "Draft"
-        Sent(date) => "Sent on {date}"
+        Sent => "Sent"
         Cancelled => "Cancelled"
     }
 }
@@ -208,7 +274,7 @@ fn describe(count: Int) -> String {
 ```
 
 - `if` is a statement. `a ? b : c` chooses between two values. Nesting it requires parentheses.
-- `match` must cover all cases. As an expression, every arm yields a value or leaves with `return`, `raise`, `break` or `continue`. As a statement, arms may be blocks.
+- `match` must cover all cases. §4.4 lists the patterns. As an expression, every arm yields a value or leaves with `return`, `raise`, `break` or `continue`. As a statement, arms may be blocks.
 - Conditions must be `Bool`.
 
 | Precedence, high to low | Operators |
@@ -461,7 +527,7 @@ There is no `catch` for blocks. To handle the errors of several statements toget
 
 ### 10.3 Rules
 
-- `name: Type` matches all errors of that type. `name` alone matches every remaining error; its type is the union of these errors.
+- `catch` uses the patterns of §4.4. The type of a name without a type is the union of the errors that are left.
 - **Candidate:** errors without a matching arm propagate.
 - Defects are not errors and cannot be caught.
 - `capture` turns the outcome into a value of type `Result<T, E>`:
@@ -506,28 +572,37 @@ pub fn retry<T, E>(attempts: Int, action: fn() -> T raises E) -> T raises E {
 - A callback without `raises` cannot fail. This also holds for stored callbacks.
 - `E` may only be replaced by enums or unions of enums if it stands after `raises`.
 
-A component that stores callbacks is a boundary. It turns errors into something else instead of passing them on, so its signature stays independent of the application:
+A component that stores callbacks is a boundary. It turns errors into something else instead of passing them on, so its signature stays independent of the application. A trait on the errors tells it how:
 
 ```kl
+pub trait WebError {
+    fn status(self) -> HttpStatus
+    fn context(self) -> Context
+}
+
+impl WebError for ErrorInfo {
+    fn status(self) -> HttpStatus { return self.status }
+    fn context(self) -> Context { return self.context }
+}
+
 pub record Route {
     path: String,
     handle: fn(Request) -> Response,
 }
 
-pub fn get<E>(
-    mut self: Router,
-    path: String,
-    handler: fn(Request) -> Response raises E,
-    on_error: fn(E) -> Response,
-) {
+pub fn get<E: WebError>(mut self: Router, path: String, handler: fn(Request) -> Response raises E) {
     self.routes.add(Route {
         path: path,
-        handle: request => handler(request) catch error => on_error(error),
+        handle: request => handler(request) catch error => error_response(error),
     })
+}
+
+fn error_response(error: WebError) -> Response {
+    return Response { status: error.status(), body: error.context().to_json() }
 }
 ```
 
-If a handler gets a new error that its `on_error` does not accept, the registration does not compile.
+`PaymentError` satisfies `WebError` because `ErrorInfo` does, and a union of errors satisfies it if all its members do. A handler with any other error cannot be registered.
 
 ## 11. Modules
 
@@ -598,11 +673,11 @@ provide fn database() using (system: System) -> Database raises DatabaseError {
 }
 
 provide fn emitter() using (system: System) -> Emitter {
-    return LogEmitter { output: system.output }
+    return LogEmitter(system.output)
 }
 
 provide fn policy_repo() using (db: Database) -> PolicyRepo {
-    return SqlPolicyRepo { db: db }
+    return SqlPolicyRepo(db)
 }
 
 provide fn policies() using (repo: PolicyRepo, events: Emitter) -> Policies {
@@ -638,7 +713,7 @@ A function that requires services can be passed as a callback. Its services are 
 
 ```kl
 pub trait UserRouter {
-    fn get<E>(mut self, path: String, handler: fn(Request) using (User) -> Response raises E, on_error: fn(E) -> Response)
+    fn get<E: WebError>(mut self, path: String, handler: fn(Request) using (User) -> Response raises E)
 }
 ```
 
@@ -653,15 +728,13 @@ file        = { import NL } { declaration NL } ;
 import      = [ "pub" ] "import" lname { "." lname } "{" list(name) "}" ;
 name        = lname | uname ;
 
-declaration = [ "pub" ] ( record | enum | trait | function | constant ) | "provide" function | impl ;
+declaration = [ "pub" ] ( record | union | enum | trait | function | constant ) | "provide" function | impl ;
 constant    = "const" lname [ ":" type ] "=" expr ;
-record      = "record" uname [ type_params ] "{" list(field) "}" ;
+record      = "record" uname [ type_params ] [ "{" list(field) "}" ] ;
 field       = [ "private" ] lname ":" type [ "=" expr ] ;
-enum        = "enum" uname [ type_params ] ( "{" list(variant) "}"
-            | "(" list(enum_field) ")" "{" list(value_variant) "}" ) ;
-variant     = uname [ "(" list(type) ")" ] ;
-enum_field  = lname ":" type [ "=" expr ] ;
-value_variant = uname [ "(" list(expr) ")" ] ;
+union       = "type" uname [ type_params ] "=" type ;
+enum        = "enum" uname [ ":" type ] "{" list(variant) "}" ;
+variant     = uname [ "(" list(expr) ")" ] ;
 trait       = "trait" uname [ type_params ] [ ":" bounds ] "{" { trait_item NL } "}" ;
 trait_item  = signature | "type" uname [ ":" bounds ] ;
 impl        = "impl" [ type_params ] simple_type "for" simple_type "{" { impl_item NL } "}" ;
@@ -698,7 +771,7 @@ catch       = "catch" ( lname "=>" body | "{" arm { NL arm } "}" ) ;
 arm         = pattern "=>" body ;
 body        = block | exit | expr ;
 pattern     = literal | lname [ ":" type ]
-            | uname [ "." uname ] [ "(" list(pattern) ")" ] ;
+            | uname [ "." uname ] [ "(" pattern ")" ] ;
 
 choice      = or [ "?" or ":" or ] ;
 or          = and { "||" and } ;
@@ -711,7 +784,7 @@ unary       = { "!" | "-" } postfix ;
 postfix     = primary { "." ( lname | uname ) | call } ;
 call        = [ type_args ] "(" list(expr) ")" [ "using" "(" list(lname "=" expr) ")" ] ;
 primary     = literal | lname | "self" | "(" expr ")" | list_literal
-            | uname [ type_args ] [ "{" list(init) "}" ] ;
+            | uname [ type_args ] [ [ "." uname ] "{" list(init) "}" ] ;
 
 init        = lname ":" value ;
 list_literal = "[" list(value [ ":" value ]) "]" ;
@@ -751,13 +824,18 @@ Rules the grammar does not express:
 | C-17 | Read a variable in other arguments while passing it as `mut` | Accepted; arguments see the old value |
 | C-18 | `raise` with a value that is not an enum | Compile error |
 | C-19 | `match` on a union without one member | Compile error naming the member |
-| C-20 | Register a handler with an error that `on_error` does not accept | Compile error naming the error |
+| C-20 | Register a handler with an error that does not satisfy `WebError` | Compile error naming the error |
 | C-21 | `var` at module level | Compile error |
 | C-22 | Call without a value for `using`, outside of `main` and tests | Compile error naming the type, even if a `provide` function exists |
 | C-23 | Two matching values for `using` | Compile error naming both |
 | C-24 | Call or import a `provide` function | Compile error |
 | C-25 | Circular `provide` functions | Compile error showing the circle |
 | C-26 | Replace a repository with `with` in a test | Services built by `provide` receive the replacement |
+| C-27 | Variants of an enum predefine different numbers of fields | Compile error naming the variant |
+| C-28 | Two variants with equal predefined values | Accepted; not equal, distinguished by `match` |
+| C-29 | Pass an enum over `Int` where an `Int` is expected | Compile error suggesting `.value` |
+| C-30 | Create a value without a free field that has no default | Compile error naming the field |
+| C-31 | `Option<Option<Int>>`: compare `Some(None)` and `None` | Different values |
 
 ## 15. Open points
 
