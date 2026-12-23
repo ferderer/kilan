@@ -25,7 +25,7 @@ class ParserTest {
     }
 
     private static List<Statement> statements(String source) {
-        return ((FunctionDeclaration) declaration("fn test() {\n" + source + "\n}")).body().statements();
+        return ((FunctionDeclaration) declaration("fn test() {\n" + source + "\n}")).body().orElseThrow().statements();
     }
 
     private static Expression expression(String source) {
@@ -155,7 +155,7 @@ class ParserTest {
         assertEquals(List.of("db", "tx"), function.signature().using().stream().map(Parameter::name).toList());
         assertTrue(function.signature().result().isPresent() && function.signature().raises().isPresent());
         assertEquals(1, ((FunctionType) function.signature().parameters().getFirst().type().orElseThrow()).using().size());
-        var call = assertInstanceOf(Call.class, ((Return) function.body().statements().getFirst()).value().orElseThrow());
+        var call = assertInstanceOf(Call.class, ((Return) function.body().orElseThrow().statements().getFirst()).value().orElseThrow());
         assertEquals(Optional.of("db"), call.using().getFirst().name());
     }
 
@@ -237,7 +237,7 @@ class ParserTest {
             12:1: 'struct' does not exist in Kilan (use 'record')""", errors(source));
         List<Declaration> declarations = Parser.parse(source).file().declarations();
         assertEquals(2, declarations.size());
-        assertEquals(2, ((FunctionDeclaration) declarations.getFirst()).body().statements().size());
+        assertEquals(2, ((FunctionDeclaration) declarations.getFirst()).body().orElseThrow().statements().size());
     }
 
     @Test

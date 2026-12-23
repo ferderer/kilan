@@ -8,5 +8,6 @@ import java.util.Map;
  *
  * @param name null for the application
  * @param dependencies versions by package name
+ * @param foreign whether it may declare foreign functions
  */
-record Package(List<String> path, String name, Map<String, String> dependencies) {}
+record Package(List<String> path, String name, Map<String, String> dependencies, boolean foreign) {}

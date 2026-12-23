@@ -31,7 +31,8 @@ public final class Program {
     /** The Standard Kilan Library. The compiler contains it as source code. */
     private static final String LIBRARY = "skl";
     private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "comparison.kl", "output.kl",
-        "iteration/iterator.kl", "iteration/position.kl", "collections/collections.kl", "algorithms/search.kl", "algorithms/order.kl");
+        "iteration/iterator.kl", "iteration/position.kl", "collections/literals.kl",
+        "collections/map.kl", "collections/vector.kl", "memory/buffer.kl", "text/utf8.kl", "algorithms/search.kl", "algorithms/order.kl");
 
     private Program() {}
 
@@ -79,13 +80,13 @@ public final class Program {
 
     private static Module module(List<String> path, List<SourceFile> files, Map<List<String>, ModuleSettings> settings) {
         ModuleSettings root = settings.getOrDefault(List.of(), ModuleSettings.NONE);
-        Package owner = new Package(List.of(), root.packageName(), root.dependencies());
+        Package owner = new Package(List.of(), root.packageName(), root.dependencies(), root.foreign());
         boolean exported = root.packageName() != null && (path.isEmpty() || root.exports().containsKey(Module.name(path)));
         for (int length = 1; length <= path.size(); length++) {
             List<String> directory = path.subList(0, length);
             ModuleSettings s = settings.getOrDefault(directory, ModuleSettings.NONE);
             if (s.packageName() != null) {
-                owner = new Package(directory, s.packageName(), s.dependencies());
+                owner = new Package(directory, s.packageName(), s.dependencies(), s.foreign());
                 exported = length == path.size() || s.exports().containsKey(Module.name(path.subList(length, path.size())));
             }
         }

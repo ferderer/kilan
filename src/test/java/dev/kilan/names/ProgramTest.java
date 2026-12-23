@@ -277,4 +277,38 @@ class ProgramTest {
             "module.toml", "[package]\nname = \"dev.shop\"\nversion = \"1.0\"\nexport = " + list, "a/a.kl", "record A",
             "p/p.kl", "record P", "p/module.toml", "[package]\nname = \"dev.p\"\nversion = \"1.0\"")));
     }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "const a = Email(\"x\")~ 2:11: 'Email' is opaque (only its module 'mail' can create it or see its fields)",
+        "const a = Email { text: \"x\" }~ 2:11: 'Email' is opaque (only its module 'mail' can create it or see its fields)",
+        "fn f(e: Email) { match e { Email(text) => print(text) } }~ 2:28: 'Email' is opaque (only its module 'mail' can create it or see its fields)",
+        "fn f(e: Email | Int) { match e { Email => print(\"a\") } }~",
+        "pub record Customer { email: Email }~",
+        "const a = parse~",
+    })
+    void protectsOpaqueRecords(String declaration, String expected) {
+        assertEquals(expected == null ? "" : "a.kl:" + expected.replace("2:", "3:"), check(Map.of(
+            "mail/email.kl", "import mail.raw { Raw }\npub opaque record Email { text: String, raw: Raw = Raw(1) }\npub fn parse() -> Email { return Email { text: \"x\" } }",
+            "mail/other.kl", "fn same(email: Email) -> Email { return Email { text: email.text } }",
+            "mail/raw/raw.kl", "pub record Raw { value: Int }",
+            "a.kl", "import mail { Email, parse }\nimport skl { print }\n" + declaration)));
+    }
+
+    @Test
+    void allowsForeignFunctionsOnlyWhereDeclared() {
+        String source = "pub foreign fn now() -> Int";
+        String settings = "[package]\nname = \"dev.clock\"\nversion = \"1.0\"";
+        assertEquals("a.kl:1:5: foreign functions are not allowed here (set 'foreign = true' in the module.toml of the root directory)",
+            check(Map.of("a.kl", source)));
+        assertEquals("", check(Map.of("a.kl", source, "module.toml", "foreign = true")));
+        assertEquals("clock/a.kl:1:5: foreign functions are not allowed here (set 'foreign = true' in the module.toml of the package)",
+            check(Map.of("clock/a.kl", source, "clock/module.toml", settings, "module.toml", "foreign = true")));
+        assertEquals("", check(Map.of("clock/a.kl", source, "clock/module.toml", "foreign = true\n" + settings)));
+        assertEquals("b/module.toml:1:1: 'foreign' belongs to a package or the root directory",
+            check(Map.of("b/b.kl", "record B", "b/module.toml", "foreign = true")));
+        assertEquals("a.kl:1:23: a foreign function has no body", check(Map.of("a.kl", "foreign fn a() -> Int { return 1 }", "module.toml", "foreign = true")));
+        assertEquals("a.kl:1:1: only a 'pub' record can be opaque (without 'pub' it is visible only in this file anyway)",
+            check(Map.of("a.kl", "opaque record A")));
+    }
 }

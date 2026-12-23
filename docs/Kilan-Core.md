@@ -97,7 +97,7 @@ pub record None
 ```
 
 - A field with a default value may be omitted when the record is created. All other fields are required.
-- Fields are as visible as their record. To hide them, keep the record in its file and make a trait `pub` that it implements.
+- Fields are as visible as their record, unless the record is opaque.
 - A record without fields has exactly one value, written like its name: `None`.
 
 A field of a `var` can be changed:
@@ -109,6 +109,20 @@ fn rename(customer: Customer, name: String) -> Customer {
     return renamed
 }
 ```
+
+**Opaque records.** Everyone who sees an opaque record can use its name, but only its own module can create it, read or change its fields, and take it apart in a pattern:
+
+```kl
+pub opaque record Email { text: String }
+
+pub fn parse_email(text: String) -> Option<Email> {
+    return text.contains("@") ? Some(Email(text)) : None
+}
+```
+
+- A value of the record can therefore only be created by functions of the module, which can guarantee its properties.
+- The types of the fields are not part of the interface and may be less visible than the record.
+- Only a `pub` record can be opaque. **Open:** whether it can define its own `==`; two maps with the same entries in a different order should be equal.
 
 ### 4.2 Unions
 
@@ -474,7 +488,26 @@ pub fn sort<T: Comparable, R: RandomAccess<T> & Writable<T>>(mut items: R) {
 }
 ```
 
-An interpreter can start with §8.1 and add positions afterwards.
+### 8.4 Memory
+
+All collections are written in Kilan on top of one type, `Buffer<T>` from `skl.memory`. It is a sequence with a fixed capacity:
+
+```kl
+pub opaque record Buffer<T>
+
+pub foreign fn buffer<T>(capacity: Int) -> Buffer<T>
+
+pub foreign fn capacity<T>(self: Buffer<T>) -> Int
+pub foreign fn length<T>(self: Buffer<T>) -> Int
+pub foreign fn at<T>(self: Buffer<T>, index: Int) -> T
+pub foreign fn set<T>(mut self: Buffer<T>, index: Int, value: T)
+pub foreign fn push<T>(mut self: Buffer<T>, value: T)
+pub foreign fn pop<T>(mut self: Buffer<T>) -> T
+```
+
+- Only elements that were added can be read. There are no uninitialised values.
+- An index outside of the length, `push` to a full buffer and `pop` from an empty one are defects.
+- Like every value, a buffer behaves like a copy when it is assigned. All functions except `buffer` take constant time as long as no other variable holds the same value.
 
 ## 9. Traits and generics
 
@@ -688,7 +721,18 @@ sales/policy/
 
 **Candidate:** all of these rules, until the SKL is written and has confirmed them.
 
-**Complete interfaces.** A `pub` declaration names only types that are visible at least as far as itself. This covers fields, members of unions, underlying types, bounds and signatures, but not the bodies of functions. Whoever sees a declaration can therefore also use it.
+**Complete interfaces.** A `pub` declaration names only types that are visible at least as far as itself. This covers fields (except those of opaque records), members of unions, underlying types, bounds and signatures, but not the bodies of functions. Whoever sees a declaration can therefore also use it.
+
+**Foreign functions.** A `foreign` function has a signature but no body. It is implemented outside of Kilan:
+
+```kl
+pub foreign fn print(text: String)
+```
+
+- The compiler checks calls like any others, but has to trust the signature: types, `raises` and effects are a promise. This is the only place where the guarantees of the language end.
+- A package that declares foreign functions states `foreign = true` at the top of its `module.toml`; for the application itself, the root directory does. What is foreign in a program can therefore be found without reading the code.
+- The SKL uses the same mechanism and has no privileges. It needs foreign functions only for `Buffer`, for the bytes of a `String` and for access to the operating system.
+- **Open:** how a foreign function is connected to its implementation on each platform, and which types its signature may contain.
 
 Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
 
@@ -796,7 +840,9 @@ file        = { import NL } { declaration NL } ;
 import      = "import" lname { "." lname } "{" list(name) "}" ;
 name        = lname | uname ;
 
-declaration = [ "pub" ] ( record | union | enum | trait | function | constant ) | "provide" function | impl ;
+declaration = [ "pub" ] ( record | union | enum | trait | function | foreign | constant )
+            | "pub" "opaque" record | "provide" function | impl ;
+foreign     = "foreign" signature ;
 constant    = "const" lname [ ":" type ] "=" expr ;
 record      = "record" uname [ type_params ] [ "{" list(field) "}" ] ;
 field       = lname ":" type [ "=" expr ] ;
@@ -909,11 +955,17 @@ Rules the grammar does not express:
 | C-34 | A package imports from the application around it | Compile error naming the package |
 | C-35 | Import a module of a package that is not exported | Compile error naming the package |
 | C-36 | Declare a record `Vector` | Accepted; `[1, 2]` still creates the `Vector` of the SKL |
+| C-37 | Create an opaque record, read its field or take it apart in another module | Compile error naming the module that can |
+| C-38 | Field of an opaque record with a type that is less visible | Accepted |
+| C-39 | Foreign function without `foreign = true` | Compile error naming the `module.toml` |
+| C-40 | Read an element of a `Buffer` beyond its length | Defect, never an uninitialised value |
 
 ## 15. Open points
 
 1. Duplicate keys in map and set literals (§5)
 2. Precision and rounding of `Decimal` (§3)
 3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
-4. Architecture rules checked by the compiler, use of external packages (§11)
+4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
 5. Listing all variants of an enum, for example to find a status by its code
+6. Own `==` for opaque records (§4.1)
+7. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.

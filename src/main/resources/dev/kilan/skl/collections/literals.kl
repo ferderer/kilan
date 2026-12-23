@@ -1,0 +1,7 @@
+import skl.iteration { InputIterator }
+
+pub trait FromItems<T> {
+    fn from_items<E>(mut items: InputIterator<T, E>) -> Self raises E
+}
+
+pub record Entry<K, V> { key: K, value: V }

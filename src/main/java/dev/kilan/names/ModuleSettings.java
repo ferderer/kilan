@@ -14,14 +14,15 @@ import java.util.regex.Pattern;
  * The content of module.toml.
  *
  * @param open whether the module is visible in its whole package
+ * @param foreign whether the package may declare foreign functions
  * @param packageName coordinates of a package, or null if the module is none
  * @param dependencies versions by package name
  * @param exports modules visible outside of the package, relative to its directory, with the line that names them
  */
-record ModuleSettings(boolean open, String packageName, Map<String, String> dependencies, Map<String, Integer> exports) {
+record ModuleSettings(boolean open, boolean foreign, String packageName, Map<String, String> dependencies, Map<String, Integer> exports) {
 
     static final String FILE = "module.toml";
-    static final ModuleSettings NONE = new ModuleSettings(false, null, Map.of(), Map.of());
+    static final ModuleSettings NONE = new ModuleSettings(false, false, null, Map.of(), Map.of());
 
     private static final Pattern OPEN_LIST = Pattern.compile("[^#\"]*=\\s*\\[[^]]*");
     private static final Pattern LINE = Pattern.compile(
@@ -35,6 +36,7 @@ record ModuleSettings(boolean open, String packageName, Map<String, String> depe
         Map<String, Integer> tables = new HashMap<>();
         Map<String, String> dependencies = new HashMap<>();
         String table = "";
+        int foreignLine = 0;
         Map<String, Integer> exports = new LinkedHashMap<>();
         List<String> lines = text.lines().toList();
         int next = 0;
@@ -65,13 +67,15 @@ record ModuleSettings(boolean open, String packageName, Map<String, String> depe
             String value = line.group("value");
             Map<String, String> target = table.equals("dependencies") ? dependencies : values;
             String name = table.equals("package") ? "package." + key : key;
-            if (table.equals("dependencies") ? !NAME.matcher('"' + key + '"').matches() : !Set.of("public", "package.name", "package.version", "package.export").contains(name)) {
+            if (table.equals("dependencies") ? !NAME.matcher('"' + key + '"').matches() : !Set.of("public", "foreign", "package.name", "package.version", "package.export").contains(name)) {
                 error(diagnostics, number, table.equals("dependencies") ? "'" + key + "' is not the name of a package" : "unknown setting '" + key + "'", "");
             } else if (target.putIfAbsent(name, value) != null) {
                 error(diagnostics, number, "'" + key + "' is set twice", "");
-            } else if (name.equals("public") && !table.equals("dependencies")) {
+            } else if ((name.equals("public") || name.equals("foreign")) && !table.equals("dependencies")) {
                 if (!value.equals("true") && !value.equals("false")) {
-                    error(diagnostics, number, "'public' must be 'true' or 'false'", "");
+                    error(diagnostics, number, "'" + name + "' must be 'true' or 'false'", "");
+                } else if (name.equals("foreign")) {
+                    foreignLine = number;
                 } else if (root) {
                     error(diagnostics, number, "'public' has no meaning in the root directory", "it is visible in the whole application anyway");
                 }
@@ -96,8 +100,11 @@ record ModuleSettings(boolean open, String packageName, Map<String, String> depe
         } else if (tables.containsKey("dependencies") && !root) {
             error(diagnostics, tables.get("dependencies"), "only packages and the root directory have dependencies", "");
         }
+        if (foreignLine > 0 && packaged == null && !root) {
+            error(diagnostics, foreignLine, "'foreign' belongs to a package or the root directory", "");
+        }
         String name = values.getOrDefault("package.name", "").replace("\"", "");
-        return new ModuleSettings("true".equals(values.get("public")), packaged != null ? name : null, dependencies, exports);
+        return new ModuleSettings("true".equals(values.get("public")), "true".equals(values.get("foreign")), packaged != null ? name : null, dependencies, exports);
     }
 
     private static void readExports(String value, int line, Map<String, Integer> exports, List<Diagnostic> diagnostics) {

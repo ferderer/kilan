@@ -1,0 +1,20 @@
+// A sequence of values with a fixed capacity. All collections are built on it.
+pub opaque record Buffer<T>
+
+pub foreign fn buffer<T>(capacity: Int) -> Buffer<T>
+
+pub foreign fn capacity<T>(self: Buffer<T>) -> Int
+pub foreign fn length<T>(self: Buffer<T>) -> Int
+pub foreign fn at<T>(self: Buffer<T>, index: Int) -> T
+pub foreign fn set<T>(mut self: Buffer<T>, index: Int, value: T)
+
+// Adding to a full buffer and removing from an empty one are defects.
+pub foreign fn push<T>(mut self: Buffer<T>, value: T)
+pub foreign fn pop<T>(mut self: Buffer<T>) -> T
+
+// A copy with another capacity.
+pub fn resized<T>(self: Buffer<T>, capacity: Int) -> Buffer<T> {
+    var result = buffer<T>(capacity)
+    for index in 0..self.length() { result.push(self.at(index)) }
+    return result
+}

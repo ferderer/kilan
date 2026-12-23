@@ -17,7 +17,8 @@ public sealed interface Ast {
 
     sealed interface Declaration extends Ast {}
 
-    record RecordDeclaration(Position at, boolean exported, String name, List<TypeParameter> typeParameters, List<Field> fields) implements Declaration {}
+    /** Only the module of an opaque record sees its fields and can create it. */
+    record RecordDeclaration(Position at, boolean exported, boolean opaque, String name, List<TypeParameter> typeParameters, List<Field> fields) implements Declaration {}
 
     record Field(Position at, String name, Type type, Optional<Expression> defaultValue) implements Ast {}
 
@@ -45,7 +46,8 @@ public sealed interface Ast {
 
     enum Visibility { PRIVATE, EXPORTED, PROVIDED }
 
-    record FunctionDeclaration(Position at, Visibility visibility, Signature signature, Block body) implements Declaration, ImplItem {}
+    /** Only foreign functions have no body. */
+    record FunctionDeclaration(Position at, Visibility visibility, Signature signature, Optional<Block> body) implements Declaration, ImplItem {}
 
     record ValueDeclaration(Position at, boolean exported, Binding binding) implements Declaration {}
 

@@ -109,9 +109,13 @@ public final class Parser {
         rejectForeignWord();
         Position at = here();
         return switch (current().type() == TokenType.KEYWORD ? current().text() : "") {
-            case "record" -> {
-                next();
-                yield new RecordDeclaration(at, exported, typeName(), typeParameters(), at("{") ? braced(this::field) : List.of());
+            case "record", "opaque" -> {
+                if (at("opaque") && !exported) {
+                    throw error("only a 'pub' record can be opaque", "without 'pub' it is visible only in this file anyway");
+                }
+                boolean opaque = accept("opaque");
+                expect("record");
+                yield new RecordDeclaration(at, exported, opaque, typeName(), typeParameters(), at("{") ? braced(this::field) : List.of());
             }
             case "enum" -> {
                 next();
@@ -144,6 +148,14 @@ public final class Parser {
                 yield new ImplDeclaration(at, typeParameters, trait, simpleType(), body(this::implItem));
             }
             case "fn" -> function(exported ? Visibility.EXPORTED : Visibility.PRIVATE);
+            case "foreign" -> {
+                next();
+                Signature signature = signature();
+                if (at("{")) {
+                    throw error("a foreign function has no body", "");
+                }
+                yield new FunctionDeclaration(at, exported ? Visibility.EXPORTED : Visibility.PRIVATE, signature, Optional.empty());
+            }
             case "provide" -> {
                 if (exported) {
                     throw error("'provide' and 'pub' cannot be combined", "only the compiler calls these functions");
@@ -184,7 +196,7 @@ public final class Parser {
     }
 
     private FunctionDeclaration function(Visibility visibility) {
-        return new FunctionDeclaration(here(), visibility, signature(), block());
+        return new FunctionDeclaration(here(), visibility, signature(), Optional.of(block()));
     }
 
     private Signature signature() {

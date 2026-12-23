@@ -9,7 +9,7 @@ final class Lexer {
 
     private static final Set<String> KEYWORDS = Set.of(
         "import", "pub", "record", "enum", "trait", "impl", "type", "fn", "mut", "self", "raises",
-        "provide", "using", "with",
+        "provide", "using", "with", "opaque", "foreign",
         "const", "var", "if", "else", "while", "for", "in", "match", "return", "raise", "break", "continue",
         "catch", "true", "false");
 
