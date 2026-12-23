@@ -23,7 +23,7 @@ class ProgramTest {
         Path root = Path.of("example");
         Map<String, String> sources = new TreeMap<>();
         try (var files = Files.walk(root)) {
-            for (Path file : files.filter(f -> f.toString().endsWith(".kl")).toList()) {
+            for (Path file : files.filter(f -> f.toString().endsWith(".kl") || f.endsWith("module.toml")).toList()) {
                 sources.put(root.relativize(file).toString().replace('\\', '/'), Files.readString(file));
             }
         }
@@ -44,20 +44,26 @@ class ProgramTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
-        "claims/a.kl~ import policy.common.domain { PolicyDraft }~ 1:1: 'PolicyDraft' is not visible here ('pub' in 'policy.common.domain' reaches only the directory 'policy/')",
-        "claims/a.kl~ import policy.creation.creation { create_policy }~ 1:1: 'create_policy' is not visible here ('pub' in 'policy.creation.creation' reaches only the directory 'policy/')",
-        "claims/a.kl~ import policy.service { PolicyService }~ 1:1: 'PolicyService' is private in 'policy.service' (mark it 'pub' there)",
-        "claims/a.kl~ import policy.service { policies }~ 1:1: 'policies' is a 'provide' function (only the compiler calls it; require its type with 'using')",
-        "claims/a.kl~ import policy { Policies }~ 1:1: there is no module 'policy' ('policy' is a directory; name the file, as in 'policy.events')",
-        "claims/a.kl~ import common.error { NotFound }~ 1:1: 'common.error' does not declare 'NotFound' (it is a variant; import 'HttpStatus')",
-        "claims/a.kl~ record A { price: Money }~ 1:19: unknown type 'Money' (add 'import common.domain { Money }')",
-        "claims/a.kl~ record A { draft: PolicyDraft }~ 1:19: unknown type 'PolicyDraft' (it exists in 'policy.common.domain' but is not visible here)",
-        "policy/a.kl~ const a = Draft~ 1:11: unknown variant or record 'Draft' (add 'import policy.common.domain { PolicyStatus }')",
+        "claims/a.kl~ import policy.common { PolicyDraft }~ 1:1: 'PolicyDraft' is not visible here ('pub' in 'policy.common' reaches only the directory 'policy/')",
+        "claims/a.kl~ import policy.creation { create_policy }~ 1:1: 'create_policy' is not visible here ('pub' in 'policy.creation' reaches only the directory 'policy/')",
+        "claims/a.kl~ import policy { PolicyService }~ 1:1: 'PolicyService' is private in 'policy/service.kl' (mark it 'pub' there)",
+        "claims/a.kl~ import policy { policies }~ 1:1: 'policies' is a 'provide' function (only the compiler calls it; require its type with 'using')",
+        "claims/a.kl~ import policy.service { Policies }~ 1:1: there is no module 'policy.service' ('policy/service.kl' is a file; import its directory 'policy')",
+        "claims/a.kl~ import main { run }~ 1:1: there is no module 'main' ('main.kl' is in the root directory, which cannot be imported)",
+        "claims/a.kl~ import claims { Claims }~ 1:1: a module cannot import itself (files of the same directory see each other's 'pub' declarations)",
+        "claims/a.kl~ import common { NotFound }~ 1:1: 'common' does not declare 'NotFound' (it is a variant; import 'HttpStatus')",
+        "claims/a.kl~ record A { price: Money }~ 1:19: unknown type 'Money' (add 'import common { Money }')",
+        "claims/a.kl~ record A { draft: PolicyDraft }~ 1:19: unknown type 'PolicyDraft' (it exists in 'policy.common' but is not visible here)",
+        "claims/a.kl~ record A { service: ClaimService }~ 1:21: unknown type 'ClaimService' (it is private in 'claims/service.kl')",
+        "claims/a.kl~ record A { claims: Claims }~",
+        "claims/a.kl~ record Claims~ 1:1: 'Claims' is already declared in 'claims/service.kl'",
+        "claims/a.kl~ record ClaimService~",
+        "policy/a.kl~ const a = Draft~ 1:11: unknown variant or record 'Draft' (add 'import policy.common { PolicyStatus }')",
     })
     void explainsWhatIsNotVisible(String file, String source, String expected) throws IOException {
         Map<String, String> sources = example();
         sources.put(file, source);
-        assertEquals(file + ":" + expected, check(sources));
+        assertEquals(expected == null ? "" : file + ":" + expected, check(sources));
     }
 
     @ParameterizedTest
@@ -131,13 +137,35 @@ class ProgramTest {
                 }
             }
             """;
-        assertEquals("", check(Map.of("shapes.kl", shapes, "main.kl", use)));
+        assertEquals("", check(Map.of("shapes/shapes.kl", shapes, "main.kl", use)));
     }
 
     @Test
-    void makesTheRootVisibleEverywhere() {
-        assertEquals("", check(Map.of("a.kl", "pub record A", "b/c/d.kl", "import a { A }\nrecord D { a: A }")));
-        assertEquals("a.kl:1:1: 'D' is not visible here ('pub' in 'b.c.d' reaches only the directory 'b/')",
-            check(Map.of("a.kl", "import b.c.d { D }", "b/c/d.kl", "pub record D")));
+    void sharesExportedNamesWithinADirectory() {
+        assertEquals("", check(Map.of("a.kl", "pub record A\nfn f(self: A) {}", "b.kl", "record B { a: A }\nfn g(self: A) {}")));
+        assertEquals("a.kl:2:1: 'A' already has a function 'f' (see 'b.kl')\nb.kl:1:1: 'A' already has a function 'f' (see 'a.kl')",
+            check(Map.of("a.kl", "pub record A\nfn f(self: A) {}", "b.kl", "fn f(self: A) {}")));
+        assertEquals("", check(Map.of("a.kl", "record A\nfn f(self: A) {}", "b.kl", "record A\nfn f(self: A) {}")));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "public = true~",
+        "# shared with everyone | public = true # really~",
+        "public = false~ a/k.kl:1:1: 'C' is not visible here ('pub' in 'x.y' reaches only the directory 'x/')",
+        "``~ a/k.kl:1:1: 'C' is not visible here ('pub' in 'x.y' reaches only the directory 'x/')",
+        "public = true | pubic = true~ x/y/module.toml:2:1: unknown setting 'pubic'",
+        "public = true | public = true~ x/y/module.toml:2:1: 'public' is set twice",
+    })
+    void opensAModule(String settings, String expected) {
+        assertEquals(expected == null ? "" : expected, check(Map.of(
+            "x/y/c.kl", "pub record C", "x/y/module.toml", settings.replace(" | ", "\n"), "a/k.kl", "import x.y { C }")));
+    }
+
+    @Test
+    void opensOnlyTheDirectoryItself() {
+        assertEquals("a/k.kl:1:1: 'D' is not visible here ('pub' in 'x.y.z' reaches only the directory 'x/y/')", check(Map.of(
+            "x/y/c.kl", "pub record C", "x/y/module.toml", "public = true", "x/y/z/d.kl", "pub record D", "a/k.kl", "import x.y.z { D }")));
+        assertEquals("module.toml:1:1: the root directory is always public", check(Map.of("module.toml", "public = true")));
     }
 }

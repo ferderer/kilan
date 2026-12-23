@@ -1,4 +1,4 @@
-import claims.common.persistence { ClaimRepository }
+import claims.common { ClaimRepository }
 
 pub trait Claims {
     fn count(self) -> Int

@@ -1,6 +1,6 @@
 # Kilan Core — Minimal Specification
 
-**Working draft · core v0.1 · 2026-12-22**
+**Working draft · core v0.1 · 2026-12-23**
 
 This document defines the smallest useful subset of Kilan: enough to write a parser, a checker and an interpreter. The *Language Design Specification* describes the full design. Where the two differ in syntax, this document applies.
 
@@ -81,7 +81,7 @@ record None
 ```
 
 - A field with a default value may be omitted when the record is created. All other fields are required.
-- Fields are as visible as their record. **Candidate:** a field marked `private` is visible only in its own module; other modules then cannot use the record literal and need a function.
+- Fields are as visible as their record. **Candidate:** a field marked `private` is visible only in its own file; other files then cannot use the record literal and need a function.
 - A record without fields has exactly one value, written like its name: `None`.
 
 A field of a `var` can be changed:
@@ -188,7 +188,7 @@ fn format(value: Int | String | PolicyStatus) -> String {
 
 - The fields of a record with several fields are read through the name: `sum: Sum => sum.left`.
 - The type in a pattern must not be a type parameter alone.
-- Declaring or importing an enum brings its variants into scope, a named union its records from the same module. If a name is not unique, it is written with the enum or union: `HttpStatus.NotFound`.
+- Declaring or importing an enum brings its variants into scope, a named union its records from the same directory. If a name is not unique, it is written with the enum or union: `HttpStatus.NotFound`.
 
 A trait is open: any module can add a type. A union is closed: any module can add a function. Unions suit cases that are fixed, such as `Option` or a syntax tree; traits suit operations that are fixed, such as a repository.
 
@@ -239,7 +239,7 @@ pub fn total(self: Order) -> Int {
 
 - A value is returned only with `return`. A function without `->` returns nothing.
 - **Candidate:** a local name must differ from the other local names in scope. It may hide a name of the module.
-- There is no overloading: a name denotes one function per module, or one per type if the function has `self`.
+- There is no overloading: a name denotes one function per file, together with the `pub` functions of the directory, or one per type if the function has `self`.
 - A function with `self` is called only as `order.total()`, all others only as `rename(customer, "Bob")`.
 - **Candidate:** outside of `trait` and `impl`, `self` states its type and the function must be in the module that declares that type.
 - Parameters are read-only. A `mut` parameter changes the caller's variable; the argument must be a `var`. The same variable cannot be passed to two `mut` parameters of one call.
@@ -607,16 +607,16 @@ fn error_response(error: WebError) -> Response {
 
 ## 11. Modules
 
-A file is a module. Its name follows from its path: `policies/creation/validation.kl` is `policies.creation.validation`.
+A directory is a module. Its name follows from its path: `policy/creation/` is `policy.creation`. How its declarations are spread over files does not matter to others.
 
 ```kl
-import common.domain { Money }
-import policy.service { Policies, Policy }
+import common { Money }
+import policy { Policies, PolicyCreated }
 ```
 
-Imports name each declaration by the file that contains it. There is no `*`, no renaming and no passing on of imported names. A function with `self` needs no import; it belongs to its type.
+An import names each declaration. There is no `*`, no renaming and no passing on of imported names. A function with `self` needs no import; it belongs to its type.
 
-**Visibility.** A declaration is private to its file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it. In the root directory it is visible everywhere, also to programs that use this one as a library.
+**Visibility.** A declaration is private to its file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it.
 
 ```text
 policy/
@@ -628,7 +628,17 @@ policy/
         creation.kl     pub -> visible in policy/
 ```
 
-The interface of a directory therefore consists of the `pub` declarations of the files directly in it; `kilan api policy` lists them. What lies deeper is hidden from outside. No file has a special name or role, `common` included.
+- Files of the same directory see each other's `pub` declarations without an import. A `pub` name is therefore unique in its directory, and no other file there can declare it.
+- The interface of a module consists of its `pub` declarations; `kilan api policy` lists them. What lies deeper is hidden from outside. No file or directory has a special name or role, `common` included.
+- The root directory has no name, so other directories cannot import from it. What all parts need is in a directory such as `common/`.
+
+**Public modules.** A module becomes public through the file `module.toml` in its directory:
+
+```toml
+public = true
+```
+
+Its `pub` declarations are then visible everywhere: in the whole program, however deep the module lies, and in programs that use this one as a library. This applies only to the files directly in the directory, not to directories below it, and what is private stays private. The root directory is always public. **Open:** how a program names a library.
 
 Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
 
@@ -822,8 +832,8 @@ Rules the grammar does not express:
 | C-07 | `map` with a callback that cannot fail | No error at the caller |
 | C-08 | Callback `raises E`, function calls it without handling or naming `E` | Compile error |
 | C-09 | Collect the same iterator into `Vector` and `Set` | Decided by the expected type |
-| C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible |
-| C-11 | Use a name that another file declares, without importing it | Compile error with the import to add |
+| C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible; accepted if its module is public |
+| C-11 | Use a name that another directory declares, without importing it | Compile error with the import to add |
 | C-12 | Call a `self` function without a dot | Compile error with the correct form |
 | C-13 | `reverse` on a container without `Bidirectional` | Compile error naming the missing trait |
 | C-14 | Use a position after removing elements | Some element or a defect, never foreign memory |
@@ -844,6 +854,7 @@ Rules the grammar does not express:
 | C-29 | Pass an enum over `Int` where an `Int` is expected | Compile error suggesting `.value` |
 | C-30 | Create a value without a free field that has no default | Compile error naming the field |
 | C-31 | `Option<Option<Int>>`: compare `Some(None)` and `None` | Different values |
+| C-32 | Two files of a directory declare the same `pub` name | Compile error naming the other file |
 
 ## 15. Open points
 
@@ -851,5 +862,5 @@ Rules the grammar does not express:
 2. Precision and rounding of `Decimal` (§3)
 3. Final name of `capture`
 4. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
-5. Architecture rules checked by the compiler (§11)
+5. Architecture rules checked by the compiler, names of libraries (§11)
 6. Listing all variants of an enum, for example to find a status by its code

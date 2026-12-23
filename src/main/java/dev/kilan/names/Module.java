@@ -1,27 +1,29 @@
 package dev.kilan.names;
 
-import dev.kilan.syntax.Ast;
 import java.util.List;
 
-/** A source file. The path {@code policy.creation.validation} belongs to policy/creation/validation.kl. */
-record Module(List<String> path, Ast.File file) {
+/**
+ * A directory with its source files. {@code policy.creation} is the directory policy/creation/.
+ *
+ * @param open whether module.toml makes the module public
+ */
+record Module(List<String> path, boolean open, List<SourceFile> files) {
 
-    String name() {
+    static String name(List<String> path) {
         return String.join(".", path);
     }
 
-    List<String> directory() {
-        return path.subList(0, path.size() - 1);
+    String name() {
+        return name(path);
     }
 
-    /** The directory in which the 'pub' declarations of this module are visible: one level above its own. */
+    /** The directory in which the 'pub' declarations are visible unless the module is public: one level above its own. */
     List<String> reach() {
-        List<String> directory = directory();
-        return directory.isEmpty() ? directory : directory.subList(0, directory.size() - 1);
+        return path.isEmpty() ? path : path.subList(0, path.size() - 1);
     }
 
     boolean isVisibleIn(Module other) {
         List<String> reach = reach();
-        return other.directory().size() >= reach.size() && other.directory().subList(0, reach.size()).equals(reach);
+        return open || other.path().size() >= reach.size() && other.path().subList(0, reach.size()).equals(reach);
     }
 }

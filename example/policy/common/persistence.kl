@@ -1,5 +1,4 @@
-import common.system { Database, DatabaseFailure }
-import policy.common.domain { PolicyDraft }
+import common { Database, DatabaseFailure }
 
 pub trait PolicyRepository {
     fn all(self) -> Vector<PolicyDraft>

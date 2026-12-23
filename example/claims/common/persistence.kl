@@ -1,5 +1,3 @@
-import claims.common.domain { Claim }
-
 pub trait ClaimRepository {
     fn all(self) -> Vector<Claim>
     fn add(self, claim: Claim)

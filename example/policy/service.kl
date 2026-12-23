@@ -1,4 +1,4 @@
-import policy.common.persistence { PolicyRepository }
+import policy.common { PolicyRepository }
 
 // What other parts of the application may do with policies.
 pub trait Policies {
