@@ -1,0 +1,4 @@
+[package]
+name = "dev.kilan.skl"
+version = "0.1.0"
+export = ["algorithms", "collections", "iteration"]

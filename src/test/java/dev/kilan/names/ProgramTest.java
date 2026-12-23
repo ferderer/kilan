@@ -36,10 +36,18 @@ class ProgramTest {
     }
 
     @Test
-    void acceptsTheStandardLibrary() throws IOException {
-        String prelude = Files.readString(Path.of("src/main/resources/dev/kilan/names/prelude.kl"));
-        List<Program.Finding> findings = Program.check(Map.of("prelude.kl", prelude));
-        assertEquals(List.of(), findings.stream().filter(f -> !f.diagnostic().message().contains("standard library")).toList());
+    void acceptsTheStandardLibrary() {
+        assertEquals("", check(Map.of()));
+        assertEquals("skl/a.kl:1:1: the directory 'skl/' belongs to the standard library", check(Map.of("skl/a.kl", "record A")));
+    }
+
+    @Test
+    void reservesOnlyTheBuiltInTypes() {
+        assertEquals("", check(Map.of("a.kl", "record Vector\nrecord Entry\nenum Option { Some, None }")));
+        assertEquals("a.kl:1:1: 'Int' is built in and cannot be declared again", check(Map.of("a.kl", "record Int")));
+        assertEquals("a.kl:1:17: unknown type 'Vector' (add 'import skl.collections { Vector }')\n"
+            + "a.kl:2:11: unknown variant or record 'None' (add 'import skl { Option }')",
+            check(Map.of("a.kl", "record A { all: Vector<Int> }\nconst b = None")));
     }
 
     @ParameterizedTest
@@ -68,29 +76,30 @@ class ProgramTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
-        "a = 2~ 5:5: 'a' cannot be changed (declare it with 'var', or a parameter with 'mut')",
-        "p.x = 2~ 5:5: 'p' cannot be changed (declare it with 'var', or a parameter with 'mut')",
+        "a = 2~ 6:5: 'a' cannot be changed (declare it with 'var', or a parameter with 'mut')",
+        "p.x = 2~ 6:5: 'p' cannot be changed (declare it with 'var', or a parameter with 'mut')",
         "b = 2~",
-        "limit = 2~ 5:5: 'limit' cannot be changed (only variables declared with 'var' can)",
-        "const a = 2~ 5:5: 'a' is already declared here (choose another name)",
-        "each(x => { b = x })~ 5:17: a lambda cannot change 'b' (it works with a copy; return the new value instead)",
-        "c = 2~ 5:5: unknown variable 'c'",
-        "print(self)~ 5:11: this function has no 'self'",
-        "area(p)~ 5:5: 'area' is a function with 'self' (call it as 'value.area(...)')",
+        "limit = 2~ 6:5: 'limit' cannot be changed (only variables declared with 'var' can)",
+        "const a = 2~ 6:5: 'a' is already declared here (choose another name)",
+        "each(x => { b = x })~ 6:17: a lambda cannot change 'b' (it works with a copy; return the new value instead)",
+        "c = 2~ 6:5: unknown variable 'c'",
+        "print(self)~ 6:11: this function has no 'self'",
+        "area(p)~ 6:5: 'area' is a function with 'self' (call it as 'value.area(...)')",
         "p.area()~",
-        "service()~ 5:5: 'service' is a 'provide' function (only the compiler calls it; require its type with 'using')",
-        "const d = Ok~ 5:15: 'Ok' is ambiguous (write 'Result.Ok' or 'Status.Ok')",
+        "service()~ 6:5: 'service' is a 'provide' function (only the compiler calls it; require its type with 'using')",
+        "const d = Ok~ 6:15: 'Ok' is ambiguous (write 'Result.Ok' or 'Status.Ok')",
         "const d = Status.Ok~",
-        "const d = Status.Bad~ 5:15: 'Status' has no 'Bad'",
-        "const d: Failed = Failed~ 5:14: 'Failed' is a variant, not a type (the type is 'Status')",
-        "match p { t: T => print(t) }~ 5:18: a pattern cannot test for the type parameter 'T'",
+        "const d = Status.Bad~ 6:15: 'Status' has no 'Bad'",
+        "const d: Failed = Failed~ 6:14: 'Failed' is a variant, not a type (the type is 'Status')",
+        "match p { t: T => print(t) }~ 6:18: a pattern cannot test for the type parameter 'T'",
         "for i in 0..3 { print(i) }~ ",
-        "print(i)~ 5:11: unknown name 'i'",
-        "match o { Some(v) => print(v) }~ 5:11: unknown name 'o'",
-        "const d: Self = p~ 5:14: 'Self' exists only in a trait or impl",
+        "print(i)~ 6:11: unknown name 'i'",
+        "match o { Some(v) => print(v) }~ 6:11: unknown name 'o'",
+        "const d: Self = p~ 6:14: 'Self' exists only in a trait or impl",
     })
     void explainsMistakesInFunctions(String statement, String expected) {
         String source = """
+            import skl { Option, Result, print }
             fn test<T>(p: Point) {
                 const a = 1
                 var b = 1
@@ -110,7 +119,7 @@ class ProgramTest {
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "record A | record A~ 2:1: 'A' is already declared",
-        "record Map~ 1:1: 'Map' is already declared by the standard library",
+        "record Map~",
         "record A { x: Int, x: Int }~ 1:20: the field 'x' is declared twice",
         "enum A { B, B }~ 1:13: the variant 'B' is declared twice",
         "const a = f() | fn f() -> Int { return 1 }~ 1:11: this value is not constant (a module and the predefined fields of an enum are not computed at run time)",
@@ -118,7 +127,7 @@ class ProgramTest {
         "record A | fn f(self: A) {} | fn f(self: A) {}~ 3:1: 'A' already has a function 'f'",
         "record A | record B | fn f(self: A) {} | fn f(self: B) {}~",
         "fn f(self) {}~ 1:1: 'self' needs a type here (write 'self: Order')",
-        "record A | impl Bidirectional<Int> for A { | fn before(self, position: Position) -> Position { return position } | }~",
+        "import skl.iteration { Bidirectional } | record A | impl Bidirectional<Int> for A { | fn before(self, position: Position) -> Position { return position } | }~",
     })
     void explainsMistakesInDeclarations(String source, String expected) {
         assertEquals(expected == null ? "" : "a.kl:" + expected, check(Map.of("a.kl", source.replace(" | ", "\n"))));
@@ -170,18 +179,18 @@ class ProgramTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
-        "pub record A { b: B }~ x/y/a.kl:2:19: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
-        "pub record A { d: Vector<D> }~ x/y/a.kl:2:26: 'D' is less visible than 'A' ('A' is visible in 'x/', 'D' only in 'x/y/')",
+        "pub record A { b: B }~ x/y/a.kl:3:19: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
+        "pub record A { d: Vector<D> }~ x/y/a.kl:3:26: 'D' is less visible than 'A' ('A' is visible in 'x/', 'D' only in 'x/y/')",
         "pub record A { c: C }~",
         "record A { b: B, d: D }~",
-        "pub type A = B|None~ x/y/a.kl:2:14: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
-        "pub fn a(c: C) raises E {}~ x/y/a.kl:2:23: 'E' is less visible than 'a' ('a' is visible in 'x/', 'E' only in the file 'x/y/a.kl')",
+        "pub type A = B|C~ x/y/a.kl:3:14: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
+        "pub fn a(c: C) raises E {}~ x/y/a.kl:3:23: 'E' is less visible than 'a' ('a' is visible in 'x/', 'E' only in the file 'x/y/a.kl')",
         "pub fn a() { const _b: B = B(1) }~",
-        "pub trait A { | fn a(self) -> B | }~ x/y/a.kl:3:15: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
+        "pub trait A { | fn a(self) -> B | }~ x/y/a.kl:4:15: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
         "provide fn a() -> B { return B(1) }~",
     })
     void requiresVisibleTypesInVisibleDeclarations(String declaration, String expected) {
-        String source = "import x.y.z { D }\n" + declaration.replace(" | ", "\n") + "\nrecord B { value: Int }\nenum E { F }";
+        String source = "import x.y.z { D }\nimport skl.collections { Vector }\n" + declaration.replace(" | ", "\n") + "\nrecord B { value: Int }\nenum E { F }";
         assertEquals(expected == null ? "" : expected, check(Map.of(
             "x/y/a.kl", source, "x/y/c.kl", "pub record C", "x/y/z/d.kl", "pub record D")));
     }
@@ -214,8 +223,8 @@ class ProgramTest {
     void keepsPackagesSelfContained() {
         String settings = "[package]\nname = \"dev.shop.policy\"\nversion = \"1.0.0\"";
         assertEquals("""
-            policy/inner/b.kl:1:1: the package 'dev.shop.policy' cannot import 'common' ('common' is not a package)
-            policy/p.kl:1:1: the package 'dev.shop.policy' cannot import 'common' ('common' is not a package)
+            policy/inner/b.kl:1:1: the package 'dev.shop.policy' cannot import 'common' ('common' belongs to no package)
+            policy/p.kl:1:1: the package 'dev.shop.policy' cannot import 'common' ('common' belongs to no package)
             policy/p.kl:2:24: 'Money' is less visible than 'Policy' ('Policy' is visible everywhere, 'Money' only in the whole application)""",
             check(Map.of("common/m.kl", "pub record Money", "policy/module.toml", settings,
                 "policy/p.kl", "import common { Money }\npub record Policy { m: Money }",
@@ -233,5 +242,39 @@ class ProgramTest {
         assertEquals("", check(sources));
         sources.put("audit/log.kl", "import sales.policy { Policies }");
         assertEquals("audit/log.kl:1:1: 'Policies' is not visible here (it is visible only in 'sales/')", check(sources));
+    }
+
+    @Test
+    void exportsModulesOfAPackage() {
+        String settings = "[package]\nname = \"dev.shop.lib\"\nversion = \"1.0.0\"\nexport = [\n    \"lists\", # comment\n    \"text.format\",\n]\n";
+        Map<String, String> sources = new TreeMap<>(Map.of(
+            "lib/module.toml", settings, "lib/lists/a.kl", "import lib.shared.tools { Tool }\npub record List\nrecord B { tool: Tool }",
+            "lib/lists/internal/b.kl", "pub record Node", "lib/text/format/c.kl", "pub record Format",
+            "lib/shared/tools/d.kl", "pub record Tool", "lib/shared/tools/module.toml", "public = true",
+            "app/a.kl", "import lib.lists { List }\nimport lib.text.format { Format }\nrecord A { list: List, format: Format }"));
+        assertEquals("", check(sources));
+        sources.put("app/a.kl", "import lib.shared.tools { Tool }\nimport lib.lists.internal { Node }");
+        assertEquals("app/a.kl:1:1: 'Tool' is not visible here (it is visible only in the package 'dev.shop.lib')\n"
+            + "app/a.kl:2:1: 'Node' is not visible here (it is visible only in 'lib/lists/')", check(sources));
+        sources.put("lib/lists/a.kl", "import lib.shared.tools { Tool }\npub record List { tool: Tool }");
+        sources.remove("app/a.kl");
+        assertEquals("lib/lists/a.kl:2:25: 'Tool' is less visible than 'List' ('List' is visible everywhere, 'Tool' only in the package 'dev.shop.lib')",
+            check(sources));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "[\"a\"]~",
+        "[]~",
+        "[\"b\"]~ the package has no module 'b'",
+        "[\"a\", \"a\"]~ 'a' is exported twice",
+        "[\"a.Name\"]~ 'a.Name' is not the name of a module (only whole modules can be exported)",
+        "\"a\"~ 'export' is a list such as [\"collections\", \"iteration\"]",
+        "[\"p\"]~ the package has no module 'p' (it belongs to the package 'dev.p')",
+    })
+    void checksExports(String list, String expected) {
+        assertEquals(expected == null ? "" : "module.toml:4:1: " + expected, check(Map.of(
+            "module.toml", "[package]\nname = \"dev.shop\"\nversion = \"1.0\"\nexport = " + list, "a/a.kl", "record A",
+            "p/p.kl", "record P", "p/module.toml", "[package]\nname = \"dev.p\"\nversion = \"1.0\"")));
     }
 }

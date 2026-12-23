@@ -1,0 +1,9 @@
+pub type Option<T> = Some<T> | None
+
+pub record Some<T> { value: T }
+pub record None
+
+pub type Result<T, E> = Ok<T> | Err<E>
+
+pub record Ok<T> { value: T }
+pub record Err<E> { error: E }

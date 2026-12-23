@@ -24,8 +24,8 @@ java -jar target/kilan.jar check example
 | `syntax`: `TokenPattern`, `LexerContext`, `Lexer` | Regular expressions per context, tokens, significant line breaks |
 | `syntax`: `Parser` | Recursive descent, binding strengths for operators, recovery after errors |
 | `syntax`: `Ast` | Syntax tree |
-| `names`: `Program`, `Module`, `ModuleSettings`, `Resolver` | Modules, `module.toml`, visibility and the meaning of names |
-| `names/prelude.kl` | Names that need no import |
+| `names`: `Program`, `Module`, `Package`, `ModuleSettings`, `Resolver` | Modules, `module.toml`, visibility and the meaning of names |
+| `skl` (resources) | Standard Kilan Library, written in Kilan |
 
 `SpecificationTest` parses every example in the specification, so the document and the parser cannot drift apart.
 

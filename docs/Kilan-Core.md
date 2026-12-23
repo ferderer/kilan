@@ -52,9 +52,26 @@ count = count + 1
 - At module level only `const` is allowed, and its value must be constant: literals, other constants, operators, and records, variants or collections of these. A module therefore has no state and no initialisation.
 - There is no null. Absence is `Option<T>`.
 
-Types known to the language: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
+**Built-in types** are those with literals of their own: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Only their names are reserved. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
 
-`Option`, `Result`, `Vector`, `Set` and `Map` belong to the standard library. `Option<T>` is `Some<T> | None`, `Result<T, E>` is `Ok<T> | Err<E>`. These names and the traits of §8 and §9 are always available and cannot be declared again. A prototype may implement them natively, but they get no special rules apart from the literals in §5.
+Everything else belongs to the Standard Kilan Library (SKL), a package in Kilan that comes with the compiler. Its names are imported like any others, and a program can use the same names for its own declarations.
+
+```kl
+import skl { Option, Result }
+import skl.collections { Map, Vector }
+```
+
+`Option<T>` is `Some<T> | None`, `Result<T, E>` is `Ok<T> | Err<E>`; importing a union brings its records along. Some constructs of the language use declarations of the SKL. The compiler finds them by their full names, whether they are imported or not:
+
+| Construct | Uses |
+|---|---|
+| `for` | `Iterable`, `InputIterator` and, through `next`, `Option` |
+| `[...]` | `FromItems`, `Vector`, `Entry` |
+| `..` | A range type |
+| `==` | `Equatable` |
+| `capture` | `Result` |
+
+They are otherwise ordinary declarations without special rules. The other examples in this document omit imports.
 
 ## 4. Records, unions and enums
 
@@ -637,21 +654,24 @@ policy/
 | `module.toml` | `pub` is visible |
 |---|---|
 | None | One level out |
-| `public = true` | In the whole application |
+| `public = true` | In the whole package, or in the whole application outside of packages |
 | `[package]` | Everywhere, also in other programs |
 
 ```toml
 [package]
 name = "dev.ferderer.policy"
 version = "1.2.0"
+export = ["events", "creation.forms"]
 
 [dependencies]
 "dev.ferderer.money" = "2.0"
 ```
 
 - The setting applies to the files directly in the directory, not to directories below it. `pub` is still required.
-- Name and version of a package are required. The root directory can state `[dependencies]` without being a package.
-- A package can be taken out of the application. All files in its directory and below therefore import only from there and from packages listed in its `[dependencies]`.
+- `export` lists the modules of a package that are visible everywhere, besides the package directory itself. It names whole modules, never single declarations.
+- From outside, only exported modules of a package can be imported, also within the same application. `public = true` ends at the border of the package.
+- Name and version of a package are required; `export` is optional. The root directory can state `[dependencies]` without being a package.
+- A package can be taken out of the application. All files in its directory and below therefore import only from there from packages listed in its `[dependencies]` and from the SKL.
 - The reach is a property of the module, never of a single declaration. Declarations that reach further than their neighbours get a directory of their own:
 
 ```text
@@ -663,6 +683,8 @@ sales/policy/
 ```
 
 **Open:** how a program imports from a package that is not part of it, and which versions satisfy a dependency.
+
+**Candidate:** all of these rules, until the SKL is written and has confirmed them.
 
 **Complete interfaces.** A `pub` declaration names only types that are visible at least as far as itself. This covers fields, members of unions, underlying types, bounds and signatures, but not the bodies of functions. Whoever sees a declaration can therefore also use it.
 
@@ -883,6 +905,8 @@ Rules the grammar does not express:
 | C-32 | Two files of a directory declare the same `pub` name | Compile error naming the other file |
 | C-33 | Use a type visible only in the file as a field of a `pub` record | Compile error naming both reaches |
 | C-34 | A package imports from the application around it | Compile error naming the package |
+| C-35 | Import a module of a package that is not exported | Compile error naming the package |
+| C-36 | Declare a record `Vector` | Accepted; `[1, 2]` still creates the `Vector` of the SKL |
 
 ## 15. Open points
 

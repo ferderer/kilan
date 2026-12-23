@@ -1,0 +1,7 @@
+pub trait Equatable {}
+
+pub trait Comparable {
+    fn compare(self, other: Self) -> Ordering
+}
+
+pub enum Ordering { Less, Equal, Greater }

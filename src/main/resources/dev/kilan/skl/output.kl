@@ -1,0 +1,5 @@
+// Implemented by the compiler for now.
+
+pub record Context
+
+pub fn print(_text: String) {}

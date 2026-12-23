@@ -1,3 +1,5 @@
+import skl.collections { Vector }
+
 pub trait ClaimRepository {
     fn all(self) -> Vector<Claim>
     fn add(self, claim: Claim)

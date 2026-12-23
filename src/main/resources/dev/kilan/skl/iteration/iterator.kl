@@ -1,0 +1,9 @@
+import skl { Option }
+
+pub trait InputIterator<T, E> {
+    fn next(mut self) -> Option<T> raises E
+}
+
+pub trait Iterable<T, E> {
+    fn iterator(self) -> InputIterator<T, E>
+}
