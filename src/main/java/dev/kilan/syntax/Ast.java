@@ -149,7 +149,6 @@ public sealed interface Ast {
 
     record Catch(Position at, Expression expression, List<Arm> arms) implements Expression {}
 
-    record Capture(Position at, Expression expression) implements Expression {}
 
     /** The body is a block, an exit such as {@code return}, or an expression statement that yields the value. */
     record Arm(Position at, Pattern pattern, Statement body) implements Ast {}
