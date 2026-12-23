@@ -1,5 +1,4 @@
-// Implemented by the compiler for now.
+// Contents follow with Map.
+pub opaque record Context
 
-pub record Context
-
-pub fn print(_text: String) {}
+pub foreign fn print(text: String)

@@ -1,0 +1,3 @@
+// Contents follow with the interpreter.
+pub opaque record Map<K, V>
+pub opaque record Set<T>

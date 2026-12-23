@@ -210,6 +210,9 @@ final class Resolver {
         exposed = visibility(declaration) == Visibility.EXPORTED ? declaration : null;
         switch (declaration) {
             case RecordDeclaration d -> withTypeParameters(d.typeParameters(), () -> {
+                if (d.opaque()) {
+                    exposed = null;
+                }
                 unique(d.fields(), Field::name, "field");
                 for (Field field : d.fields()) {
                     type(field.type());
@@ -247,12 +250,18 @@ final class Resolver {
                     for (ImplItem item : d.items()) {
                         switch (item) {
                             case TypeDefinition t -> type(t.type());
-                            case FunctionDeclaration f -> function(f.signature(), f.body());
+                            case FunctionDeclaration f -> function(f.signature(), f.body().orElseThrow());
                         }
                     }
                 });
             });
-            case FunctionDeclaration d -> function(d.signature(), d.body());
+            case FunctionDeclaration d -> {
+                if (d.body().isEmpty() && !module.owner().foreign()) {
+                    error(d.at(), "foreign functions are not allowed here", "set 'foreign = true' in the module.toml of "
+                        + (module.owner().name() == null ? "the root directory" : "the package"));
+                }
+                function(d.signature(), d.body().orElse(null));
+            }
             case ValueDeclaration d -> {
                 d.binding().type().ifPresent(this::type);
                 constant(d.binding().value());
@@ -407,6 +416,18 @@ final class Resolver {
         }
     }
 
+    /** Outside of its module, an opaque record can neither be created nor taken apart. */
+    private void checkOpaque(Position at, Optional<String> union, String name) {
+        List<Symbol> found = symbols.getOrDefault(union.orElse(name), List.of());
+        if (found.size() != 1) {
+            return;
+        }
+        Symbol symbol = union.isPresent() ? lookup(found.getFirst().file(), name) : found.getFirst();
+        if (symbol != null && symbol.declaration() instanceof RecordDeclaration d && d.opaque() && !symbol.file().directory().equals(module.path())) {
+            error(at, "'" + name + "' is opaque", "only its module '" + Module.name(symbol.file().directory()) + "' can create it or see its fields");
+        }
+    }
+
     private void ambiguous(Position at, String name, List<Symbol> types, Set<String> enums) {
         List<String> forms = new ArrayList<>();
         for (Symbol symbol : types) {
@@ -515,6 +536,7 @@ final class Resolver {
                         t.arguments().forEach(this::type);
                         caseName(t.at(), t.name());
                     }
+                    checkOpaque(t.at(), t.member().isPresent() ? Optional.of(t.name()) : Optional.empty(), t.member().orElse(t.name()));
                 });
                 unique(e.fields(), FieldValue::name, "field");
                 e.fields().forEach(f -> expression(f.value()));
@@ -527,11 +549,15 @@ final class Resolver {
             case TypeName e -> {
                 e.arguments().forEach(this::type);
                 caseName(e.at(), e.name());
+                checkOpaque(e.at(), Optional.empty(), e.name());
             }
             case Member e -> {
                 if (e.target() instanceof TypeName t) {
                     boolean variant = Character.isUpperCase(e.name().charAt(0));
                     type(new NamedType(t.at(), t.name(), t.arguments(), variant ? Optional.of(e.name()) : Optional.empty()));
+                    if (variant) {
+                        checkOpaque(t.at(), Optional.of(t.name()), e.name());
+                    }
                 } else {
                     expression(e.target());
                 }
@@ -616,7 +642,10 @@ final class Resolver {
                 } else {
                     caseName(p.at(), p.name());
                 }
-                p.content().ifPresent(this::pattern);
+                p.content().ifPresent(content -> {
+                    checkOpaque(p.at(), p.qualifier(), p.name());
+                    pattern(content);
+                });
             }
         }
     }

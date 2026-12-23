@@ -1,0 +1,72 @@
+import skl { Option }
+import skl.iteration { Bidirectional, Forward, InputIterator, Iterable, RandomAccess, Writable }
+import skl.memory { Buffer, buffer }
+
+pub opaque record Vector<T> { items: Buffer<T> }
+
+pub fn size<T>(self: Vector<T>) -> Int { return self.items.length() }
+
+pub fn is_empty<T>(self: Vector<T>) -> Bool { return self.items.length() == 0 }
+
+pub fn add<T>(mut self: Vector<T>, value: T) {
+    if self.items.length() == self.items.capacity() {
+        self.items = self.items.resized(self.items.capacity() * 2 + 4)
+    }
+    self.items.push(value)
+}
+
+pub fn remove_last<T>(mut self: Vector<T>) -> Option<T> {
+    if self.is_empty() { return None }
+    return Some(self.items.pop())
+}
+
+impl<T> FromItems<T> for Vector<T> {
+    fn from_items<E>(mut items: InputIterator<T, E>) -> Self raises E {
+        var result = Vector(buffer<T>(0))
+        for item in items { result.add(item) }
+        return result
+    }
+}
+
+impl<T> Forward<T> for Vector<T> {
+    type Position = Int
+
+    fn begin(self) -> Position { return 0 }
+    fn end(self) -> Position { return self.items.length() }
+    fn after(self, position: Position) -> Position { return position + 1 }
+    fn at(self, position: Position) -> T { return self.items.at(position) }
+}
+
+impl<T> Bidirectional<T> for Vector<T> {
+    fn before(self, position: Position) -> Position { return position - 1 }
+}
+
+impl<T> RandomAccess<T> for Vector<T> {
+    fn advance(self, position: Position, steps: Int) -> Position { return position + steps }
+    fn distance(self, first: Position, last: Position) -> Int { return last - first }
+}
+
+impl<T> Writable<T> for Vector<T> {
+    fn set(mut self, position: Position, value: T) { self.items.set(position, value) }
+
+    fn swap(mut self, a: Position, b: Position) {
+        const old = self.items.at(a)
+        self.items.set(a, self.items.at(b))
+        self.items.set(b, old)
+    }
+}
+
+impl<T> Iterable<T, none> for Vector<T> {
+    fn iterator(self) -> InputIterator<T, none> { return VectorIterator { items: self, next_index: 0 } }
+}
+
+record VectorIterator<T> { items: Vector<T>, next_index: Int }
+
+impl<T> InputIterator<T, none> for VectorIterator<T> {
+    fn next(mut self) -> Option<T> {
+        if self.next_index == self.items.size() { return None }
+        const value = self.items.at(self.next_index)
+        self.next_index = self.next_index + 1
+        return Some(value)
+    }
+}
