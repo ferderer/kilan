@@ -9,11 +9,11 @@ Kilan has values, one reference type, one marker for functions that change somet
 | Values | The normal case. Assigning one behaves like copying it |
 | `Ref<T>` | Several places know the same object and see its changes |
 | `var self` | A function changes the variable before the dot |
-| Scope rule | Files, connections and everything that contains them end with their scope |
+| Scope rule | Files and connections end with their scope, and nothing that uses them can leave it |
 
 A program states no lifetimes and no owners. Section 2 defines the model, section 3 its implementation. Sections 4 to 6 give the reasons: the alternatives, the errors to prevent, and what remains of them.
 
-Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or **Open**.
+Rules are decided unless marked **Candidate** (a proposal not yet confirmed). Section 7 lists the open questions.
 
 ## 1. Starting point
 
@@ -38,6 +38,16 @@ draft.id = 2                    // order is unchanged
 - Values can be assigned, passed, returned and stored without restriction.
 - A parameter gives read access. Passing it copies nothing.
 - A write affects only the variable it names. If someone else still needs the old content, the implementation copies it first.
+
+**Copying and `==` end at a `Ref`.** Up to that point they cover the whole content; of a `Ref` itself, only its identity counts. There is no choice between shallow and deep:
+
+| Operation | Belongs to | Meaning |
+|---|---|---|
+| Assignment, `==` | Language | As above, for every type that contains no function |
+| `snapshot`, `replace` | SKL | Read or exchange the content behind one `Ref`; references inside of it stay the same |
+| Copy or comparison of a whole graph | Program | Only the program knows where its graph ends |
+
+An opaque record can define its own `==` by implementing `Equatable`. A `Map` needs this, because the order of its entries does not matter. Other records cannot, since everyone sees their fields.
 
 A value cannot contain itself. Lists and trees are unions that contain themselves through a field of a record:
 
@@ -104,6 +114,15 @@ names.add("Bob")
 - The function works in place, without a hidden copy. If it ends with an error, changes made so far remain.
 - It can be called on a `var` and on anything behind a `Ref`. `fn rename(var self: City, name: String)` is therefore written once and serves both.
 - Other arguments are values. In `items.add_all(items)`, the argument keeps the old content.
+- **While a function changes an object behind a `Ref` through `var self`, any other access to this object is an error.** The compiler reports it where it can prove it; otherwise it is a defect at run time. Nobody sees a half-changed object.
+
+```kl
+fn merge(var self: City, other: Ref<City>) {
+    for road in other.roads { self.roads.add(road) }
+}
+
+wien.merge(wien)        // error: wien is read while it is being changed
+```
 
 `Ref` and `var self` do different things. A `Ref` can be kept, `var self` ends with the call.
 
@@ -124,15 +143,59 @@ order.lines[0].quantity = 3
 city.roads.add(other)
 ```
 
-Nothing is read, copied and written back. `a[i]` thereby moves from "later" into the core. **Open:** how a collection written in Kilan offers changing access to its elements.
+Nothing is read, copied and written back. `a[i]` thereby moves from "later" into the core.
+
+A collection offers its elements through two functions. Reading `a[i]` calls `at`, which returns a value. Changing it calls `place`, which returns a place:
+
+```kl
+pub trait Writable<T>: Forward<T> {
+    fn place(var self, position: Position) -> var T
+}
+
+impl<T> Writable<T> for Vector<T> {
+    fn place(var self, position: Position) -> var T {
+        return self.items[position]
+    }
+}
+```
+
+- `-> var T` states that the result is a place. The function must return a place that starts at `self`.
+- The caller can only use the place at once: assign to it, continue the path, or call a function with `var self`. It cannot be kept in a variable or a field.
+- The collection decides what it offers. A `Map` returns the place of a value but not of a key, a sorted collection none at all.
+- `Writable` needs only this one function. `items[a] = x` replaces `set`, and `swap` becomes a function of the SKL.
+- `Buffer` provides its places itself.
 
 ### 2.5 Files and connections
 
-Some objects need more than memory: they must be closed. They are called resources.
+Some objects need more than memory: they must be closed. They are called resources. A type becomes one by stating its cleanup:
 
-1. A resource belongs to a scope. At its end, resources are cleaned up in reverse order of their creation.
-2. What contains a resource is a resource: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one.
-3. A resource made from others belongs to the innermost scope that owns one of its inputs. It can neither be returned from the block of that scope nor stored outside of it.
+```kl
+impl Resource for Transaction {
+    fn cleanup(self) { ... }
+}
+```
+
+**A resource is an object with an identity, like the one behind a `Ref`, but it belongs to a scope.** Copying copies the access, never the resource itself.
+
+**Cleanup.** The scope is responsible, not the record that contains the resource. It keeps a list of its resources and cleans them up in reverse order of their creation. Each one is therefore cleaned up exactly once.
+
+- Only the compiler calls `cleanup`. It cannot raise errors.
+- What can fail, such as `commit`, is an ordinary function that the program calls before. `cleanup` handles whatever state it finds, for example by rolling back what was not committed.
+- Inner scopes end before outer ones.
+
+**Creation.** Only `main`, tests and `with` blocks are scopes, functions are not. A new resource belongs to the innermost scope that is active when it is created. For a service it is the scope determined by §12.3 of `Kilan-Core.md`. A factory therefore transfers nothing:
+
+```kl
+fn open_orders(path: String) -> Orders raises IoError {
+    const file = open_file(path)            // belongs to the scope of the caller
+    check_header(file)                      // if this fails, that scope still closes the file
+    return Orders { file: file }
+}
+```
+
+The price: a loop that opens files without a `with` of its own collects them until the end of the surrounding block. `kilan` should report this.
+
+**Binding.** What contains access to a resource is bound to its scope: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one. Something made from several resources is bound to the innermost of their scopes. It can be copied, but neither be returned from the block of that scope nor stored outside of it.
 
 ```kl
 with (file = open_file(path)) {
@@ -142,11 +205,50 @@ with (file = open_file(path)) {
 }
 ```
 
-This is the rule for services from `Kilan-Core.md` §12.3, applied to everything. The compiler checks it without annotations by assuming the worst: a resource passed to a function may be contained in its result or in the object it changes. Arguments that cannot contain a resource, such as a `String`, are not affected.
+This is the rule for services from `Kilan-Core.md` §12.3, applied to everything. The compiler checks it without lifetimes in signatures:
+
+- A resource passed to a function may be contained in its result or in the object it changes. Arguments that cannot contain a resource, such as a `String`, are not affected.
+- The type of a record shows exactly whether it can contain a resource. Behind the type of a trait or a function there can be one, so the compiler assumes it.
+- The trait `Value` removes this assumption. Every type without `Ref` and without a resource satisfies it automatically, as with `Equatable`. After `trait Event: Value`, no `Event` can hide a resource.
 
 A `Ref` without a resource is not bound to a scope. It lives as long as something refers to it.
 
-### 2.6 Guidance for agents
+### 2.6 Iterators
+
+An `InputIterator` can be a simple value or read from a resource. Copies of the first are independent, copies of the second advance the same cursor. Generic code must not depend on the difference. The rule is that of C++ input iterators:
+
+**Whoever passes on an `InputIterator` cannot use it afterwards.** The compiler checks this. Assigning it to another variable, storing it and using it in a `for` loop count as passing on; calling `next` does not.
+
+```kl
+const rows = read_customers(file)
+const names = rows.map(c => c.name).collect()
+const ids = rows.map(c => c.id).collect()       // compile error: rows is used up
+```
+
+- An algorithm takes the iterator as an ordinary parameter and advances its own copy. It needs no changing parameter.
+- Several passes need a collection or a `Forward`.
+
+### 2.7 Tasks (preliminary)
+
+These rules apply until concurrency is designed. They only set the boundary:
+
+| Direction | Allowed |
+|---|---|
+| Into a task | Types that satisfy `Value` |
+| Out of a task, as its result at the end | Everything except resources, also with `Ref` |
+| To other tasks while it runs | Types that satisfy `Value` |
+
+A result may contain `Ref`, because no `Ref` came in and none could leave. Once the task has ended, only the result knows these objects.
+
+Results are collected by returning them, not by writing into a shared list. The syntax is only a sketch:
+
+```kl
+const prices = policies.parallel_map(policy => calculate(policy))
+```
+
+A task belongs to a scope, so outer resources live long enough. State that running tasks change together, such as a cache, needs a type of the SKL with a lock. A repository that keeps its data in a `Ref` can therefore not serve parallel requests.
+
+### 2.8 Guidance for agents
 
 The compiler does not enforce style. The language guide for agents should state:
 
@@ -185,6 +287,14 @@ Counting does not free cycles. A cycle needs two conditions, and the compiler ca
 Only for types that meet both conditions does the program contain a search. It examines only objects whose counter was reduced without reaching zero. The end of a scope, such as a request, is a good moment for it.
 
 The analysis needs the whole program. Behind a field with the type of a trait, or behind a lambda, there can be many types. If the compiler cannot exclude a cycle there, it includes the search.
+
+### 3.4 Places
+
+Before a change, the implementation makes every shared buffer along the path its own, from the outside inwards. After that, the change happens in place. On the JVM, which has no pointers into objects, a function with `-> var T` is inlined or returns the buffer and the index.
+
+### 3.5 Overlapping access
+
+Each object behind a `Ref` has a mark that is set while a `var self` function changes it. An access through a `Ref` checks the mark. The check is omitted if the running function cannot reach an object of that type. In `city.roads.add(b)`, `add` knows only the `Vector`, so nothing has to be checked.
 
 ## 4. The alternatives
 
@@ -254,9 +364,9 @@ Of the 14 uses of `mut` in the standard library at the time of this decision, 11
 | E-06 | Unexpected change through another name | A list passed to a function comes back changed | – | – | ✓ | ✓ for values; with `Ref` it is intended and visible |
 | E-07 | Change lost | A copy is changed instead of the original | ○ | – for inline values | – for copies | ✓ if the copy is never read, see below |
 | E-08 | Collection changed while it is traversed | `add` inside of `for` | ! often | – | ✓ | ✓ the loop keeps the old value |
-| E-09 | Overlapping changes | An object is changed through a second `Ref` during a call on it | – | ✓ partly | ✓ | ✓ for values; **open** for `Ref` |
+| E-09 | Overlapping changes | An object is changed through a second `Ref` during a call on it | – | ✓ partly | ✓ | ✓ for values; ! defect with `Ref`, if not found at compile time |
 | E-10 | Half-finished change after an error | The third of five steps fails | – | – | – | – |
-| E-11 | Data race | Two requests change the same map | – | not examined | ✓ | ✓ for values; **open** for `Ref` |
+| E-11 | Data race | Two requests change the same map | – | not examined | ✓ | ✓ no `Ref` enters a task (preliminary) |
 | E-12 | Resource used after its scope | A repository kept beyond its transaction | – | – | ✓ | ✓ |
 | E-13 | Resource not closed, or in the wrong order | Connection closed before its transaction | – | – | ✓ mostly | ✓ |
 | E-14 | Hidden copy | A million elements copied because of one `add` | ✓ | ✓ | ✓ explicit | – only when a shared value is written |
@@ -277,19 +387,27 @@ To be applied in a next step:
 
 - `var self` replaces `mut self`; `mut` parameters and the keyword `mut` disappear, also in `using`.
 - `Ref<T>`, `snapshot` and `replace` become part of the SKL. The compiler must know `Ref`, because the dot goes through it.
-- `a[i]` becomes part of the core.
-- The scope rule replaces the candidate in §12.3. An iterator over a resource can no longer be copied.
+- `a[i]` and results of the form `-> var T` become part of the core. `Writable` contains only `place`; `set` disappears from it and `swap` becomes a function of the SKL.
+- `Equatable` receives a function that opaque records can implement. This settles the open point about their `==`.
+- `Resource` and `Value` become traits of the SKL that the compiler knows.
+- The scope rule replaces the candidate in §12.3.
+- An `InputIterator` is used up when it is passed on. Acceptance case C-09, collecting the same iterator twice, becomes a compile error.
 - `own`, `share` and the object store of the full design are not needed for the reasons given there.
 
 ## 7. Open questions
 
-1. **Overlapping changes through `Ref`:** while `wien.rename(...)` runs, another `Ref` could change the same city. Swift checks this at run time. A rule for Kilan is missing.
-2. **Concurrency:** may a `Ref` be passed to another task, and who locks it? Do tasks share values by atomic counting, or do they receive copies?
-3. **Resources:** how is one declared, how does it state its cleanup, and what happens if the cleanup fails?
-4. **Collections of resources,** for example several open files: allowed or not?
-5. **Traits** can be implemented with and without resources. Is `InputIterator` always treated as a possible resource, or must a signature say so?
-6. **Is the cautious assumption in 2.5 too strict in practice?** An example with a database cursor should show it.
-7. **Changing access to elements** in collections written in Kilan (2.4).
+To be tested with the SKL and the prototype:
+
+1. **Is the cautious assumption in 2.5 too strict in practice?** An example with a database cursor should show it.
+2. **Are defects from overlapping access (2.3) rare enough?** Observers and callbacks are the critical cases.
+3. **Failed cleanup:** `cleanup` cannot raise errors. Where is a failure inside of it reported?
+
+To be decided with concurrency:
+
+4. The rules in 2.7, the type with a lock, and what happens to the other tasks if one fails.
+5. Which services can be used by several tasks at once, and how a type says so.
+6. How the type of a callback states that it can run in a task, since a lambda can hide a `Ref`.
+7. Whether tasks share values by atomic counting or receive copies.
 
 ## Sources
 
