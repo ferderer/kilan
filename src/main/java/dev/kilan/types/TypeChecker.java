@@ -608,6 +608,9 @@ public final class TypeChecker {
         } else if (to == Type.STRING && from instanceof Type.Basic) {
             hint = "write \"{value}\"";
         }
+        if (to instanceof Named a && from instanceof Named b && a.definition() != b.definition() && a.definition().name().equals(b.definition().name())) {
+            hint = "one is declared in '" + a.definition().names().file().name() + "', the other in '" + b.definition().names().file().name() + "'";
+        }
         error(at, "expected '" + to + "', found '" + from + "'", hint);
     }
 
