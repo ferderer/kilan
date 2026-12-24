@@ -22,9 +22,6 @@ final class Resolver {
 
     private static final Set<String> BASIC_TYPES = Set.of("Bool", "Int", "Decimal", "String");
 
-    /** @param origin the enum or union that brought the name along, or null if it was declared or imported itself */
-    private record Symbol(SourceFile file, Declaration declaration, String origin) {}
-
     private final SourceFile file;
     private final Module module;
     private final Map<String, Module> modules;
@@ -48,6 +45,11 @@ final class Resolver {
         this.module = module;
         this.modules = modules;
         this.diagnostics = diagnostics;
+    }
+
+    /** What the names of the file stand for. Complete after {@link #run()}. */
+    Names names() {
+        return new Names(file, module, symbols, variants);
     }
 
     void run() {
@@ -673,47 +675,12 @@ final class Resolver {
     private void checkOverlap(List<Expression> places) {
         for (int i = 1; i < places.size(); i++) {
             for (int j = 0; j < i; j++) {
-                if (overlap(steps(places.get(i)), steps(places.get(j)))) {
+                if (Places.overlap(places.get(i), places.get(j))) {
                     error(places.get(i).at(), "this call changes the same place twice", "pass different variables or fields");
                     return;
                 }
             }
         }
-    }
-
-    /** Places are separate if they start at different variables or differ in a field. Two indexes may be equal. */
-    private static boolean overlap(List<String> a, List<String> b) {
-        for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
-            if (a.get(i).equals("()") || b.get(i).equals("()")) {
-                return true;
-            }
-            if (!a.get(i).equals(b.get(i))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** The names of the variable and its fields; '[]' stands for any element, '()' for any place that a function returns. */
-    private static List<String> steps(Expression place) {
-        List<String> steps = new ArrayList<>();
-        switch (place) {
-            case Name e -> steps.add(e.name());
-            case Member e -> {
-                steps.addAll(steps(e.target()));
-                steps.add(e.name());
-            }
-            case Index e -> {
-                steps.addAll(steps(e.target()));
-                steps.add("[]");
-            }
-            case Call e when e.target() instanceof Member function -> {
-                steps.addAll(steps(function.target()));
-                steps.add("()");
-            }
-            default -> { }
-        }
-        return steps;
     }
 
     private void name(Name name) {

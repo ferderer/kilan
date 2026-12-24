@@ -1,4 +1,17 @@
-// Contents follow with Map.
-pub opaque record Context
+import skl.collections { Entry, FromItems, Vector }
+import skl.iteration { InputIterator }
+
+// Names and simple values that accompany an error into logs and responses.
+pub opaque record Context { entries: Vector<Entry<String, ContextValue>> }
+
+pub type ContextValue = Bool | Int | Decimal | String
+
+impl FromItems<Entry<String, ContextValue>> for Context {
+    fn from_items<E>(items: InputIterator<Entry<String, ContextValue>, E>) -> Self raises E {
+        var entries: Vector<Entry<String, ContextValue>> = []
+        for item in items { entries.add(item) }
+        return Context(entries)
+    }
+}
 
 pub foreign fn print(text: String)

@@ -1,0 +1,93 @@
+import skl { Comparable, Option, Ordering, Ref, Result, capture, print, snapshot }
+import skl.algorithms { find, lower_bound, reverse, swap }
+import skl.collections { Map, Set, Vector }
+import skl.iteration { Forward, InputIterator }
+
+record Customer { id: Int, name: String, is_active: Bool = true }
+record Order { id: Int, customer: Customer, lines: Vector<Line> }
+record Line { product: String, quantity: Int }
+enum Status { Draft, Sent, Cancelled }
+type Expression = Number | Variable | Sum
+record Number { value: Int }
+record Variable { name: String }
+record Sum { left: Expression, right: Expression }
+record City { name: String, roads: Vector<Ref<City>> = [] }
+
+const limit = 10
+const names: Set<String> = ["a", "b"]
+
+fn evaluate(self: Expression, variables: Map<String, Int>) -> Int {
+    return match self {
+        Number(value) => value
+        Variable(name) => variables.get(name).or(0)
+        sum: Sum => sum.left.evaluate(variables) + sum.right.evaluate(variables)
+    }
+}
+
+fn connect(a: Ref<City>, b: Ref<City>) {
+    a.roads.add(b)
+    b.roads.add(a)
+}
+
+fn total(self: Order) -> Int {
+    var sum = 0
+    for line in self.lines { sum = sum + line.quantity }
+    return sum
+}
+
+impl Comparable for Customer {
+    fn compare(self, other: Self) -> Ordering { return self.name.compare(other.name) }
+}
+
+fn maximum<T: Comparable>(a: T, b: T) -> T {
+    return a.compare(b) == Less ? b : a
+}
+
+fn label(status: Status) -> String {
+    return match status {
+        Draft => "draft"
+        other => other == Sent ? "sent" : "cancelled"
+    }
+}
+
+fn change(order: Order) -> Order {
+    var result = order
+    result.lines[0].quantity = limit
+    result.lines.add(Line { product: "x", quantity: 1 })
+    reverse(var result.lines)
+    swap(var result.id, var result.customer.id)
+    const position = lower_bound([1, 2, 3], 2)
+    match find(["a", "b"], "b") {
+        Some(found) => print("{found} {position}")
+        None => {}
+    }
+    const best = maximum(order.customer, Customer { id: 1, name: "A" })
+    return Order { id: result.id, customer: best, lines: result.lines }
+}
+
+fn describe(value: Int | String | Status) -> String {
+    return match value {
+        1 => "one"
+        number: Int => "#{number}"
+        text: String => text
+        status: Status => label(status)
+    }
+}
+
+fn run() {
+    const wien = Ref(City { name: "Wien" })
+    connect(wien, Ref(City { name: "Graz" }))
+    wien.name = "Vienna"
+    print(snapshot(wien).name)
+    match capture(() => limit * 2) {
+        Ok(value) => print("{value}")
+        Err(_) => {}
+    }
+    const nested: Option<Option<Int>> = Some(None)
+    print("{nested == None} {names.contains("a")}")
+    var count = 0
+    while true {
+        count = count + 1
+        if count > 3 { break }
+    }
+}

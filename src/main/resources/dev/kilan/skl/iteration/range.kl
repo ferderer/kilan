@@ -1,0 +1,19 @@
+import skl { Option }
+
+// The value of `first..end`. It yields 'first' but not 'end'.
+pub opaque record Range { first: Int, end: Int }
+
+impl Iterable<Int, none> for Range {
+    fn iterator(self) -> InputIterator<Int, none> { return RangeIterator { next_value: self.first, end: self.end } }
+}
+
+record RangeIterator { next_value: Int, end: Int }
+
+impl InputIterator<Int, none> for RangeIterator {
+    fn next(var self) -> Option<Int> {
+        if self.next_value >= self.end { return None }
+        const value = self.next_value
+        self.next_value = self.next_value + 1
+        return Some(value)
+    }
+}

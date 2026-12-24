@@ -16,7 +16,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 class ProgramTest {
 
     private static String check(Map<String, String> sources) {
-        return Program.check(sources).stream().map(Object::toString).collect(Collectors.joining("\n"));
+        return Program.check(sources, false).stream().map(Object::toString).collect(Collectors.joining("\n"));
     }
 
     private static Map<String, String> example() throws IOException {
@@ -32,12 +32,12 @@ class ProgramTest {
 
     @Test
     void acceptsTheExample() throws IOException {
-        assertEquals("", check(example()));
+        assertEquals(List.of(), Program.check(example()));
     }
 
     @Test
     void acceptsTheStandardLibrary() {
-        assertEquals("", check(Map.of()));
+        assertEquals(List.of(), Program.check(Map.of()));
         assertEquals("skl/a.kl:1:1: the directory 'skl/' belongs to the standard library", check(Map.of("skl/a.kl", "record A")));
     }
 

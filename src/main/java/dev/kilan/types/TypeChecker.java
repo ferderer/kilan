@@ -1,0 +1,1545 @@
+package dev.kilan.types;
+
+import dev.kilan.names.Names;
+import dev.kilan.names.Places;
+import dev.kilan.names.Symbol;
+import dev.kilan.syntax.Ast;
+import dev.kilan.syntax.Ast.*;
+import dev.kilan.syntax.Diagnostic;
+import dev.kilan.syntax.Position;
+import dev.kilan.types.Coverage.Shape;
+import dev.kilan.types.Function.Argument;
+import dev.kilan.types.Type.Named;
+import dev.kilan.types.Type.Special;
+import dev.kilan.types.Type.Union;
+import dev.kilan.types.Types.Field;
+import dev.kilan.types.Types.Impl;
+import dev.kilan.types.Types.Method;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * Checks the types of one file. Not checked yet: which errors can leave a function, services in 'using', and what is bound to a scope.
+ * Whatever depends on them has the type {@link Special#UNKNOWN} and causes no messages.
+ */
+public final class TypeChecker {
+
+    /** @param lambda number of lambdas around the declaration */
+    private record Local(Type type, boolean mutable, int lambda) {}
+
+    /** A type and the place where it comes from. */
+    private record Found(Position at, Type type) {}
+
+    private final Types types;
+    private final Coverage coverage;
+    private final Names names;
+    private final Map<Names, TypeChecker> checkers;
+    private final List<Diagnostic> diagnostics;
+
+    private final Map<ValueDeclaration, Type> constants = new IdentityHashMap<>();
+    private final Deque<Map<String, Local>> blocks = new ArrayDeque<>();
+    private final List<Type.Variable> open = new ArrayList<>();
+    /** Those among them that name errors, which are not checked yet. */
+    private final Set<Type.Variable> errors = new HashSet<>();
+    private Map<String, Type> scope = Map.of();
+    /** What 'return' has to deliver. */
+    private Type result = Special.NOTHING;
+    /** The values that a lambda returns, if its result is not known. Null outside of such a lambda. */
+    private List<Found> returned;
+    private int lambda = 0;
+    private boolean leavesLoop = false;
+
+    private TypeChecker(Types types, Names names, Map<Names, TypeChecker> checkers, List<Diagnostic> diagnostics) {
+        this.types = types;
+        this.coverage = new Coverage(types);
+        this.names = names;
+        this.checkers = checkers;
+        this.diagnostics = diagnostics;
+    }
+
+    /** Checks every file that has no other problems. */
+    public static void check(List<Names> files, Map<String, List<Diagnostic>> diagnostics) {
+        Types types = new Types(files);
+        Map<Names, TypeChecker> checkers = new HashMap<>();
+        files.forEach(f -> checkers.put(f, new TypeChecker(types, f, checkers, new ArrayList<>())));
+        for (Names file : files) {
+            List<Diagnostic> found = diagnostics.get(file.file().name());
+            if (found.isEmpty()) {
+                TypeChecker checker = checkers.get(file);
+                checker.run();
+                found.addAll(checker.diagnostics);
+            }
+        }
+    }
+
+    private void run() {
+        names.file().syntax().declarations().forEach(this::declaration);
+    }
+
+    // Declarations
+
+    private void declaration(Declaration declaration) {
+        switch (declaration) {
+            case RecordDeclaration d -> {
+                Definition definition = types.definition(d);
+                within(types.scope(definition), () -> {
+                    d.fields().forEach(f -> {
+                        Type type = written(f.type());
+                        f.defaultValue().ifPresent(v -> require(v, type));
+                    });
+                });
+                if (cannotBeCreated(definition, new HashSet<>())) {
+                    error(d.at(), "'" + d.name() + "' contains itself, so no value of it can be created", "use 'Option<" + d.name() + ">' or a collection");
+                }
+            }
+            case EnumDeclaration d -> enumeration(d);
+            case TypeDeclaration d -> {
+                Definition definition = types.definition(d);
+                if (types.isEndless(definition)) {
+                    error(d.at(), "'" + d.name() + "' contains itself", "only a field of a record can contain the union again");
+                    return;
+                }
+                within(types.scope(definition), () -> written(d.type()));
+            }
+            case TraitDeclaration d -> within(types.scope(types.definition(d)), () -> {
+                d.bases().forEach(this::trait);
+                for (TraitItem item : d.items()) {
+                    switch (item) {
+                        case AssociatedType a -> a.bounds().forEach(this::trait);
+                        case Signature s -> signature(types.functions(types.definition(d)).get(s.name()));
+                    }
+                }
+            });
+            case ImplDeclaration d -> implementation(d);
+            case FunctionDeclaration d -> {
+                Function function = types.function(d);
+                signature(function);
+                d.body().ifPresent(b -> body(function, b));
+            }
+            case ValueDeclaration d -> {
+                d.binding().type().ifPresent(this::written);
+                constant(d);
+                finish();
+            }
+        }
+    }
+
+    private void within(Map<String, Type> scope, Runnable content) {
+        Map<String, Type> outer = this.scope;
+        this.scope = scope;
+        content.run();
+        this.scope = outer;
+        finish();
+    }
+
+    /** Whether the record needs a value of itself, so that none can be the first. */
+    private boolean cannotBeCreated(Definition definition, Set<Definition> path) {
+        if (!path.add(definition)) {
+            return true;
+        }
+        Named type = new Named(definition, List.copyOf(definition.parameters));
+        boolean endless = types.fields(type).stream().filter(f -> !f.hasDefault())
+            .anyMatch(f -> types.resolve(f.type()) instanceof Named n && n.isRecord() && cannotBeCreated(n.definition(), path));
+        path.remove(definition);
+        return endless;
+    }
+
+    private void enumeration(EnumDeclaration declaration) {
+        Type underlying = declaration.underlying().map(this::written).orElse(null);
+        List<Field> fields = underlying instanceof Named n && n.isRecord() ? types.fields(n) : null;
+        int number = declaration.variants().stream().findFirst().map(v -> v.values().size()).orElse(0);
+        for (Variant variant : declaration.variants()) {
+            int size = variant.values().size();
+            if (underlying == null && size > 0) {
+                error(variant.at(), "'" + variant.name() + "' has a value, but '" + declaration.name() + "' has no underlying type",
+                    "write 'enum " + declaration.name() + ": Int'");
+            } else if (underlying != null && fields == null && size != 1) {
+                error(variant.at(), "'" + variant.name() + "' needs exactly one value of type '" + underlying + "'", "");
+            } else if (fields != null && size > fields.size()) {
+                error(variant.at(), "'" + variant.name() + "' has more values than '" + underlying + "' has fields", "");
+            } else if (fields != null && size != number) {
+                error(variant.at(), "'" + variant.name() + "' predefines " + Types.count(size, "field") + ", '" + declaration.variants().getFirst().name() + "' "
+                    + number, "every variant of an enum predefines the same fields");
+            } else if (underlying != null) {
+                for (int i = 0; i < size; i++) {
+                    require(variant.values().get(i), fields == null ? underlying : fields.get(i).type());
+                }
+            }
+        }
+        finish();
+    }
+
+    private void implementation(ImplDeclaration declaration) {
+        Impl impl = types.implOf(declaration);
+        if (impl == null) {
+            if (types.convert(declaration.trait(), names, Map.of(), Types.Reporter.SILENT) instanceof Named n && !n.isTrait()) {
+                error(declaration.trait().at(), "'" + n.definition().name() + "' is not a trait", "");
+            }
+            return;
+        }
+        within(impl.scope(), () -> {
+            trait(declaration.trait());
+            written(declaration.target());
+        });
+        Definition trait = impl.trait().definition();
+        String target = types.complete(impl.target()).toString();
+        for (Impl other : types.impls()) {
+            int mark = types.mark();
+            if (other != impl && other.trait().definition() == trait && comesFirst(other, impl)
+                && types.unify(fresh(other), fresh(impl))) {
+                error(declaration.at(), "'" + trait.name() + "' is already implemented for '" + target + "'", "see '" + other.names().file().name() + "'");
+            }
+            types.undo(mark);
+        }
+        for (Named base : types.closure(impl.trait())) {
+            if (base.definition() != trait && !types.fits(impl.target(), base)) {
+                error(declaration.at(), "'" + target + "' does not implement '" + base + "'", "'" + trait.name() + "' builds on it");
+            }
+        }
+        Map<String, Function> wanted = new LinkedHashMap<>(types.functions(trait));
+        Set<String> associated = ((TraitDeclaration) trait.syntax()).items().stream().filter(i -> i instanceof AssociatedType)
+            .map(i -> ((AssociatedType) i).name()).collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+        for (ImplItem item : declaration.items()) {
+            switch (item) {
+                case TypeDefinition t -> {
+                    if (!associated.remove(t.name())) {
+                        error(t.at(), "'" + trait.name() + "' has no type '" + t.name() + "'", "");
+                    }
+                    within(impl.scope(), () -> written(t.type()));
+                }
+                case FunctionDeclaration f -> {
+                    Function function = types.function(names, f.signature(), f.visibility(), impl.scope(), impl.parameters());
+                    Function declared = wanted.remove(f.signature().name());
+                    if (declared == null) {
+                        error(f.at(), "'" + trait.name() + "' has no function '" + f.signature().name() + "'", "declare it outside of the 'impl'");
+                    } else {
+                        compare(impl, declared, function);
+                    }
+                    signature(function);
+                    f.body().ifPresent(b -> body(function, b));
+                }
+            }
+        }
+        List<String> missing = new ArrayList<>(associated.stream().map(n -> "type " + n).toList());
+        missing.addAll(wanted.keySet().stream().map(n -> "fn " + n).toList());
+        if (!missing.isEmpty()) {
+            error(declaration.at(), "'" + target + "' does not implement all of '" + trait.name() + "'", "missing: " + String.join(", ", missing));
+        }
+    }
+
+    private static boolean comesFirst(Impl first, Impl second) {
+        int files = first.names().file().name().compareTo(second.names().file().name());
+        return files < 0 || files == 0 && first.syntax().at().line() < second.syntax().at().line();
+    }
+
+    /** Trait arguments may differ, as in {@code FromItems<Int>} and {@code FromItems<String>}. */
+    private Type fresh(Impl impl) {
+        Map<Type.Parameter, Type> substitution = types.variables(impl.parameters(), impl.syntax().at());
+        return new Type.Function(List.of(types.substitute(impl.target(), substitution), types.substitute(impl.trait(), substitution)), List.of(),
+            Special.NOTHING, Type.NONE);
+    }
+
+    /** Whether a function of an impl has the signature that the trait asks for. */
+    private void compare(Impl impl, Function declared, Function function) {
+        Map<Type.Parameter, Type> substitution = new HashMap<>(Types.arguments(impl.trait()));
+        substitution.put(impl.trait().definition().self, impl.target());
+        int own = function.typeParameters().size() - impl.parameters().size();
+        boolean same = declared.typeParameters().size() == own && declared.parameters().size() == function.parameters().size()
+            && declared.syntax().returnsPlace() == function.syntax().returnsPlace()
+            && (declared.receiver() == null) == (function.receiver() == null)
+            && (declared.receiver() == null || declared.receiver().mutable() == function.receiver().mutable());
+        if (same) {
+            for (int i = 0; i < own; i++) {
+                substitution.put(declared.typeParameters().get(i), function.typeParameters().get(impl.parameters().size() + i));
+            }
+            for (int i = 0; i < declared.parameters().size(); i++) {
+                Argument a = declared.parameters().get(i);
+                Argument b = function.parameters().get(i);
+                same &= a.mutable() == b.mutable() && types.unify(types.substitute(a.type(), substitution), b.type());
+            }
+            same &= types.unify(types.substitute(declared.result(), substitution), function.result());
+        }
+        if (!same) {
+            error(function.syntax().at(), "'" + function.name() + "' differs from its declaration in '" + impl.trait().definition().name() + "'",
+                "expected '" + describe(declared, substitution) + "'");
+        }
+    }
+
+    private String describe(Function function, Map<Type.Parameter, Type> substitution) {
+        List<String> parameters = new ArrayList<>();
+        if (function.receiver() != null) {
+            parameters.add(function.receiver().mutable() ? "var self" : "self");
+        }
+        function.parameters().forEach(p -> parameters.add((p.mutable() ? "var " : "") + p.name() + ": " + types.complete(types.substitute(p.type(), substitution))));
+        Type result = types.complete(types.substitute(function.result(), substitution));
+        return "fn " + function.name() + "(" + String.join(", ", parameters) + ")"
+            + (result == Special.NOTHING ? "" : " -> " + (function.syntax().returnsPlace() ? "var " : "") + result);
+    }
+
+    private void signature(Function function) {
+        within(function.scope(), () -> {
+            Signature syntax = function.syntax();
+            syntax.typeParameters().forEach(p -> p.bounds().forEach(this::trait));
+            syntax.parameters().forEach(p -> p.type().ifPresent(this::written));
+            syntax.using().forEach(p -> p.type().ifPresent(this::written));
+            syntax.result().ifPresent(this::written);
+            syntax.raises().ifPresent(this::raised);
+        });
+    }
+
+    /** Converts a type of the source and reports what is wrong with it. */
+    private Type written(Ast.Type syntax) {
+        Type type = types.convert(syntax, names, scope, this::error);
+        checkMembers(syntax);
+        return type;
+    }
+
+    private void checkMembers(Ast.Type syntax) {
+        switch (syntax) {
+            case UnionType u -> u.members().forEach(m -> {
+                Type member = types.resolve(types.convert(m, names, scope, Types.Reporter.SILENT));
+                if (member instanceof Named n && n.isTrait()) {
+                    error(m.at(), "the trait '" + n.definition().name() + "' cannot be part of a union", "a value could belong to several members");
+                } else if (member instanceof Type.Parameter || member instanceof Type.Function) {
+                    error(m.at(), "'" + member + "' cannot be part of a union", "members are records, enums, basic types and other unions");
+                }
+                checkMembers(m);
+            });
+            case NamedType t -> t.arguments().forEach(this::checkMembers);
+            case FunctionType t -> {
+                t.parameters().forEach(this::checkMembers);
+                t.result().ifPresent(this::checkMembers);
+            }
+        }
+    }
+
+    private void trait(Ast.Type syntax) {
+        Type type = types.convert(syntax, names, scope, this::error);
+        if (type != Special.UNKNOWN && !(type instanceof Named n && n.isTrait())) {
+            error(syntax.at(), "'" + type + "' is not a trait", "");
+        }
+    }
+
+    /** After 'raises' stand enums, unions of them and type parameters. */
+    private void raised(Ast.Type syntax) {
+        checkError(syntax.at(), types.convert(syntax, names, scope, this::error));
+    }
+
+    private void checkError(Position at, Type type) {
+        for (Type member : type instanceof Union u ? u.members() : List.of(type)) {
+            Type error = types.resolve(member);
+            if (!(error instanceof Special || error instanceof Type.Parameter || error instanceof Type.Variable || error instanceof Named n && n.isEnum())) {
+                error(at, "'" + types.complete(error) + "' is not an enum", "errors are values of enums");
+            }
+        }
+    }
+
+    private void body(Function function, Block body) {
+        within(function.scope(), () -> {
+            blocks.push(new HashMap<>());
+            if (function.receiver() != null) {
+                declare("self", function.receiver().type(), function.receiver().mutable());
+            }
+            function.parameters().forEach(p -> declare(p.name(), p.type(), p.mutable()));
+            function.using().forEach(p -> declare(p.name(), p.type(), false));
+            result = function.result();
+            boolean completes = block(body);
+            blocks.pop();
+            if (completes && result != Special.NOTHING) {
+                error(function.syntax().at(), "'" + function.name() + "' can end without 'return'", "every path must return a value of type '" + result + "'");
+            }
+        });
+    }
+
+    /** All type arguments must be known at the end of a function. */
+    private void finish() {
+        for (Type.Variable variable : open) {
+            if (types.resolve(variable) instanceof Type.Variable) {
+                if (!errors.contains(variable)) {
+                    error(variable.at, "the type '" + variable.name + "' cannot be found", "state it, for example with a type for the variable");
+                }
+                variable.bound = Special.UNKNOWN;
+            }
+        }
+        open.clear();
+        errors.clear();
+    }
+
+    private Type constant(ValueDeclaration declaration) {
+        Type known = constants.get(declaration);
+        if (known != null) {
+            return known;
+        }
+        constants.put(declaration, Special.UNKNOWN);
+        Binding binding = declaration.binding();
+        Type type = binding.type().map(t -> require(binding.value(), types.convert(t, names, Map.of(), Types.Reporter.SILENT))).orElse(null);
+        if (type == null) {
+            type = types.complete(expression(binding.value(), null));
+        } else {
+            type = types.convert(binding.type().get(), names, Map.of(), Types.Reporter.SILENT);
+        }
+        constants.put(declaration, type);
+        return type;
+    }
+
+    // Statements. Each method tells whether the statement can be completed, so that the next one is reached.
+
+    private boolean block(Block block) {
+        blocks.push(new HashMap<>());
+        boolean completes = true;
+        for (Statement statement : block.statements()) {
+            if (!completes) {
+                error(statement.at(), "this statement is never reached", "");
+                completes = true;
+            }
+            completes = statement(statement);
+        }
+        blocks.pop();
+        return completes;
+    }
+
+    private boolean statement(Statement statement) {
+        switch (statement) {
+            case Block s -> {
+                return block(s);
+            }
+            case Binding s -> {
+                Type type;
+                if (s.type().isPresent()) {
+                    type = written(s.type().get());
+                    require(s.value(), type);
+                } else {
+                    type = value(s.value(), null);
+                }
+                declare(s.name(), type, s.mutable());
+                return types.resolve(type) != Special.NEVER;
+            }
+            case Assignment s -> {
+                Type place = expression(s.target(), null);
+                checkChange(s.target());
+                require(s.value(), place);
+                return true;
+            }
+            case If s -> {
+                require(s.condition(), Type.BOOL);
+                boolean then = block(s.then());
+                boolean otherwise = s.otherwise().map(this::statement).orElse(true);
+                return then || otherwise;
+            }
+            case While s -> {
+                require(s.condition(), Type.BOOL);
+                boolean endless = s.condition() instanceof BooleanLiteral b && b.value();
+                return loop(s.body()) || !endless;
+            }
+            case For s -> {
+                Type items = throughRef(value(s.items(), null));
+                Type item = items == Special.UNKNOWN ? items : types.itemOf(items, s.at());
+                if (item == null) {
+                    error(s.items().at(), "'for' cannot go through '" + types.complete(items) + "'", "it needs an 'Iterable' or an 'InputIterator'");
+                    item = Special.UNKNOWN;
+                }
+                blocks.push(new HashMap<>());
+                declare(s.name(), item, false);
+                loop(s.body());
+                blocks.pop();
+                return true;
+            }
+            case With s -> {
+                blocks.push(new HashMap<>());
+                for (WithItem item : s.items()) {
+                    switch (item) {
+                        case Provision given -> {
+                            Type type = value(given.value(), null);
+                            given.name().ifPresent(name -> declare(name, type, false));
+                        }
+                        case Ast.Parameter required -> declare(required.name(), written(required.type().orElseThrow()), false);
+                    }
+                }
+                boolean completes = block(s.body());
+                blocks.pop();
+                return completes;
+            }
+            case Return s -> {
+                returns(s);
+                return false;
+            }
+            case Raise s -> {
+                checkError(s.error().at(), types.resolve(value(s.error(), null)));
+                return false;
+            }
+            case Break s -> {
+                leavesLoop = true;
+                return false;
+            }
+            case Continue s -> {
+                return false;
+            }
+            case ExpressionStatement s -> {
+                return expressionStatement(s.expression());
+            }
+        }
+    }
+
+    /** Whether a 'break' leaves the loop. */
+    private boolean loop(Block body) {
+        boolean outer = leavesLoop;
+        leavesLoop = false;
+        block(body);
+        boolean left = leavesLoop;
+        leavesLoop = outer;
+        return left;
+    }
+
+    private void returns(Return statement) {
+        if (returned != null) {
+            returned.add(new Found(statement.at(), statement.value().map(v -> value(v, null)).orElse(Special.NOTHING)));
+        } else if (statement.value().isEmpty()) {
+            if (types.resolve(result) != Special.NOTHING && types.resolve(result) != Special.UNKNOWN) {
+                error(statement.at(), "'return' needs a value of type '" + types.complete(result) + "'", "");
+            }
+        } else if (types.resolve(result) == Special.NOTHING) {
+            error(statement.value().get().at(), "this function returns nothing", "state the type of the result with '->'");
+        } else {
+            require(statement.value().get(), result);
+        }
+    }
+
+    private boolean expressionStatement(Expression expression) {
+        if (expression instanceof Match m) {
+            return match(m, null, true) != Special.NEVER;
+        }
+        if (!(expression instanceof Call || expression instanceof Catch)) {
+            value(expression, null);
+            error(expression.at(), "this value is not used", expression instanceof Binary b && b.operator().equals("==") ? "an assignment is written with '='" : "");
+            return true;
+        }
+        return types.resolve(expression(expression, null)) != Special.NEVER;
+    }
+
+    // Places
+
+    private void checkChange(Expression place) {
+        String reason = whyFixed(place);
+        if (reason != null) {
+            Name root = place.root().orElseThrow();
+            error(place.at(), "'" + root.name() + "' cannot be changed", reason);
+        }
+    }
+
+    /** Why a place cannot be changed, or null if it can. */
+    private String whyFixed(Expression place) {
+        return switch (place) {
+            case Name e -> {
+                Local local = find(e.name());
+                yield local == null ? "only variables declared with 'var' can"
+                    : local.lambda() < lambda ? "a lambda works with a copy; return the new value instead"
+                    : local.mutable() ? null
+                    : e.name().equals("self") ? "write 'var self' in the signature" : "declare it with 'var'";
+            }
+            case Member e -> behindRef(e.target()) ? null
+                : types.resolve(typeOf(e.target())) instanceof Named n && n.isEnum() ? "the fields of an enum are fixed" : whyFixed(e.target());
+            case Index e -> behindRef(e.target()) ? null : whyFixed(e.target());
+            case Call e when e.target() instanceof Member m -> !places.contains(e) ? "'" + m.name() + "' returns a value, not a place"
+                : behindRef(m.target()) ? null : whyFixed(m.target());
+            default -> "";
+        };
+    }
+
+    /** Calls that return a place. */
+    private final Set<Expression> places = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<Expression, Type> found = new IdentityHashMap<>();
+
+    private Type typeOf(Expression expression) {
+        return found.getOrDefault(expression, Special.UNKNOWN);
+    }
+
+    private boolean behindRef(Expression expression) {
+        Type type = types.resolve(typeOf(expression));
+        return type == Special.UNKNOWN || isRef(type);
+    }
+
+    private static boolean isRef(Type type) {
+        return type instanceof Named n && n.definition().isFromLibrary("skl", "Ref");
+    }
+
+    /** The dot goes through a reference to its content. */
+    private Type throughRef(Type type) {
+        Type resolved = types.resolve(type);
+        return isRef(resolved) ? throughRef(((Named) resolved).arguments().getFirst()) : resolved;
+    }
+
+    // Expressions
+
+    /** Checks an expression against the type that is expected here. */
+    private Type require(Expression expression, Type expected) {
+        Type type = expression(expression, expected);
+        if (!types.fits(type, expected)) {
+            mismatch(expression.at(), expected, type);
+        }
+        return type;
+    }
+
+    private void mismatch(Position at, Type expected, Type actual) {
+        Type to = types.complete(expected);
+        Type from = types.complete(actual);
+        if (from == Special.NOTHING) {
+            error(at, "this call returns nothing", "expected '" + to + "'");
+            return;
+        }
+        String hint = "";
+        if (from instanceof Named n && n.isEnum() && types.underlying(n.definition()) != null && types.fits(types.underlying(n.definition()), to)) {
+            hint = "'.value' is the value below the enum";
+        } else if (isRef(from) && types.fits(throughRef(from), to)) {
+            hint = "'snapshot' returns the content";
+        } else if (to instanceof Type.Basic && from instanceof Union u && u.members().stream().anyMatch(m -> m instanceof Named n && n.definition().isFromLibrary("skl", "None"))) {
+            hint = "the value can be missing; use 'match' or 'or'";
+        } else if (to == Type.DECIMAL && from == Type.INT) {
+            hint = "a 'Decimal' is written with a point, as in '1.0'";
+        } else if (to == Type.STRING && from instanceof Type.Basic) {
+            hint = "write \"{value}\"";
+        }
+        error(at, "expected '" + to + "', found '" + from + "'", hint);
+    }
+
+    /** An expression that must deliver a value. */
+    private Type value(Expression expression, Type expected) {
+        Type type = expression(expression, expected);
+        if (types.resolve(type) == Special.NOTHING) {
+            error(expression.at(), "this call returns nothing", "");
+            return Special.UNKNOWN;
+        }
+        return type;
+    }
+
+    private Type expression(Expression expression, Type expected) {
+        Type type = find(expression, expected == null ? null : types.resolve(expected));
+        found.put(expression, type);
+        return type;
+    }
+
+    /** @param expected the type that is wanted here, or null; it helps to find types, but the caller compares */
+    private Type find(Expression expression, Type expected) {
+        return switch (expression) {
+            case IntegerLiteral e -> Type.INT;
+            case DecimalLiteral e -> Type.DECIMAL;
+            case BooleanLiteral e -> Type.BOOL;
+            case StringLiteral e -> Type.STRING;
+            case Interpolation e -> {
+                for (Expression part : e.parts()) {
+                    Type type = types.resolve(value(part, null));
+                    if (type instanceof Type.Function) {
+                        error(part.at(), "a function has no text", "");
+                    }
+                }
+                yield Type.STRING;
+            }
+            case RecordLiteral e -> recordLiteral(e, expected);
+            case ListLiteral e -> listLiteral(e, expected);
+            case Name e -> name(e);
+            case TypeName e -> {
+                Case found = caseOf(e.name(), null);
+                if (found == null) {
+                    error(e.at(), "'" + e.name() + "' is a type, not a value", "");
+                }
+                yield caseWithout(e.at(), found, e.arguments(), expected);
+            }
+            case Member e -> member(e, expected);
+            case Changed e -> expression(e.place(), expected);
+            case Index e -> index(e);
+            case Call e -> call(e, expected);
+            case Unary e -> unary(e);
+            case Binary e -> binary(e);
+            case Choice e -> {
+                require(e.condition(), Type.BOOL);
+                yield join(List.of(new Found(e.then().at(), value(e.then(), expected)), new Found(e.otherwise().at(), value(e.otherwise(), expected))), expected);
+            }
+            case Lambda e -> lambda(e, expected);
+            case Match e -> match(e, expected, false);
+            case Catch e -> caught(e, expected);
+        };
+    }
+
+    /** The common type of several values, one of which arrives. The compiler does not invent a union. */
+    private Type join(List<Found> values, Type expected) {
+        Type common = Special.NEVER;
+        for (Found value : values) {
+            if (expected != null && types.fits(value.type(), expected)) {
+                continue;
+            }
+            if (expected != null) {
+                mismatch(value.at(), expected, value.type());
+                return Special.UNKNOWN;
+            }
+            if (types.fits(value.type(), common) && types.resolve(common) != Special.NEVER) {
+                continue;
+            }
+            if (!types.fits(common, value.type())) {
+                error(value.at(), "this value is '" + types.complete(value.type()) + "', the one before '" + types.complete(common) + "'",
+                    "state the type that is wanted, as in 'const value: Int | String = ...'");
+                return Special.UNKNOWN;
+            }
+            common = value.type();
+        }
+        boolean arrives = values.stream().anyMatch(v -> types.resolve(v.type()) != Special.NEVER);
+        return expected != null && arrives ? expected : common;
+    }
+
+    // Names
+
+    private void declare(String name, Type type, boolean mutable) {
+        if (!name.startsWith("_")) {
+            blocks.element().put(name, new Local(type, mutable, lambda));
+        }
+    }
+
+    private Local find(String name) {
+        for (Map<String, Local> block : blocks) {
+            if (block.containsKey(name)) {
+                return block.get(name);
+            }
+        }
+        return null;
+    }
+
+    private Type name(Name name) {
+        Local local = find(name.name());
+        if (local != null) {
+            return local.type();
+        }
+        Symbol symbol = names.find(name.name());
+        if (symbol == null) {
+            return Special.UNKNOWN;
+        }
+        if (symbol.declaration() instanceof ValueDeclaration d) {
+            return checkers.values().stream().filter(c -> c.names.file() == symbol.file()).findFirst().orElseThrow().constant(d);
+        }
+        if (symbol.declaration() instanceof FunctionDeclaration d) {
+            Function function = types.function(d);
+            if (function.parameters().stream().anyMatch(Argument::mutable)) {
+                error(name.at(), "'" + name.name() + "' changes its arguments and cannot be passed on", "");
+                return Special.UNKNOWN;
+            }
+            Map<Type.Parameter, Type> substitution = instantiate(function, name.at());
+            return types.substitute(new Type.Function(function.parameters().stream().map(Argument::type).toList(),
+                function.using().stream().map(Argument::type).toList(), function.result(), function.raises()), substitution);
+        }
+        return Special.UNKNOWN;
+    }
+
+    private Map<Type.Parameter, Type> instantiate(Function function, Position at) {
+        Map<Type.Parameter, Type> substitution = types.variables(function.typeParameters(), at);
+        watch(substitution, function);
+        return substitution;
+    }
+
+    /** Remembers the variables that must be found. Those that only name errors are not checked yet. */
+    private void watch(Map<Type.Parameter, Type> substitution, Function function) {
+        for (Type.Parameter parameter : function.typeParameters()) {
+            if (substitution.get(parameter) instanceof Type.Variable variable) {
+                if (onlyNamesErrors(parameter, function)) {
+                    variable.bound = Special.UNKNOWN;
+                } else {
+                    open.add(variable);
+                    if (namesErrors(parameter, function)) {
+                        errors.add(variable);
+                    }
+                }
+            }
+        }
+    }
+
+    private boolean onlyNamesErrors(Type.Parameter parameter, Function function) {
+        Set<Type> used = new HashSet<>();
+        function.parameters().forEach(p -> collect(p.type(), used));
+        if (function.receiver() != null) {
+            collect(function.receiver().type(), used);
+        }
+        collect(function.result(), used);
+        function.typeParameters().forEach(p -> p.bounds.forEach(b -> collect(b, used)));
+        return !used.contains(parameter);
+    }
+
+    /** Whether the parameter stands after a 'raises', of the function or of a callback. */
+    private static boolean namesErrors(Type.Parameter parameter, Function function) {
+        Set<Type> raised = new HashSet<>();
+        collect(function.raises(), raised);
+        function.parameters().stream().filter(p -> p.type() instanceof Type.Function).forEach(p -> collect(((Type.Function) p.type()).raises(), raised));
+        return raised.contains(parameter);
+    }
+
+    private static void collect(Type type, Set<Type> used) {
+        switch (type) {
+            case Type.Parameter t -> used.add(t);
+            case Named t -> t.arguments().forEach(a -> collect(a, used));
+            case Union t -> t.members().forEach(m -> collect(m, used));
+            case Type.Function t -> {
+                t.parameters().forEach(p -> collect(p, used));
+                collect(t.result(), used);
+            }
+            case Type.Associated t -> collect(t.owner(), used);
+            default -> { }
+        }
+    }
+
+    // Records and variants
+
+    /** What an uppercase name stands for: a record, or a variant of an enum. */
+    private record Case(Definition definition, String variant) {
+
+        String name() {
+            return variant != null ? variant : definition.name();
+        }
+    }
+
+    private Case caseOf(String name, String owner) {
+        if (owner == null) {
+            Symbol variant = names.enumWith(name);
+            Symbol symbol = variant != null ? variant : names.find(name);
+            Definition definition = symbol == null ? null : types.definition(symbol.declaration());
+            return definition == null ? null : new Case(definition, variant != null ? name : null);
+        }
+        Symbol symbol = names.find(owner);
+        Definition definition = symbol == null ? null : types.definition(symbol.declaration());
+        if (definition == null) {
+            return null;
+        }
+        if (definition.syntax() instanceof EnumDeclaration) {
+            return new Case(definition, name);
+        }
+        Symbol record = definition.names().find(name);
+        return record == null || types.definition(record.declaration()) == null ? null : new Case(types.definition(record.declaration()), null);
+    }
+
+    /** The type of the new value. Expected types give the type arguments, as in {@code const none: Option<Int> = Some(1)}. */
+    private Named created(Position at, Definition definition, List<Ast.Type> written, Type expected) {
+        List<Type> arguments = new ArrayList<>();
+        if (!written.isEmpty() && written.size() != definition.parameters.size()) {
+            error(at, "'" + definition.name() + "' needs " + Types.count(definition.parameters.size(), "type argument"), "");
+        }
+        boolean given = written.size() == definition.parameters.size();
+        for (int i = 0; i < definition.parameters.size(); i++) {
+            Type.Variable variable = new Type.Variable(definition.parameters.get(i).toString(), at);
+            open.add(variable);
+            arguments.add(given ? written(written.get(i)) : variable);
+            if (given) {
+                variable.bound = arguments.get(i);
+            }
+        }
+        Named type = new Named(definition, arguments);
+        if (expected != null) {
+            for (Type member : expected instanceof Union u ? List.copyOf(u.members()) : List.of(expected)) {
+                if (types.resolve(member) instanceof Named n && n.definition() == definition) {
+                    types.unify(type, n);
+                }
+            }
+        }
+        return type;
+    }
+
+    /** The fields that a new value still needs: all of a record, the free ones of a variant. */
+    private List<Field> freeFields(Named type, String variant) {
+        if (variant == null) {
+            return types.fields(type);
+        }
+        Variant declared = ((EnumDeclaration) type.definition().syntax()).variants().stream().filter(v -> v.name().equals(variant)).findFirst().orElse(null);
+        if (declared == null || !(types.underlying(type.definition()) instanceof Named n) || !n.isRecord()) {
+            return List.of();
+        }
+        List<Field> fields = types.fields(n);
+        return fields.subList(Math.min(declared.values().size(), fields.size()), fields.size());
+    }
+
+    /** A record or variant that is written as its name only. */
+    private Type caseWithout(Position at, Case found, List<Ast.Type> arguments, Type expected) {
+        if (found == null) {
+            return Special.UNKNOWN;
+        }
+        if (!(found.definition().syntax() instanceof RecordDeclaration || found.variant() != null)) {
+            error(at, "'" + found.name() + "' is a type, not a value", "");
+            return Special.UNKNOWN;
+        }
+        Named type = created(at, found.definition(), arguments, expected);
+        requireFields(at, found, freeFields(type, found.variant()), Set.of());
+        return type;
+    }
+
+    private void requireFields(Position at, Case found, List<Field> fields, Set<String> given) {
+        List<String> missing = fields.stream().filter(f -> !f.hasDefault() && !given.contains(f.name())).map(f -> "'" + f.name() + "'").toList();
+        if (!missing.isEmpty()) {
+            error(at, "'" + found.name() + "' needs " + String.join(" and ", missing),
+                fields.size() == 1 && found.variant() == null ? "write '" + found.name() + "(...)'"
+                    : "write '" + found.name() + " { " + fields.stream().filter(f -> !f.hasDefault()).map(f -> f.name() + ": ...").collect(Collectors.joining(", ")) + " }'");
+        }
+    }
+
+    private Type recordLiteral(RecordLiteral literal, Type expected) {
+        Case target;
+        Named type;
+        if (literal.type().isPresent()) {
+            NamedType written = literal.type().get();
+            target = written.member().isPresent() ? caseOf(written.member().get(), written.name()) : caseOf(written.name(), null);
+            if (target == null) {
+                literal.fields().forEach(f -> value(f.value(), null));
+                return Special.UNKNOWN;
+            }
+            if (!(target.definition().syntax() instanceof RecordDeclaration || target.variant() != null)) {
+                error(literal.at(), "'" + target.name() + "' is not a record", "");
+                return Special.UNKNOWN;
+            }
+            type = created(literal.at(), target.definition(), written.arguments(), expected);
+        } else {
+            List<Named> records = expected == null ? List.of() : (expected instanceof Union u ? List.copyOf(u.members()) : List.of(expected)).stream()
+                .map(types::resolve).filter(t -> t instanceof Named n && n.isRecord() && !types.fields(n).isEmpty()).map(t -> (Named) t).toList();
+            if (records.size() != 1) {
+                literal.fields().forEach(f -> value(f.value(), null));
+                if (expected != Special.UNKNOWN) {
+                    error(literal.at(), "the type of this record is not known", "write its name before the '{'");
+                }
+                return Special.UNKNOWN;
+            }
+            type = records.getFirst();
+            target = new Case(type.definition(), null);
+        }
+        List<Field> fields = freeFields(type, target.variant());
+        Set<String> given = new HashSet<>();
+        for (FieldValue value : literal.fields()) {
+            Optional<Field> field = fields.stream().filter(f -> f.name().equals(value.name())).findFirst();
+            given.add(value.name());
+            if (field.isPresent()) {
+                require(value.value(), field.get().type());
+            } else {
+                value(value.value(), null);
+                boolean predefined = target.variant() != null && types.underlying(type.definition()) instanceof Named n
+                    && types.fields(n).stream().anyMatch(f -> f.name().equals(value.name()));
+                error(value.at(), predefined ? "'" + target.name() + "' predefines '" + value.name() + "'" : "'" + target.name() + "' has no field '" + value.name() + "'",
+                    fields.isEmpty() ? "" : "its fields are " + list(fields.stream().map(Field::name).toList()));
+            }
+        }
+        requireFields(literal.at(), target, fields, given);
+        return type;
+    }
+
+    private static String list(List<String> names) {
+        List<String> quoted = names.stream().map(n -> "'" + n + "'").toList();
+        return quoted.size() < 2 ? String.join("", quoted)
+            : String.join(", ", quoted.subList(0, quoted.size() - 1)) + " and " + quoted.getLast();
+    }
+
+    private Type listLiteral(ListLiteral literal, Type expected) {
+        Type collection = null;
+        Type element = null;
+        for (Type member : expected == null ? List.<Type>of() : expected instanceof Union u ? List.copyOf(u.members()) : List.of(expected)) {
+            Type candidate = types.resolve(member);
+            if (element == null && candidate instanceof Named n && n.isRecord()) {
+                element = types.elementOf(candidate, literal.at());
+                collection = element == null ? null : candidate;
+            }
+        }
+        Definition entry = types.library("skl.collections", "Entry");
+        List<Found> values = new ArrayList<>();
+        for (Item item : literal.items()) {
+            if (item.key().isPresent()) {
+                boolean known = isEntry(element);
+                Type key = known ? ((Named) element).arguments().get(0) : null;
+                Type value = known ? ((Named) element).arguments().get(1) : null;
+                Type foundKey = known ? require(item.key().get(), key) : value(item.key().get(), null);
+                Type foundValue = known ? require(item.value(), value) : value(item.value(), null);
+                Type pair = known ? element : new Named(entry, List.of(foundKey, foundValue));
+                values.add(new Found(item.at(), pair));
+            } else {
+                values.add(new Found(item.at(), element == null || isEntry(element) ? value(item.value(), null) : require(item.value(), element)));
+            }
+        }
+        if (collection != null) {
+            if (isEntry(element)) {
+                literal.items().stream().filter(i -> i.key().isEmpty()).findFirst()
+                    .ifPresent(i -> error(i.at(), "'" + types.complete(expected) + "' needs a key for every value", "write 'key: value'"));
+            } else {
+                literal.items().stream().filter(i -> i.key().isPresent()).findFirst()
+                    .ifPresent(i -> error(i.at(), "'" + types.complete(expected) + "' has no keys", ""));
+            }
+            return collection;
+        }
+        if (expected == Special.UNKNOWN) {
+            return expected;
+        }
+        if (literal.items().isEmpty()) {
+            if (expected == null || expected instanceof Type.Variable) {
+                error(literal.at(), "the type of this empty collection is not known", "state it, as in 'const names: Vector<String> = []'");
+            } else {
+                error(literal.at(), "expected '" + types.complete(expected) + "', found a collection", "");
+            }
+            return Special.UNKNOWN;
+        }
+        return new Named(types.library("skl.collections", "Vector"), List.of(join(values, null)));
+    }
+
+    private static boolean isEntry(Type type) {
+        return type instanceof Named n && n.definition().isFromLibrary("skl.collections", "Entry");
+    }
+
+    // After a dot
+
+    private Type member(Member member, Type expected) {
+        if (member.target() instanceof TypeName t && Character.isUpperCase(member.name().charAt(0))) {
+            return caseWithout(member.at(), caseOf(member.name(), t.name()), t.arguments(), expected);
+        }
+        Type type = throughRef(value(member.target(), null));
+        Type field = field(type, member.name(), member.at());
+        if (field != null) {
+            return field;
+        }
+        boolean function = types.method(type, member.name(), member.at()) != null;
+        error(member.at(), "'" + types.complete(type) + "' has no field '" + member.name() + "'",
+            function ? "it is a function; write '." + member.name() + "(...)'" : fieldsOf(type));
+        return Special.UNKNOWN;
+    }
+
+    private String fieldsOf(Type type) {
+        List<String> fields = type instanceof Named n && n.isRecord() && !isClosed(n) ? types.fields(n).stream().map(Field::name).toList() : List.of();
+        return type instanceof Union ? "use 'match' to find out which of its types it is" : fields.isEmpty() ? "" : "its fields are " + list(fields);
+    }
+
+    private boolean isClosed(Named type) {
+        return type.definition().syntax() instanceof RecordDeclaration r && r.opaque() && !type.definition().names().isSameModule(names);
+    }
+
+    /** The type of a field, {@code UNKNOWN} after a message, or null if there is none. */
+    private Type field(Type type, String name, Position at) {
+        if (type == Special.UNKNOWN) {
+            return type;
+        }
+        if (type instanceof Type.Variable) {
+            error(at, "the type of this value is not known yet", "state the type of the variable");
+            return Special.UNKNOWN;
+        }
+        if (!(type instanceof Named named)) {
+            return null;
+        }
+        if (named.isEnum()) {
+            Type underlying = types.underlying(named.definition());
+            return underlying instanceof Named n && n.isRecord() ? field(underlying, name, at)
+                : underlying != null && name.equals("value") ? underlying : null;
+        }
+        Type found = types.fields(named).stream().filter(f -> f.name().equals(name)).map(Field::type).findFirst().orElse(null);
+        if (found != null && isClosed(named)) {
+            error(at, "'" + named.definition().name() + "' is opaque", "only its module '" + named.definition().names().moduleName() + "' can see its fields");
+            return Special.UNKNOWN;
+        }
+        return found;
+    }
+
+    private Type index(Index index) {
+        Type type = throughRef(value(index.target(), null));
+        if (type == Special.UNKNOWN) {
+            value(index.index(), null);
+            return type;
+        }
+        Method method = types.method(type, "at", index.at());
+        if (method == null || method.function().parameters().size() != 1) {
+            value(index.index(), null);
+            error(index.at(), "'" + types.complete(type) + "' has no elements to access with '[...]'", "it would need a function 'at'");
+            return Special.UNKNOWN;
+        }
+        require(index.index(), types.substitute(method.function().parameters().getFirst().type(), method.substitution()));
+        return types.substitute(method.function().result(), method.substitution());
+    }
+
+    // Calls
+
+    private Type call(Call call, Type expected) {
+        return switch (call.target()) {
+            case TypeName t -> construct(call, caseOf(t.name(), null), t.arguments(), expected);
+            case Member m when m.target() instanceof TypeName t && Character.isUpperCase(m.name().charAt(0)) ->
+                construct(call, caseOf(m.name(), t.name()), t.arguments(), expected);
+            case Member m -> methodCall(call, m, expected);
+            case Name n when find(n.name()) == null && names.find(n.name()) != null && names.find(n.name()).declaration() instanceof FunctionDeclaration d -> {
+                Function function = types.function(d);
+                Map<Type.Parameter, Type> substitution = types.variables(function.typeParameters(), call.at());
+                yield invoke(call, function, substitution, expected);
+            }
+            default -> callValue(call, value(call.target(), null), expected);
+        };
+    }
+
+    private Type unknown(Call call) {
+        call.arguments().forEach(a -> {
+            if (!(a instanceof Lambda)) {
+                value(a, null);
+            }
+        });
+        return Special.UNKNOWN;
+    }
+
+    /** {@code Some(1)}: a record with exactly one field. */
+    private Type construct(Call call, Case target, List<Ast.Type> arguments, Type expected) {
+        if (target == null) {
+            return unknown(call);
+        }
+        if (target.variant() != null || !(target.definition().syntax() instanceof RecordDeclaration)) {
+            unknown(call);
+            error(call.at(), target.variant() != null ? "'" + target.name() + "' takes no value in parentheses" : "'" + target.name() + "' is not a record",
+                target.variant() != null ? "write free fields as '" + target.name() + " { field: value }'" : "");
+            return Special.UNKNOWN;
+        }
+        Named type = created(call.at(), target.definition(), arguments, expected);
+        List<Field> fields = types.fields(type);
+        if (fields.size() != 1) {
+            unknown(call);
+            error(call.at(), "'" + target.name() + "' has " + (fields.isEmpty() ? "no fields" : Types.count(fields.size(), "field")),
+                fields.isEmpty() ? "write '" + target.name() + "'" : "name them: '" + target.name() + " { "
+                    + fields.stream().map(f -> f.name() + ": ...").collect(Collectors.joining(", ")) + " }'");
+        } else if (call.arguments().size() != 1) {
+            unknown(call);
+            error(call.at(), "'" + target.name() + "' needs exactly one value", "");
+        } else {
+            require(call.arguments().getFirst(), fields.getFirst().type());
+        }
+        return type;
+    }
+
+    private Type methodCall(Call call, Member member, Type expected) {
+        Type written = value(member.target(), null);
+        Type type = throughRef(written);
+        if (type == Special.UNKNOWN) {
+            return unknown(call);
+        }
+        if (type instanceof Type.Variable) {
+            error(member.at(), "the type of this value is not known yet", "state the type of the variable");
+            return unknown(call);
+        }
+        Method method = types.method(type, member.name(), call.at());
+        if (method == null || method.function().receiver() == null) {
+            Type field = field(type, member.name(), member.at());
+            if (field != null) {
+                return callValue(call, field, expected);
+            }
+            error(member.at(), "'" + types.complete(type) + "' has no function '" + member.name() + "'", type instanceof Union u ? missingIn(u, member.name()) : "");
+            return unknown(call);
+        }
+        Function function = method.function();
+        if (function.visibility() != Visibility.EXPORTED && function.names() != names || !function.names().isVisibleIn(names)) {
+            error(member.at(), "'" + member.name() + "' is not visible here", function.visibility() != Visibility.EXPORTED ? "mark it 'pub' in '"
+                + function.names().file().name() + "'" : "it belongs to '" + function.names().moduleName() + "'");
+        }
+        if (function.syntax().returnsPlace()) {
+            places.add(call);
+        }
+        if (function.receiver().mutable()) {
+            if (member.target().root().isPresent()) {
+                if (!isRef(types.resolve(written))) {
+                    checkChange(member.target());
+                }
+                for (Expression argument : call.arguments()) {
+                    if (argument instanceof Changed c && Places.overlap(member.target(), c.place())) {
+                        error(c.at(), "this call changes the same place twice", "pass different variables or fields");
+                    }
+                }
+            } else if (!isRef(types.resolve(written))) {
+                error(member.at(), "'" + member.name() + "' changes its object, but this value is not kept", "assign it to a 'var' first");
+            }
+        }
+        return invoke(call, function, method.substitution(), expected);
+    }
+
+    private String missingIn(Union union, String name) {
+        List<String> missing = union.members().stream().filter(m -> types.method(m, name, new Position(1, 1)) == null).map(m -> types.complete(m).toString()).toList();
+        return missing.size() == union.members().size() ? "" : list(missing) + " has none; use 'match'";
+    }
+
+    private Type invoke(Call call, Function function, Map<Type.Parameter, Type> substitution, Type expected) {
+        watch(substitution, function);
+        List<Type.Parameter> own = function.syntax().typeParameters().stream()
+            .map(p -> function.typeParameters().stream().filter(t -> t.toString().equals(p.name())).findFirst().orElseThrow()).toList();
+        if (!call.typeArguments().isEmpty()) {
+            if (call.typeArguments().size() != own.size()) {
+                error(call.at(), "'" + function.name() + "' has " + Types.count(own.size(), "type parameter"), "");
+            } else {
+                for (int i = 0; i < own.size(); i++) {
+                    types.unify(substitution.get(own.get(i)), written(call.typeArguments().get(i)));
+                }
+            }
+        }
+        List<Type> parameters = function.parameters().stream().map(p -> types.substitute(p.type(), substitution)).toList();
+        Type result = types.substitute(function.result(), substitution);
+        if (call.arguments().size() != parameters.size()) {
+            unknown(call);
+            error(call.at(), "'" + function.name() + "' needs " + Types.count(parameters.size(), "argument") + ", found " + call.arguments().size(),
+                "'" + describe(function, Map.of()) + "'");
+            substitution.values().forEach(t -> types.unify(t, Special.UNKNOWN));
+            return Special.UNKNOWN;
+        }
+        if (expected != null && result != Special.NOTHING) {
+            types.fits(result, expected);       // finds type arguments; the caller compares
+        }
+        // Lambdas come last, because the other arguments tell the types of their parameters
+        for (boolean lambdas : new boolean[] {false, true}) {
+            for (int i = 0; i < parameters.size(); i++) {
+                Expression argument = call.arguments().get(i);
+                if (argument instanceof Lambda != lambdas) {
+                    continue;
+                }
+                Argument parameter = function.parameters().get(i);
+                if (parameter.mutable()) {
+                    changed(argument, parameter, parameters.get(i), function);
+                } else if (argument instanceof Changed c) {
+                    require(c.place(), parameters.get(i));
+                    error(c.at(), "'" + function.name() + "' does not change '" + parameter.name() + "'", "omit 'var'");
+                } else {
+                    require(argument, parameters.get(i));
+                }
+            }
+        }
+        List<Type> missing = types.missingBound(function.typeParameters(), substitution);
+        if (missing != null) {
+            Type bound = types.complete(missing.get(1));
+            boolean found = substitution.values().stream().noneMatch(t -> types.resolve(t) instanceof Type.Variable);
+            error(call.at(), "'" + types.complete(missing.get(0)) + "' does not implement '" + (found || !(bound instanceof Named n) ? bound : n.definition()) + "'",
+                "'" + function.name() + "' requires it");
+            substitution.values().forEach(t -> types.unify(t, Special.UNKNOWN));
+        }
+        for (Provision provision : call.using()) {
+            Optional<Argument> service = function.using().stream().filter(a -> a.name().equals(provision.name().orElseThrow())).findFirst();
+            if (service.isPresent()) {
+                require(provision.value(), types.substitute(service.get().type(), substitution));
+            } else {
+                value(provision.value(), null);
+                error(provision.at(), "'" + function.name() + "' has no '" + provision.name().orElseThrow() + "' in 'using'", "");
+            }
+        }
+        return result;
+    }
+
+    /** An argument that the function changes. */
+    private void changed(Expression argument, Argument parameter, Type type, Function function) {
+        if (!(argument instanceof Changed c)) {
+            require(argument, type);
+            error(argument.at(), "'" + function.name() + "' changes '" + parameter.name() + "'",
+                argument.root().isPresent() ? "write 'var' before the argument" : "assign the value to a 'var' first");
+            return;
+        }
+        Type place = expression(c.place(), type);
+        if (isRef(types.resolve(place)) && !types.unify(place, type) && types.unify(throughRef(place), type)) {
+            return;         // stands for the content of the object, which can be changed
+        }
+        if (!types.unify(place, type)) {
+            mismatch(c.at(), type, place);
+        }
+        checkChange(c.place());
+    }
+
+    /** Calls a value whose type is a function. */
+    private Type callValue(Call call, Type target, Type expected) {
+        Type type = types.resolve(target);
+        if (!(type instanceof Type.Function function)) {
+            if (type != Special.UNKNOWN) {
+                error(call.at(), "'" + types.complete(type) + "' is not a function", "");
+            }
+            return unknown(call);
+        }
+        if (call.arguments().size() != function.parameters().size()) {
+            error(call.at(), "this function needs " + Types.count(function.parameters().size(), "argument") + ", found " + call.arguments().size(), "");
+            return unknown(call);
+        }
+        for (int i = 0; i < call.arguments().size(); i++) {
+            Expression argument = call.arguments().get(i);
+            if (argument instanceof Changed c) {
+                error(c.at(), "a function that is a value changes no arguments", "omit 'var'");
+            }
+            require(argument, function.parameters().get(i));
+        }
+        return function.result();
+    }
+
+    private Type lambda(Lambda lambda, Type expected) {
+        if (expected == Special.UNKNOWN) {
+            return expected;
+        }
+        if (!(expected instanceof Type.Function function)) {
+            error(lambda.at(), expected == null || expected instanceof Type.Variable ? "the types of this lambda are not known"
+                : "expected '" + types.complete(expected) + "', found a lambda", "a lambda is passed to a function that states them");
+            return Special.UNKNOWN;
+        }
+        if (function.parameters().size() != lambda.parameters().size()) {
+            error(lambda.at(), "expected a lambda with " + Types.count(function.parameters().size(), "parameter") + ", found " + lambda.parameters().size(), "");
+            return Special.UNKNOWN;
+        }
+        Type outerResult = result;
+        List<Found> outerReturned = returned;
+        boolean outerLoop = leavesLoop;
+        this.lambda++;
+        blocks.push(new HashMap<>());
+        for (int i = 0; i < lambda.parameters().size(); i++) {
+            declare(lambda.parameters().get(i), function.parameters().get(i), false);
+        }
+        Type wanted = types.resolve(function.result());
+        Type delivered = wanted;
+        if (lambda.body() instanceof ExpressionStatement s) {
+            if (wanted == Special.NOTHING) {
+                expression(s.expression(), null);
+            } else {
+                delivered = value(s.expression(), wanted);
+                if (!types.fits(delivered, wanted)) {
+                    mismatch(s.expression().at(), wanted, delivered);
+                    delivered = Special.UNKNOWN;
+                }
+            }
+        } else {
+            returned = wanted instanceof Type.Variable ? new ArrayList<>() : null;
+            result = wanted;
+            boolean completes = lambda.body() instanceof Block b ? block(b) : statement(lambda.body());
+            if (returned != null) {
+                if (completes) {
+                    returned.add(new Found(lambda.at(), Special.NOTHING));
+                }
+                delivered = join(returned, null);
+                types.fits(delivered, wanted);
+            } else if (completes && wanted != Special.NOTHING && wanted != Special.UNKNOWN) {
+                error(lambda.at(), "this lambda can end without 'return'", "every path must return a value of type '" + types.complete(wanted) + "'");
+            }
+        }
+        blocks.pop();
+        this.lambda--;
+        result = outerResult;
+        returned = outerReturned;
+        leavesLoop = outerLoop;
+        return expected;
+    }
+
+    // Operators
+
+    private Type unary(Unary unary) {
+        if (unary.operator().equals("!")) {
+            require(unary.operand(), Type.BOOL);
+            return Type.BOOL;
+        }
+        Type type = types.resolve(value(unary.operand(), null));
+        if (type != Type.INT && type != Type.DECIMAL && type != Special.UNKNOWN) {
+            error(unary.at(), "'-' needs a number, found '" + types.complete(type) + "'", "");
+            return Special.UNKNOWN;
+        }
+        return type;
+    }
+
+    private Type binary(Binary binary) {
+        String operator = binary.operator();
+        switch (operator) {
+            case "&&", "||" -> {
+                require(binary.left(), Type.BOOL);
+                require(binary.right(), Type.BOOL);
+                return Type.BOOL;
+            }
+            case ".." -> {
+                require(binary.left(), Type.INT);
+                require(binary.right(), Type.INT);
+                return new Named(types.library("skl.iteration", "Range"), List.of());
+            }
+            case "==", "!=" -> {
+                equality(binary);
+                return Type.BOOL;
+            }
+            default -> {
+                boolean comparison = operator.startsWith("<") || operator.startsWith(">");
+                Type left = types.resolve(value(binary.left(), null));
+                Type right = types.resolve(value(binary.right(), null));
+                if (left == Special.UNKNOWN || right == Special.UNKNOWN) {
+                    return comparison ? Type.BOOL : left == Special.UNKNOWN ? right : left;
+                }
+                boolean numbers = left == right && (left == Type.INT || left == Type.DECIMAL && !operator.equals("%"));
+                if (!numbers) {
+                    boolean text = operator.equals("+") && (left == Type.STRING || right == Type.STRING);
+                    error(binary.at(), "'" + operator + "' does not work with '" + types.complete(left) + "' and '" + types.complete(right) + "'",
+                        text ? "join texts as in \"{first}{second}\"" : left == Type.INT && right == Type.DECIMAL || left == Type.DECIMAL && right == Type.INT
+                            ? "both must be 'Int' or both 'Decimal'" : comparison && types.method(left, "compare", binary.at()) != null ? "use 'compare'" : "");
+                    return comparison ? Type.BOOL : Special.UNKNOWN;
+                }
+                return comparison ? Type.BOOL : left;
+            }
+        }
+    }
+
+    private void equality(Binary binary) {
+        Type left = value(binary.left(), null);
+        Type right = value(binary.right(), left);
+        if (!types.fits(right, left) && !types.fits(left, right)) {
+            error(binary.at(), "'" + types.complete(left) + "' and '" + types.complete(right) + "' are never equal", "");
+        } else if (!types.isEquatable(left)) {
+            Type type = types.complete(left);
+            error(binary.at(), "values of type '" + type + "' cannot be compared",
+                type instanceof Type.Parameter || type instanceof Type.Associated ? "state the bound '" + type + ": Equatable'" : "they contain a function or a trait");
+        }
+    }
+
+    // Patterns
+
+    private Type match(Match match, Type expected, boolean statement) {
+        Type subject = types.resolve(value(match.subject(), null));
+        List<Shape> shapes = new ArrayList<>();
+        List<Found> values = new ArrayList<>();
+        boolean completes = false;
+        for (Arm arm : match.arms()) {
+            blocks.push(new HashMap<>());
+            Shape shape = pattern(arm.pattern(), subject, shapes);
+            shapes.add(shape);
+            switch (arm.body()) {
+                case ExpressionStatement s -> {
+                    if (statement) {
+                        completes |= types.resolve(expression(s.expression(), null)) != Special.NEVER;
+                    } else {
+                        values.add(new Found(s.expression().at(), value(s.expression(), expected)));
+                    }
+                }
+                case Block b -> {
+                    completes |= block(b);
+                    if (!statement) {
+                        error(b.at(), "a block has no value", "write an expression after '=>', or put the statements into a function");
+                    }
+                }
+                default -> {
+                    statement(arm.body());
+                    values.add(new Found(arm.at(), Special.NEVER));
+                }
+            }
+            blocks.pop();
+        }
+        List<String> missing = coverage.missing(subject, shapes);
+        if (!missing.isEmpty()) {
+            boolean others = missing.contains(Coverage.OTHERS);
+            error(match.at(), "'match' does not cover " + (others ? "all values of '" + types.complete(subject) + "'" : list(missing)),
+                others ? "add an arm with '_'" : missing.size() == 1 ? "add an arm for it" : "add an arm for each of them, or one with '_'");
+        }
+        return statement ? completes ? Special.NOTHING : Special.NEVER : join(values, expected);
+    }
+
+    /** Declares the names of a pattern and tells what it covers. */
+    private Shape pattern(Pattern pattern, Type subject, List<Shape> before) {
+        Type type = types.resolve(subject);
+        Shape shape = switch (pattern) {
+            case LiteralPattern p -> {
+                Type literal = expression(p.literal(), null);
+                if (!occurs(literal, type)) {
+                    error(p.at(), "'" + types.complete(type) + "' has no value of type '" + types.complete(literal) + "'", "");
+                }
+                yield new Shape.Literal(switch (p.literal()) {
+                    case BooleanLiteral l -> l.value();
+                    case IntegerLiteral l -> l.value();
+                    case StringLiteral l -> l.value();
+                    default -> p.literal();
+                });
+            }
+            case VariablePattern p when p.type().isPresent() -> {
+                Type wanted = written(p.type().get());
+                if (type instanceof Named n && n.isTrait()) {
+                    error(p.at(), "a value of the trait '" + n.definition().name() + "' cannot be matched by its type", "any module can add a type; add a function to the trait");
+                } else if (!occurs(wanted, type)) {
+                    error(p.at(), "'" + types.complete(type) + "' is never a '" + types.complete(wanted) + "'", "");
+                }
+                declare(p.name(), wanted, false);
+                yield new Shape.OfType(wanted);
+            }
+            case VariablePattern p -> {
+                declare(p.name(), rest(type, before), false);
+                yield new Shape.Everything();
+            }
+            case CasePattern p -> casePattern(p, type);
+        };
+        boolean open = shape instanceof Shape.Content c && c.content() != null && !(c.content() instanceof Shape.Everything);
+        if (!open && !before.isEmpty() && isCovered(shape, type, before)) {
+            error(pattern.at(), "this arm is never reached", "the arms before cover it");
+        }
+        return shape;
+    }
+
+    private Shape casePattern(CasePattern pattern, Type subject) {
+        Case found = caseOf(pattern.name(), pattern.qualifier().orElse(null));
+        if (found == null) {
+            pattern.content().ifPresent(c -> pattern(c, Special.UNKNOWN, List.of()));
+            return new Shape.Everything();
+        }
+        Type member = (subject instanceof Union u ? List.copyOf(u.members()) : List.of(subject)).stream().map(types::resolve)
+            .filter(m -> m instanceof Named n && n.definition() == found.definition()).findFirst().orElse(null);
+        if (member == null && subject != Special.UNKNOWN) {
+            error(pattern.at(), "'" + types.complete(subject) + "' is never '" + found.name() + "'", "");
+        }
+        if (found.variant() != null) {
+            pattern.content().ifPresent(c -> {
+                error(c.at(), "a variant has no content", "read its fields through a name, as in 'error: " + found.definition().name() + " => error.field'");
+                pattern(c, Special.UNKNOWN, List.of());
+            });
+            return new Shape.Variant(found.definition(), found.variant());
+        }
+        if (pattern.content().isEmpty()) {
+            return new Shape.Content(found.definition(), null);
+        }
+        List<Field> fields = member == null ? List.of() : types.fields((Named) member);
+        if (member != null && fields.size() != 1) {
+            error(pattern.at(), "'" + found.name() + "' has " + (fields.isEmpty() ? "no fields" : Types.count(fields.size(), "field")),
+                fields.isEmpty() ? "write '" + found.name() + "'" : "write 'value: " + found.name() + "' and read the fields from it");
+        }
+        Shape content = pattern(pattern.content().get(), fields.size() == 1 ? fields.getFirst().type() : Special.UNKNOWN, List.of());
+        return new Shape.Content(found.definition(), content instanceof Shape.Everything ? null : content);
+    }
+
+    /** Whether some values of the subject have the type. */
+    private boolean occurs(Type wanted, Type subject) {
+        int mark = types.mark();
+        boolean occurs = types.fits(wanted, subject);
+        if (!occurs) {
+            types.undo(mark);
+        }
+        return occurs;
+    }
+
+    private boolean isCovered(Shape shape, Type subject, List<Shape> before) {
+        return switch (shape) {
+            case Shape.Everything s -> coverage.missing(subject, before).isEmpty();
+            case Shape.OfType s -> coverage.missing(s.type(), before).isEmpty();
+            case Shape.Variant s -> before.contains(s) || coverage.missing(new Named(s.owner(), List.of()), before).stream().noneMatch(m -> m.equals(s.name()));
+            case Shape.Content s -> (subject instanceof Union u ? List.copyOf(u.members()) : List.of(subject)).stream().map(types::resolve)
+                .filter(m -> m instanceof Named n && n.definition() == s.record()).anyMatch(m -> coverage.missing(m, before).isEmpty());
+            case Shape.Literal s -> before.contains(s) || coverage.missing(subject, before).isEmpty();
+        };
+    }
+
+    /** The type of a name that takes everything the arms before have left. */
+    private Type rest(Type subject, List<Shape> before) {
+        return subject instanceof Union u ? types.union(u.members().stream().filter(m -> !coverage.missing(m, before).isEmpty()).toList(),
+            before.isEmpty() ? u.label() : null) : subject;
+    }
+
+    /** The errors are not checked yet, so their types are unknown. */
+    private Type caught(Catch expression, Type expected) {
+        List<Found> values = new ArrayList<>();
+        Type success = expression(expression.expression(), expected);
+        boolean nothing = types.resolve(success) == Special.NOTHING;
+        values.add(new Found(expression.expression().at(), success));
+        for (Arm arm : expression.arms()) {
+            blocks.push(new HashMap<>());
+            pattern(arm.pattern(), Special.UNKNOWN, List.of());
+            if (arm.body() instanceof ExpressionStatement s) {
+                Type value = expression(s.expression(), nothing ? null : expected != null ? expected : success);
+                values.add(new Found(s.expression().at(), value));
+            } else {
+                statement(arm.body());
+            }
+            blocks.pop();
+        }
+        return nothing ? success : join(values, expected);
+    }
+
+    private void error(Position at, String message, String hint) {
+        if (diagnostics.stream().noneMatch(d -> d.at().equals(at) && d.message().equals(message))) {
+            diagnostics.add(new Diagnostic(at, message, hint));
+        }
+    }
+}

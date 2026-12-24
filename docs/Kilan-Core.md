@@ -54,6 +54,7 @@ count = count + 1
 - A change to a variable that is never read afterwards is a compile error. After `var line = order.lines[0]`, a change to `line` does not change `order`.
 - At module level only `const` is allowed, and its value must be constant: literals, other constants, operators, and records, variants or collections of these. A `Ref` is not constant, neither here nor as the default value of a field: everyone would share its object. A module therefore has no state and no initialisation.
 - There is no null. Absence is `Option<T>`.
+- No value changes its type by itself. An `Int` is not a `Decimal`: the literal is `1.0`, and both sides of an operator have the same type. Text is joined by interpolation, not with `+`.
 
 **Built-in types** are those with literals of their own: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Only their names are reserved. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
 
@@ -70,7 +71,7 @@ import skl.collections { Map, Vector }
 |---|---|
 | `for` | `Iterable`, `InputIterator` and, through `next`, `Option` |
 | `[...]` | `FromItems`, `Vector`, `Entry` |
-| `..` | A range type |
+| `..` | `Range` in `skl.iteration` |
 | `==` | `Equatable` |
 | `.` | `Ref` |
 | End of a scope | `Resource` |
@@ -262,6 +263,9 @@ fn format(value: Int | String | PolicyStatus) -> String {
 
 - The fields of a record with several fields are read through the name: `sum: Sum => sum.left`.
 - The type in a pattern must not be a type parameter alone.
+- An arm that can never be reached is a compile error.
+- A name that takes everything that is left has the type of what is left. After an arm for `Circle`, `other` in a `Circle | Square` is a `Square`.
+- A value whose type is a trait cannot be matched by its type.
 - Declaring or importing an enum brings its variants into scope, a named union its records from the same directory. If a name is not unique, it is written with the enum or union: `HttpStatus.NotFound`.
 
 A trait is open: any module can add a type. A union is closed: any module can add a function. Unions suit cases that are fixed, such as `Option` or a syntax tree; traits suit operations that are fixed, such as a repository.
@@ -391,6 +395,8 @@ fn describe(count: Int) -> String {
 - `if` is a statement. `a ? b : c` chooses between two values. Nesting it requires parentheses.
 - `match` must cover all cases. §4.4 lists the patterns. As an expression, every arm yields a value or leaves with `return`, `raise`, `break` or `continue`. As a statement, arms may be blocks.
 - Conditions must be `Bool`.
+- `a ? b : c` and `match` have one type. If their values have different types, the expected type must be stated.
+- A value that is not used is a compile error, unless it is the result of a call. So is a statement that can never be reached.
 
 | Precedence, high to low | Operators |
 |---|---|
@@ -628,6 +634,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A trait can declare an associated type, which each `impl` defines: `type Position = Int`. For a type parameter `R` it is written `R.Position`.
 - A type argument is used where the caller or context chooses a type, an associated type where the implementing type determines it. `T` in `Forward<T>` stays an argument so that signatures can name the element type directly.
 - Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`.
+- **Candidate:** type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. The same holds for `Option<Circle>` and `Option<Shape>`; `Some(circle)` has the type that is expected.
 - **Candidate:** a trait used as a parameter or return type means "some type that implements it". Whether this is dispatched statically or dynamically is not observable.
 
 ## 10. Errors

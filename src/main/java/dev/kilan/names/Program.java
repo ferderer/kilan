@@ -4,6 +4,7 @@ import dev.kilan.names.Module.Reach;
 import dev.kilan.syntax.Diagnostic;
 import dev.kilan.syntax.Parser;
 import dev.kilan.syntax.Position;
+import dev.kilan.types.TypeChecker;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -30,14 +31,18 @@ public final class Program {
 
     /** The Standard Kilan Library. The compiler contains it as source code. */
     private static final String LIBRARY = "skl";
-    private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "comparison.kl", "output.kl", "ref.kl", "resource.kl",
-        "iteration/iterator.kl", "iteration/position.kl", "collections/literals.kl",
+    private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "comparison.kl", "output.kl", "string.kl", "ref.kl", "resource.kl",
+        "iteration/iterator.kl", "iteration/position.kl", "iteration/range.kl", "collections/literals.kl",
         "collections/map.kl", "collections/vector.kl", "memory/buffer.kl", "text/utf8.kl", "algorithms/search.kl", "algorithms/order.kl");
 
     private Program() {}
 
     /** @param sources the text of each .kl file and module.toml by its path from the root directory, such as policy/service.kl */
     public static List<Finding> check(Map<String, String> sources) {
+        return check(sources, true);
+    }
+
+    static List<Finding> check(Map<String, String> sources, boolean withTypes) {
         Map<String, List<Diagnostic>> diagnostics = new TreeMap<>();
         Map<List<String>, List<SourceFile>> directories = new LinkedHashMap<>();
         Map<List<String>, ModuleSettings> settings = new HashMap<>();
@@ -66,10 +71,16 @@ public final class Program {
         settings.keySet().forEach(path -> directories.computeIfAbsent(path, d -> new ArrayList<>()));
         directories.forEach((path, files) -> modules.put(Module.name(path), module(path, files, settings)));
         settings.forEach((path, s) -> checkExports(path, s, modules, diagnostics));
+        List<Names> names = new ArrayList<>();
         for (Module module : modules.values()) {
             for (SourceFile file : module.files()) {
-                new Resolver(file, module, modules, diagnostics.get(file.name())).run();
+                Resolver resolver = new Resolver(file, module, modules, diagnostics.get(file.name()));
+                resolver.run();
+                names.add(resolver.names());
             }
+        }
+        if (withTypes) {
+            TypeChecker.check(names, diagnostics);
         }
         List<Finding> findings = new ArrayList<>();
         diagnostics.forEach((file, list) -> list.stream()

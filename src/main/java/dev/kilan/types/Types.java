@@ -1,0 +1,788 @@
+package dev.kilan.types;
+
+import dev.kilan.names.Names;
+import dev.kilan.names.Symbol;
+import dev.kilan.syntax.Ast;
+import dev.kilan.syntax.Ast.AssociatedType;
+import dev.kilan.syntax.Ast.Declaration;
+import dev.kilan.syntax.Ast.EnumDeclaration;
+import dev.kilan.syntax.Ast.FunctionDeclaration;
+import dev.kilan.syntax.Ast.FunctionType;
+import dev.kilan.syntax.Ast.ImplDeclaration;
+import dev.kilan.syntax.Ast.NamedType;
+import dev.kilan.syntax.Ast.RecordDeclaration;
+import dev.kilan.syntax.Ast.Signature;
+import dev.kilan.syntax.Ast.TraitDeclaration;
+import dev.kilan.syntax.Ast.TypeDeclaration;
+import dev.kilan.syntax.Ast.TypeDefinition;
+import dev.kilan.syntax.Ast.TypeParameter;
+import dev.kilan.syntax.Ast.UnionType;
+import dev.kilan.syntax.Ast.Visibility;
+import dev.kilan.syntax.Position;
+import dev.kilan.types.Function.Argument;
+import dev.kilan.types.Type.Associated;
+import dev.kilan.types.Type.Named;
+import dev.kilan.types.Type.Parameter;
+import dev.kilan.types.Type.Special;
+import dev.kilan.types.Type.Union;
+import dev.kilan.types.Type.Variable;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * All declared types of a program and the questions about them: which type is meant, which one fits where,
+ * and what stands after a dot. Finds type arguments by binding {@link Variable}s, which {@link #undo} can take back.
+ */
+final class Types {
+
+    interface Reporter {
+
+        Reporter SILENT = (at, message, hint) -> { };
+
+        void error(Position at, String message, String hint);
+    }
+
+    record Field(String name, Type type, boolean hasDefault) {}
+
+    /** @param associated the types that the impl defines for the trait */
+    record Impl(Names names, ImplDeclaration syntax, List<Parameter> parameters, Named trait, Type target, Map<String, Type> scope,
+        Map<String, Type> associated) {}
+
+    /** A function found after a dot. The substitution contains the type arguments known so far. */
+    record Method(Function function, Map<Parameter, Type> substitution) {}
+
+    private static final Map<String, Type> BASIC = Map.of("Bool", Type.BOOL, "Int", Type.INT, "Decimal", Type.DECIMAL, "String", Type.STRING);
+    private static final int DEEPEST = 50;
+
+    private final Map<Declaration, Definition> definitions = new IdentityHashMap<>();
+    private final Map<Declaration, Function> functions = new IdentityHashMap<>();
+    private final Map<String, List<Function>> methods = new HashMap<>();
+    private final Map<Definition, Map<String, Function>> traitFunctions = new HashMap<>();
+    private final Map<Definition, List<Field>> fields = new HashMap<>();
+    private final Map<Definition, Type> aliases = new HashMap<>();
+    private final Set<Definition> expanding = new HashSet<>();
+    private final List<Impl> impls = new ArrayList<>();
+    private final List<Variable> bound = new ArrayList<>();
+    private int depth = 0;
+
+    Types(List<Names> files) {
+        for (Names names : files) {
+            for (Declaration declaration : names.file().syntax().declarations()) {
+                switch (declaration) {
+                    case RecordDeclaration d -> define(d.name(), names, d, d.typeParameters());
+                    case EnumDeclaration d -> define(d.name(), names, d, List.of());
+                    case TypeDeclaration d -> define(d.name(), names, d, d.typeParameters());
+                    case TraitDeclaration d -> define(d.name(), names, d, d.typeParameters());
+                    default -> { }
+                }
+            }
+        }
+        definitions.values().forEach(d -> addBounds(d.parameters, typeParameters(d.syntax()), d.names(), scope(d)));
+        for (Names names : files) {
+            for (Declaration declaration : names.file().syntax().declarations()) {
+                if (declaration instanceof FunctionDeclaration d) {
+                    Function function = function(names, d.signature(), d.visibility(), Map.of(), List.of());
+                    functions.put(d, function);
+                    if (function.receiver() != null) {
+                        methods.computeIfAbsent(function.name(), n -> new ArrayList<>()).add(function);
+                    }
+                } else if (declaration instanceof ImplDeclaration d) {
+                    impl(names, d).ifPresent(impls::add);
+                }
+            }
+        }
+    }
+
+    private void define(String name, Names names, Declaration declaration, List<TypeParameter> parameters) {
+        Definition definition = new Definition(name, names, declaration);
+        definition.parameters = parameters.stream().map(p -> new Parameter(p.name())).toList();
+        definitions.put(declaration, definition);
+    }
+
+    private static List<TypeParameter> typeParameters(Declaration declaration) {
+        return switch (declaration) {
+            case RecordDeclaration d -> d.typeParameters();
+            case TypeDeclaration d -> d.typeParameters();
+            case TraitDeclaration d -> d.typeParameters();
+            default -> List.of();
+        };
+    }
+
+    private void addBounds(List<Parameter> parameters, List<TypeParameter> syntax, Names names, Map<String, Type> scope) {
+        for (int i = 0; i < parameters.size(); i++) {
+            parameters.get(i).bounds = syntax.get(i).bounds().stream().map(b -> convert(b, names, scope, Reporter.SILENT)).toList();
+        }
+    }
+
+    private Optional<Impl> impl(Names names, ImplDeclaration syntax) {
+        Map<String, Type> scope = new HashMap<>();
+        List<Parameter> parameters = declareParameters(syntax.typeParameters(), names, scope);
+        Type target = convert(syntax.target(), names, scope, Reporter.SILENT);
+        if (!(convert(syntax.trait(), names, scope, Reporter.SILENT) instanceof Named trait) || !trait.isTrait() || target == Special.UNKNOWN) {
+            return Optional.empty();
+        }
+        scope.put("Self", target);
+        associatedNames(trait).forEach(name -> scope.put(name, new Associated(target, name)));
+        Map<String, Type> associated = new HashMap<>();
+        for (Ast.ImplItem item : syntax.items()) {
+            if (item instanceof TypeDefinition t) {
+                Map<String, Type> outer = new HashMap<>(scope);
+                outer.remove(t.name());
+                associated.put(t.name(), convert(t.type(), names, outer, Reporter.SILENT));
+            }
+        }
+        return Optional.of(new Impl(names, syntax, parameters, trait, target, scope, associated));
+    }
+
+    // Declarations
+
+    Definition definition(Declaration declaration) {
+        return definitions.get(declaration);
+    }
+
+    /** A declaration of the library that the language itself uses. */
+    Definition library(String module, String name) {
+        return definitions.values().stream().filter(d -> d.isFromLibrary(module, name)).findFirst().orElseThrow();
+    }
+
+    Function function(FunctionDeclaration declaration) {
+        return functions.get(declaration);
+    }
+
+    List<Impl> impls() {
+        return impls;
+    }
+
+    Impl implOf(ImplDeclaration syntax) {
+        return impls.stream().filter(i -> i.syntax() == syntax).findFirst().orElse(null);
+    }
+
+    Function function(Names names, Signature signature, Visibility visibility, Map<String, Type> outer, List<Parameter> outerParameters) {
+        Map<String, Type> scope = new HashMap<>(outer);
+        List<Parameter> parameters = new ArrayList<>(outerParameters);
+        parameters.addAll(declareParameters(signature.typeParameters(), names, scope));
+        List<Argument> arguments = new ArrayList<>();
+        Argument receiver = null;
+        for (Ast.Parameter parameter : signature.parameters()) {
+            Type type = parameter.type().map(t -> convert(t, names, scope, Reporter.SILENT)).orElseGet(() -> scope.getOrDefault("Self", Special.UNKNOWN));
+            Argument argument = new Argument(parameter.name(), type, parameter.mutable());
+            if (parameter.name().equals("self")) {
+                receiver = argument;
+            } else {
+                arguments.add(argument);
+            }
+        }
+        List<Argument> using = signature.using().stream()
+            .map(p -> new Argument(p.name(), convert(p.type().orElseThrow(), names, scope, Reporter.SILENT), false)).toList();
+        Type result = signature.result().map(t -> convert(t, names, scope, Reporter.SILENT)).orElse(Special.NOTHING);
+        Type raises = signature.raises().map(t -> convert(t, names, scope, Reporter.SILENT)).orElse(Type.NONE);
+        return new Function(names, signature, visibility, scope, parameters, receiver, arguments, using, result, raises);
+    }
+
+    private List<Parameter> declareParameters(List<TypeParameter> syntax, Names names, Map<String, Type> scope) {
+        List<Parameter> parameters = syntax.stream().map(p -> new Parameter(p.name())).toList();
+        for (int i = 0; i < parameters.size(); i++) {
+            scope.put(syntax.get(i).name(), parameters.get(i));
+        }
+        addBounds(parameters, syntax, names, scope);
+        return parameters;
+    }
+
+    /** The type names that are valid inside of a declared type. */
+    Map<String, Type> scope(Definition definition) {
+        Map<String, Type> scope = new HashMap<>();
+        List<TypeParameter> syntax = typeParameters(definition.syntax());
+        for (int i = 0; i < syntax.size(); i++) {
+            scope.put(syntax.get(i).name(), definition.parameters.get(i));
+        }
+        if (definition.syntax() instanceof TraitDeclaration) {
+            scope.put("Self", definition.self);
+            associatedNames(new Named(definition, List.copyOf(definition.parameters)))
+                .forEach(name -> scope.put(name, new Associated(definition.self, name)));
+        }
+        return scope;
+    }
+
+    /** The associated types of a trait and of those it builds on. Works on names, since it is needed to convert the first types. */
+    private Set<String> associatedNames(Named trait) {
+        Set<String> result = new LinkedHashSet<>();
+        collectAssociated(trait.definition(), result, new HashSet<>());
+        return result;
+    }
+
+    private void collectAssociated(Definition trait, Set<String> result, Set<Definition> seen) {
+        if (!(trait.syntax() instanceof TraitDeclaration syntax) || !seen.add(trait)) {
+            return;
+        }
+        syntax.items().stream().filter(i -> i instanceof AssociatedType).forEach(i -> result.add(((AssociatedType) i).name()));
+        for (Ast.Type base : syntax.bases()) {
+            Symbol symbol = base instanceof NamedType t ? trait.names().find(t.name()) : null;
+            if (symbol != null && definitions.get(symbol.declaration()) != null) {
+                collectAssociated(definitions.get(symbol.declaration()), result, seen);
+            }
+        }
+    }
+
+    List<Field> fields(Named record) {
+        if (!(record.definition().syntax() instanceof RecordDeclaration syntax)) {
+            return List.of();
+        }
+        List<Field> declared = fields.get(record.definition());
+        if (declared == null) {
+            Map<String, Type> scope = scope(record.definition());
+            declared = syntax.fields().stream().map(f ->
+                new Field(f.name(), convert(f.type(), record.definition().names(), scope, Reporter.SILENT), f.defaultValue().isPresent())).toList();
+            fields.put(record.definition(), declared);
+        }
+        Map<Parameter, Type> substitution = arguments(record);
+        return declared.stream().map(f -> new Field(f.name(), substitute(f.type(), substitution), f.hasDefault())).toList();
+    }
+
+    /** The type below an enum, or null if its values consist of their names only. */
+    Type underlying(Definition definition) {
+        return ((EnumDeclaration) definition.syntax()).underlying().map(t -> convert(t, definition.names(), Map.of(), Reporter.SILENT)).orElse(null);
+    }
+
+    static Map<Parameter, Type> arguments(Named type) {
+        Map<Parameter, Type> result = new HashMap<>();
+        for (int i = 0; i < Math.min(type.arguments().size(), type.definition().parameters.size()); i++) {
+            result.put(type.definition().parameters.get(i), type.arguments().get(i));
+        }
+        return result;
+    }
+
+    /** The functions that a trait declares itself, without those of its bases. */
+    Map<String, Function> functions(Definition trait) {
+        Map<String, Function> result = traitFunctions.get(trait);
+        if (result == null) {
+            result = new LinkedHashMap<>();
+            for (Ast.TraitItem item : ((TraitDeclaration) trait.syntax()).items()) {
+                if (item instanceof Signature s) {
+                    result.put(s.name(), function(trait.names(), s, Visibility.EXPORTED, scope(trait), List.of()));
+                }
+            }
+            traitFunctions.put(trait, result);
+        }
+        return result;
+    }
+
+    /** A trait together with all traits it builds on. */
+    List<Named> closure(Named trait) {
+        List<Named> result = new ArrayList<>();
+        collect(trait, result);
+        return result;
+    }
+
+    private void collect(Named trait, List<Named> result) {
+        if (!trait.isTrait() || result.stream().anyMatch(t -> t.definition() == trait.definition())) {
+            return;
+        }
+        result.add(trait);
+        Map<String, Type> scope = scope(trait.definition());
+        for (Ast.Type base : ((TraitDeclaration) trait.definition().syntax()).bases()) {
+            if (substitute(convert(base, trait.definition().names(), scope, Reporter.SILENT), arguments(trait)) instanceof Named t) {
+                collect(t, result);
+            }
+        }
+    }
+
+    // From syntax to types
+
+    Type convert(Ast.Type syntax, Names names, Map<String, Type> scope, Reporter reporter) {
+        return switch (syntax) {
+            case UnionType t -> union(t.members().stream().map(m -> convert(m, names, scope, reporter)).toList(), null);
+            case FunctionType t -> new Type.Function(
+                t.parameters().stream().map(p -> convert(p, names, scope, reporter)).toList(),
+                t.using().stream().map(p -> convert(p, names, scope, reporter)).toList(),
+                t.result().map(r -> convert(r, names, scope, reporter)).orElse(Special.NOTHING),
+                t.raises().map(r -> convert(r, names, scope, reporter)).orElse(Type.NONE));
+            case NamedType t -> convertNamed(t, names, scope, reporter);
+        };
+    }
+
+    private Type convertNamed(NamedType syntax, Names names, Map<String, Type> scope, Reporter reporter) {
+        List<Type> arguments = syntax.arguments().stream().map(a -> convert(a, names, scope, reporter)).toList();
+        Type known = scope.containsKey(syntax.name()) ? scope.get(syntax.name()) : BASIC.get(syntax.name());
+        if (known != null) {
+            if (!arguments.isEmpty()) {
+                reporter.error(syntax.at(), "'" + syntax.name() + "' has no type arguments", "");
+            }
+            return syntax.member().isPresent() ? new Associated(known, syntax.member().get()) : known;
+        }
+        Symbol symbol = names.find(syntax.name());
+        Definition definition = symbol == null ? null : definitions.get(symbol.declaration());
+        if (definition == null) {
+            return Special.UNKNOWN;
+        }
+        int expected = definition.parameters.size();
+        if (arguments.size() != expected) {
+            reporter.error(syntax.at(), expected == 0 ? "'" + syntax.name() + "' has no type arguments"
+                : "'" + syntax.name() + "' needs " + count(expected, "type argument"), expected == 0 ? "" : "such as '" + example(definition) + "'");
+            return Special.UNKNOWN;
+        }
+        Type type = definition.syntax() instanceof TypeDeclaration ? alias(definition, arguments) : new Named(definition, arguments);
+        if (syntax.member().isEmpty()) {
+            return type;
+        }
+        if (type instanceof Union union) {
+            return union.members().stream().filter(m -> m instanceof Named n && n.definition().name().equals(syntax.member().get()))
+                .findFirst().orElse(Special.UNKNOWN);
+        }
+        reporter.error(syntax.at(), "'" + syntax.name() + "." + syntax.member().get() + "' is a variant, not a type", "the type is '" + syntax.name() + "'");
+        return Special.UNKNOWN;
+    }
+
+    private static String example(Definition definition) {
+        List<String> examples = List.of("Int", "String", "Bool");
+        List<String> arguments = new ArrayList<>();
+        for (int i = 0; i < definition.parameters.size(); i++) {
+            arguments.add(examples.get(i % examples.size()));
+        }
+        return definition.name() + "<" + String.join(", ", arguments) + ">";
+    }
+
+    static String count(int number, String thing) {
+        return number + " " + thing + (number == 1 ? "" : "s");
+    }
+
+    private Type alias(Definition definition, List<Type> arguments) {
+        Type body = aliases.get(definition);
+        if (body == null) {
+            if (!expanding.add(definition)) {
+                return Special.UNKNOWN;
+            }
+            body = convert(((TypeDeclaration) definition.syntax()).type(), definition.names(), scope(definition), Reporter.SILENT);
+            expanding.remove(definition);
+            aliases.put(definition, body);
+        }
+        Named written = new Named(definition, arguments);
+        Type type = substitute(body, arguments(written));
+        return type instanceof Union union ? new Union(union.members(), written) : type;
+    }
+
+    /** Whether a named union contains itself other than through a field. */
+    boolean isEndless(Definition alias) {
+        return reaches(alias, alias, new HashSet<>());
+    }
+
+    private boolean reaches(Definition from, Definition to, Set<Definition> seen) {
+        if (!(from.syntax() instanceof TypeDeclaration syntax) || !seen.add(from)) {
+            return false;
+        }
+        List<Ast.Type> members = syntax.type() instanceof UnionType u ? u.members() : List.of(syntax.type());
+        return members.stream().filter(m -> m instanceof NamedType).map(m -> from.names().find(((NamedType) m).name()))
+            .filter(s -> s != null && definitions.containsKey(s.declaration())).map(s -> definitions.get(s.declaration()))
+            .anyMatch(d -> d == to || reaches(d, to, seen));
+    }
+
+    /** The smallest type that contains all these. */
+    Type union(List<Type> types, Named label) {
+        Set<Type> members = new LinkedHashSet<>();
+        for (Type type : types) {
+            Type member = resolve(type);
+            if (member == Special.UNKNOWN) {
+                return Special.UNKNOWN;
+            }
+            if (member instanceof Union union) {
+                members.addAll(union.members());
+            } else if (member != Special.NEVER) {
+                members.add(member);
+            }
+        }
+        return members.size() == 1 ? members.iterator().next() : members.isEmpty() ? Type.NONE : new Union(members, label);
+    }
+
+    Type substitute(Type type, Map<Parameter, Type> substitution) {
+        if (substitution.isEmpty()) {
+            return type;
+        }
+        return switch (type) {
+            case Parameter t -> substitution.getOrDefault(t, t);
+            case Named t -> t.arguments().isEmpty() ? t : new Named(t.definition(), t.arguments().stream().map(a -> substitute(a, substitution)).toList());
+            case Union t -> {
+                List<Type> members = t.members().stream().map(m -> substitute(m, substitution)).toList();
+                yield members.equals(List.copyOf(t.members())) ? t : union(members, t.label() == null ? null : (Named) substitute(t.label(), substitution));
+            }
+            case Type.Function t -> new Type.Function(t.parameters().stream().map(p -> substitute(p, substitution)).toList(),
+                t.using().stream().map(p -> substitute(p, substitution)).toList(), substitute(t.result(), substitution), substitute(t.raises(), substitution));
+            case Associated t -> new Associated(substitute(t.owner(), substitution), t.name());
+            case Variable t -> t.bound == null ? t : substitute(t.bound, substitution);
+            default -> type;
+        };
+    }
+
+    // Finding type arguments
+
+    int mark() {
+        return bound.size();
+    }
+
+    /** Takes back everything found since the mark. */
+    void undo(int mark) {
+        while (bound.size() > mark) {
+            bound.removeLast().bound = null;
+        }
+    }
+
+    private boolean bind(Variable variable, Type type) {
+        if (type == variable) {
+            return true;
+        }
+        if (contains(type, variable)) {
+            return false;
+        }
+        variable.bound = type;
+        bound.add(variable);
+        return true;
+    }
+
+    private boolean contains(Type type, Variable variable) {
+        return switch (resolve(type)) {
+            case Variable t -> t == variable;
+            case Named t -> t.arguments().stream().anyMatch(a -> contains(a, variable));
+            case Union t -> t.members().stream().anyMatch(m -> contains(m, variable));
+            case Type.Function t -> t.parameters().stream().anyMatch(p -> contains(p, variable)) || contains(t.result(), variable);
+            case Associated t -> contains(t.owner(), variable);
+            default -> false;
+        };
+    }
+
+    /** Follows variables and associated types on the outside. */
+    Type resolve(Type type) {
+        if (type instanceof Variable variable) {
+            return variable.bound == null ? variable : resolve(variable.bound);
+        }
+        if (type instanceof Associated associated) {
+            return associated(associated);
+        }
+        return type;
+    }
+
+    private Type associated(Associated type) {
+        Type owner = resolve(type.owner());
+        if (owner == Special.UNKNOWN || depth > DEEPEST) {
+            return Special.UNKNOWN;
+        }
+        if (owner instanceof Parameter || owner instanceof Variable || owner instanceof Associated || owner instanceof Named n && n.isTrait()) {
+            return new Associated(owner, type.name());
+        }
+        depth++;
+        try {
+            for (Impl impl : impls) {
+                if (!impl.associated().containsKey(type.name())) {
+                    continue;
+                }
+                Map<Parameter, Type> substitution = variables(impl.parameters(), impl.syntax().at());
+                if (unify(substitute(impl.target(), substitution), owner)) {
+                    return resolve(substitute(impl.associated().get(type.name()), substitution));
+                }
+            }
+        } finally {
+            depth--;
+        }
+        return Special.UNKNOWN;
+    }
+
+    /** Follows variables everywhere, for messages and results. */
+    Type complete(Type type) {
+        return switch (resolve(type)) {
+            case Named t -> new Named(t.definition(), t.arguments().stream().map(this::complete).toList());
+            case Union t -> {
+                yield union(t.members().stream().map(this::complete).toList(), t.label() == null ? null : (Named) complete(t.label()));
+            }
+            case Type.Function t -> new Type.Function(t.parameters().stream().map(this::complete).toList(),
+                t.using().stream().map(this::complete).toList(), complete(t.result()), complete(t.raises()));
+            case Associated t -> new Associated(complete(t.owner()), t.name());
+            case Type t -> t;
+        };
+    }
+
+    Map<Parameter, Type> variables(List<Parameter> parameters, Position at) {
+        Map<Parameter, Type> result = new LinkedHashMap<>();
+        parameters.forEach(p -> result.put(p, new Variable(p.toString(), at)));
+        return result;
+    }
+
+    /** Whether both types are the same. */
+    boolean unify(Type first, Type second) {
+        int mark = mark();
+        boolean same = same(resolve(first), resolve(second));
+        if (!same) {
+            undo(mark);
+        }
+        return same;
+    }
+
+    private boolean same(Type a, Type b) {
+        if (a == b) {
+            return true;
+        }
+        if (a instanceof Variable v) {
+            return bind(v, b);
+        }
+        if (b instanceof Variable v) {
+            return bind(v, a);
+        }
+        if (a == Special.UNKNOWN || b == Special.UNKNOWN) {
+            return true;
+        }
+        return switch (a) {
+            case Named x -> b instanceof Named y && x.definition() == y.definition() && allSame(x.arguments(), y.arguments());
+            case Union x -> b instanceof Union y && x.members().size() == y.members().size()
+                && x.members().stream().allMatch(m -> y.members().stream().anyMatch(n -> unify(m, n)));
+            case Type.Function x -> b instanceof Type.Function y && allSame(x.parameters(), y.parameters()) && unify(x.result(), y.result());
+            case Associated x -> b instanceof Associated y && x.name().equals(y.name()) && unify(x.owner(), y.owner());
+            default -> a.equals(b);
+        };
+    }
+
+    private boolean allSame(List<Type> first, List<Type> second) {
+        if (first.size() != second.size()) {
+            return false;
+        }
+        for (int i = 0; i < first.size(); i++) {
+            if (!unify(first.get(i), second.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether a value of the first type can stand where the second is expected. */
+    boolean fits(Type from, Type to) {
+        int mark = mark();
+        boolean fits = isPart(resolve(from), resolve(to));
+        if (!fits) {
+            undo(mark);
+        }
+        return fits;
+    }
+
+    private boolean isPart(Type from, Type to) {
+        if (from == to || from == Special.NEVER) {
+            return true;
+        }
+        if (from == Special.UNKNOWN || to == Special.UNKNOWN) {
+            return same(from, to);
+        }
+        if (from == Special.NOTHING || to == Special.NOTHING) {
+            return false;
+        }
+        if (to instanceof Variable || from instanceof Variable) {
+            return same(from, to);
+        }
+        if (from instanceof Union union) {
+            return unify(from, to) || union.members().stream().allMatch(m -> fits(m, to));
+        }
+        if (to instanceof Union union) {
+            return union.members().stream().filter(m -> !(resolve(m) instanceof Variable)).anyMatch(m -> unify(from, m))
+                || union.members().stream().filter(m -> resolve(m) instanceof Variable).anyMatch(m -> unify(from, m));
+        }
+        if (to instanceof Named trait && trait.isTrait()) {
+            return satisfies(from, trait);
+        }
+        if (from instanceof Type.Function f && to instanceof Type.Function t) {
+            if (f.parameters().size() != t.parameters().size()) {
+                return false;
+            }
+            for (int i = 0; i < f.parameters().size(); i++) {
+                if (!fits(t.parameters().get(i), f.parameters().get(i))) {
+                    return false;
+                }
+            }
+            return fits(f.result(), t.result());
+        }
+        return same(from, to);
+    }
+
+    // Traits
+
+    private boolean satisfies(Type type, Named trait) {
+        if (trait.definition().isFromLibrary("skl", "Equatable")) {
+            return isEquatable(type, new HashSet<>());
+        }
+        if (trait.definition().isFromLibrary("skl", "Value")) {
+            return true;        // checked together with resources
+        }
+        for (Named bound : bounds(type)) {
+            if (bound.definition() == trait.definition() && unify(bound, trait)) {
+                return true;
+            }
+        }
+        if (type instanceof Parameter || type instanceof Associated || type instanceof Named n && n.isTrait()) {
+            return false;
+        }
+        for (Impl impl : impls) {
+            if (impl.trait().definition() != trait.definition()) {
+                continue;
+            }
+            int mark = mark();
+            Map<Parameter, Type> substitution = variables(impl.parameters(), impl.syntax().at());
+            if (unify(substitute(impl.target(), substitution), type) && unify(substitute(impl.trait(), substitution), trait)
+                && missingBound(impl.parameters(), substitution) == null) {
+                return true;
+            }
+            undo(mark);
+        }
+        if (type instanceof Named n && n.isEnum()) {
+            Type underlying = underlying(n.definition());
+            return underlying != null && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().allMatch(Types::worksOnEnums))
+                && fits(underlying, trait);
+        }
+        return type instanceof Union union && !union.members().isEmpty() && union.members().stream().allMatch(m -> fits(m, trait));
+    }
+
+    /** An enum has the functions of its underlying type, unless they change the value or need another one of the same type. */
+    private static boolean worksOnEnums(Function function) {
+        return !function.receiver().mutable() && !function.syntax().returnsPlace()
+            && function.syntax().parameters().stream().noneMatch(p -> p.type().filter(Types::namesSelf).isPresent())
+            && function.syntax().result().filter(Types::namesSelf).isEmpty();
+    }
+
+    private static boolean namesSelf(Ast.Type type) {
+        return switch (type) {
+            case NamedType t -> t.name().equals("Self") || t.arguments().stream().anyMatch(Types::namesSelf);
+            case UnionType t -> t.members().stream().anyMatch(Types::namesSelf);
+            case FunctionType t -> t.parameters().stream().anyMatch(Types::namesSelf) || t.result().filter(Types::namesSelf).isPresent();
+        };
+    }
+
+    /** The first bound that a type argument does not satisfy, as 'Order' and 'Comparable', or null. */
+    List<Type> missingBound(List<Parameter> parameters, Map<Parameter, Type> substitution) {
+        for (Parameter parameter : parameters) {
+            for (Type bound : parameter.bounds) {
+                Type argument = substitution.get(parameter);
+                if (!(resolve(argument) instanceof Variable) && !fits(argument, substitute(bound, substitution))) {
+                    return List.of(argument, substitute(bound, substitution));
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The traits that a type satisfies by its declaration as a parameter, an associated type or a trait. */
+    private List<Named> bounds(Type type) {
+        List<Named> result = new ArrayList<>();
+        switch (type) {
+            case Parameter t -> t.bounds.stream().filter(b -> b instanceof Named).forEach(b -> result.addAll(closure((Named) b)));
+            case Named t when t.isTrait() -> result.addAll(closure(t));
+            case Associated t -> {
+                for (Named trait : bounds(resolve(t.owner()))) {
+                    for (Ast.TraitItem item : ((TraitDeclaration) trait.definition().syntax()).items()) {
+                        if (item instanceof AssociatedType a && a.name().equals(t.name())) {
+                            for (Ast.Type bound : a.bounds()) {
+                                if (convert(bound, trait.definition().names(), scope(trait.definition()), Reporter.SILENT) instanceof Named n) {
+                                    result.addAll(closure(n));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            default -> { }
+        }
+        return result;
+    }
+
+    boolean isEquatable(Type type) {
+        return isEquatable(resolve(type), new HashSet<>());
+    }
+
+    private boolean isEquatable(Type type, Set<Definition> seen) {
+        return switch (type) {
+            case Type.Function t -> false;
+            case Union t -> t.members().stream().allMatch(m -> isEquatable(resolve(m), seen));
+            case Named t when t.isRecord() -> t.definition().isFromLibrary("skl", "Ref") || !seen.add(t.definition())
+                || (t.definition().isFromLibrary("skl.memory", "Buffer") ? t.arguments().stream() : fields(t).stream().map(Field::type))
+                    .allMatch(f -> isEquatable(resolve(f), seen));
+            case Named t when t.isEnum() -> underlying(t.definition()) == null || isEquatable(resolve(underlying(t.definition())), seen);
+            case Named t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
+            case Parameter t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
+            case Associated t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
+            default -> true;
+        };
+    }
+
+    // After a dot
+
+    /** The function that a value of the type offers under the name, or null. */
+    Method method(Type receiver, String name, Position at) {
+        Type type = resolve(receiver);
+        for (Function function : methods.getOrDefault(name, List.of())) {
+            int mark = mark();
+            Map<Parameter, Type> substitution = variables(function.typeParameters(), at);
+            if (fits(type, substitute(function.receiver().type(), substitution))) {
+                return new Method(function, substitution);
+            }
+            undo(mark);
+        }
+        for (Named bound : bounds(type)) {
+            if (functions(bound.definition()).containsKey(name)) {
+                return ofTrait(bound, name, type, at);
+            }
+        }
+        for (Impl impl : impls) {
+            if (!functions(impl.trait().definition()).containsKey(name)) {
+                continue;
+            }
+            int mark = mark();
+            Map<Parameter, Type> substitution = variables(impl.parameters(), at);
+            if (unify(substitute(impl.target(), substitution), type) && missingBound(impl.parameters(), substitution) == null) {
+                return ofTrait((Named) substitute(impl.trait(), substitution), name, type, at);
+            }
+            undo(mark);
+        }
+        if (type instanceof Named n && n.isEnum() && underlying(n.definition()) != null) {
+            Method method = method(underlying(n.definition()), name, at);
+            return method != null && worksOnEnums(method.function()) ? method : null;
+        }
+        if (type instanceof Union union && !union.members().isEmpty()) {
+            Method first = null;
+            for (Type member : union.members()) {
+                Method method = method(member, name, at);
+                if (method == null || first != null && method.function() != first.function()) {
+                    return null;
+                }
+                first = first == null ? method : first;
+            }
+            return first;
+        }
+        return null;
+    }
+
+    private Method ofTrait(Named trait, String name, Type self, Position at) {
+        Function function = functions(trait.definition()).get(name);
+        Map<Parameter, Type> substitution = new LinkedHashMap<>(arguments(trait));
+        substitution.put(trait.definition().self, self);
+        substitution.putAll(variables(function.typeParameters(), at));
+        return new Method(function, substitution);
+    }
+
+    /** What a 'for' loop over the type yields, or null. */
+    Type itemOf(Type type, Position at) {
+        for (String trait : List.of("Iterable", "InputIterator")) {
+            Definition definition = library("skl.iteration", trait);
+            Map<Parameter, Type> substitution = variables(definition.parameters, at);
+            Named wanted = new Named(definition, List.copyOf(substitution.values()));
+            if (fits(type, wanted)) {
+                return resolve(wanted.arguments().getFirst());
+            }
+        }
+        return null;
+    }
+
+    /** What stands between '[' and ']' for a collection of this type, or null. */
+    Type elementOf(Type type, Position at) {
+        Definition definition = library("skl.collections", "FromItems");
+        Named wanted = new Named(definition, List.of(new Variable("T", at)));
+        return fits(type, wanted) ? resolve(wanted.arguments().getFirst()) : null;
+    }
+}

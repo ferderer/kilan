@@ -4,9 +4,9 @@ import dev.kilan.syntax.Ast;
 import java.util.List;
 
 /** @param name path from the root directory, such as policy/creation/validation.kl */
-record SourceFile(String name, Ast.File syntax) {
+public record SourceFile(String name, Ast.File syntax) {
 
-    List<String> directory() {
+    public List<String> directory() {
         return directoryOf(name);
     }
 

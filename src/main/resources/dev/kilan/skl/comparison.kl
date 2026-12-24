@@ -1,3 +1,5 @@
+import skl.text { to_utf8 }
+
 // Satisfied by every type that contains no function. Only opaque records implement it themselves.
 pub trait Equatable {
     fn equals(self, other: Self) -> Bool
@@ -8,3 +10,32 @@ pub trait Comparable {
 }
 
 pub enum Ordering { Less, Equal, Greater }
+
+impl Comparable for Int {
+    fn compare(self, other: Self) -> Ordering {
+        if self == other { return Equal }
+        return self < other ? Less : Greater
+    }
+}
+
+impl Comparable for Decimal {
+    fn compare(self, other: Self) -> Ordering {
+        if self == other { return Equal }
+        return self < other ? Less : Greater
+    }
+}
+
+// By the numbers of the characters, not by the rules of a language.
+impl Comparable for String {
+    fn compare(self, other: Self) -> Ordering {
+        const first = to_utf8(self)
+        const second = to_utf8(other)
+        var index = 0
+        while index < first.length() && index < second.length() {
+            const order = first[index].compare(second[index])
+            if order != Equal { return order }
+            index = index + 1
+        }
+        return first.length().compare(second.length())
+    }
+}
