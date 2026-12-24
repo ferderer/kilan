@@ -19,6 +19,5 @@ pub trait RandomAccess<T>: Bidirectional<T> {
 }
 
 pub trait Writable<T>: Forward<T> {
-    fn set(mut self, position: Position, value: T)
-    fn swap(mut self, a: Position, b: Position)
+    fn place(var self, position: Position) -> var T
 }

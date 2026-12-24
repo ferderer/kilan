@@ -76,8 +76,10 @@ class ProgramTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
-        "a = 2~ 6:5: 'a' cannot be changed (declare it with 'var', or a parameter with 'mut')",
-        "p.x = 2~ 6:5: 'p' cannot be changed (declare it with 'var', or a parameter with 'mut')",
+        "a = 2~ 6:5: 'a' cannot be changed (declare it with 'var')",
+        "p.x = 2~",
+        "p.all[missing] = 2~ 6:11: unknown name 'missing'",
+        "missing[0] = 2~ 6:5: unknown name 'missing'",
         "b = 2~",
         "limit = 2~ 6:5: 'limit' cannot be changed (only variables declared with 'var' can)",
         "const a = 2~ 6:5: 'a' is already declared here (choose another name)",
@@ -318,5 +320,28 @@ class ProgramTest {
         assertEquals("", check(Map.of("a.kl", source + "}")));
         assertEquals("a.kl:7:11: unknown name 'b'", check(Map.of("a.kl", source + "    print(b)\n}")));
         assertEquals("a.kl:1:21: unknown type 'Missing'", check(Map.of("a.kl", "fn fff() { with (a: Missing) {} }")));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "fn f(var self: A, i: Int) -> var Int { return self.all[i] }~",
+        "fn f(var self: A) -> var Int { return self.first().rest[0] }~",
+        "fn f(var self: A) { self = A([]) }~",
+        "fn f(self: A) { self = A([]) }~ 2:17: 'self' cannot be changed (write 'var self' in the signature)",
+        "fn f(self: A) -> var Int { return self.all[0] }~ 2:1: only a function with 'var self' can return a place (without 'var' after '->' the result is a value)",
+        "fn f(var self: A) -> var Int { return 1 }~ 2:32: the result must be a place that starts at 'self' (such as 'return self.items[position]')",
+        "fn f(var self: A, b: B) -> var Int { return b.all[0] }~ 2:38: the result must be a place that starts at 'self' (such as 'return self.items[position]')",
+        "impl Value for A {}~ 2:1: 'Value' cannot be implemented (every type without 'Ref' and without a resource satisfies it)",
+        "impl Equatable for A { | fn equals(self, other: Self) -> Bool { return true } | }~ 2:1: only an opaque record can define its own '==' (all other types are compared by their content)",
+        "impl Equatable for B { | fn equals(self, other: Self) -> Bool { return true } | }~",
+        "impl Resource for A { | fn cleanup(self) {} | }~",
+        "fn f(a: Ref<A>) { a.all[0] = snapshot(a).all[1] }~",
+        "const a = Ref(1)~ 2:11: this value is not constant (a module and the predefined fields of an enum are not computed at run time)",
+        "record C { a: Ref<Int> = Ref(1) }~ 2:26: this value is not constant (a module and the predefined fields of an enum are not computed at run time)",
+    })
+    void checksChanges(String declaration, String expected) {
+        assertEquals(expected == null ? "" : "a.kl:" + expected, check(Map.of("a.kl",
+            "import skl { Equatable, Ref, Resource, Value, snapshot }\n" + declaration.replace(" | ", "\n")
+                + "\nrecord A { all: B }\npub opaque record B { all: Int }")));
     }
 }

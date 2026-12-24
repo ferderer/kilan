@@ -1,4 +1,7 @@
-pub trait Equatable {}
+// Satisfied by every type that contains no function. Only opaque records implement it themselves.
+pub trait Equatable {
+    fn equals(self, other: Self) -> Bool
+}
 
 pub trait Comparable {
     fn compare(self, other: Self) -> Ordering

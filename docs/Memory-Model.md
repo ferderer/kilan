@@ -1,6 +1,6 @@
 # Kilan Memory Model
 
-**Working draft · 2026-12-24 · model decided, not yet part of `Kilan-Core.md` or the prototype**
+**Working draft · 2026-12-24 · model decided and part of `Kilan-Core.md`; the prototype checks its syntax and names, not yet its types**
 
 Kilan has values, one reference type, one marker for functions that change something, and one rule for files and connections:
 
@@ -85,6 +85,7 @@ fn print_neighbours(city: Ref<City>) {
 - The content can be changed even if the variable is `const`. `const` protects the reference, not the object behind it.
 - `==` between two `Ref` values asks whether they are the same object. `snapshot(city)` returns the content as a value, which `==` compares by content.
 - A `Ref` always refers to an existing object. It keeps the object alive.
+- A `Ref` is not constant. It can stand neither in a constant of a module nor in the default value of a field, because everyone would share its object.
 - **Candidate:** a `Ref<City>` does not fit where a `City` is expected; `snapshot` makes the copy visible. `replace(city, value)` exchanges the whole content, for example of a `Ref<Int>`.
 
 `City` remains an ordinary record. Sharing is visible at every place where it happens, in fields as well as in signatures.
@@ -383,7 +384,7 @@ These are intended properties, not proven ones.
 
 ## 6. Consequences for `Kilan-Core.md`
 
-To be applied in a next step:
+Applied on 2026-12-24:
 
 - `var self` replaces `mut self`; `mut` parameters and the keyword `mut` disappear, also in `using`.
 - `Ref<T>`, `snapshot` and `replace` become part of the SKL. The compiler must know `Ref`, because the dot goes through it.
