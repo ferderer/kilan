@@ -234,24 +234,24 @@ public final class Parser {
         if (at("self")) {
             throw error("'self' cannot stand in 'using'", "");
         }
+        if (at("var")) {
+            throw error("a service cannot be 'var'", "it keeps its state behind a 'Ref'");
+        }
         return parameter();
     }
 
     private Parameter parameter() {
         Position at = here();
         if (at(TokenType.NAME) && current().text().equals("mut") && !tokens.get(index + 1).is(":")) {
-            throw error("'mut' does not exist in Kilan", "a function that changes its object takes 'var self'");
+            throw error("'mut' does not exist in Kilan", "write 'var' before a parameter that the function changes");
         }
         boolean mutable = accept("var");
         if (accept("self")) {
             return new Parameter(at, mutable, "self", accept(":") ? Optional.of(type()) : Optional.empty());
         }
-        if (mutable) {
-            throw error("only 'self' can be changed by a function", "return the new value, or take a 'Ref'");
-        }
         String name = name();
         expect(":");
-        return new Parameter(at, false, name, Optional.of(type()));
+        return new Parameter(at, mutable, name, Optional.of(type()));
     }
 
     private List<TypeParameter> typeParameters() {
@@ -401,7 +401,7 @@ public final class Parser {
 
     private static void requirePlace(Expression target) {
         if (target.root().isEmpty()) {
-            throw new SyntaxError(new Diagnostic(target.at(), "only variables, their fields and elements can be assigned", ""));
+            throw new SyntaxError(new Diagnostic(target.at(), "only variables, their fields and elements can be changed", ""));
         }
     }
 
@@ -505,11 +505,21 @@ public final class Parser {
             } else if (at("(") || atTypeArguments()) {
                 List<Type> typeArguments = typeArguments();
                 expect("(");
-                expression = new Call(at, expression, typeArguments, list(")", this::expression), using(this::provision));
+                expression = new Call(at, expression, typeArguments, list(")", this::argument), using(this::provision));
             } else {
                 return expression;
             }
         }
+    }
+
+    private Expression argument() {
+        Position at = here();
+        if (!accept("var")) {
+            return expression();
+        }
+        Expression place = expression();
+        requirePlace(place);
+        return new Changed(at, place);
     }
 
     private Expression primary() {

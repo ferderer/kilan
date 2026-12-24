@@ -92,6 +92,7 @@ final class Resolver {
                 } else if (type.get() instanceof NamedType t && !receivers.add(t.name() + "." + name)) {
                     error(f.at(), "'" + t.name() + "' already has a function '" + name + "'", "");
                 } else if (type.get() instanceof NamedType t) {
+                    checkReceiver(f, t);
                     siblings(file).stream().filter(s -> hasFunction(s, name, t.name())).findFirst().ifPresent(s ->
                         error(f.at(), "'" + t.name() + "' already has a function '" + name + "'", "see '" + s.name() + "'"));
                 }
@@ -108,6 +109,22 @@ final class Resolver {
                 continue;
             }
             bring(file, declaration);
+        }
+    }
+
+    /** A function with 'self' belongs to one type and stands in its module, so that it is found after a dot. */
+    private void checkReceiver(FunctionDeclaration function, NamedType type) {
+        String name = function.signature().name();
+        String hint = "write a function without 'self'";
+        if (function.signature().typeParameters().stream().anyMatch(p -> p.name().equals(type.name()))) {
+            error(function.at(), "'self' cannot be of the type parameter '" + type.name() + "'", hint);
+            return;
+        }
+        Symbol symbol = lookup(file, type.name());
+        if (symbol != null && !symbol.file().directory().equals(module.path())) {
+            error(function.at(), "'" + name + "' must be in the module '" + Module.name(symbol.file().directory()) + "' of '" + type.name() + "'", hint);
+        } else if (symbol == null && BASIC_TYPES.contains(type.name()) && !Program.isLibrary(module)) {
+            error(function.at(), "'" + name + "' cannot be added to the built-in type '" + type.name() + "'", hint);
         }
     }
 
@@ -608,6 +625,7 @@ final class Resolver {
                     expression(e.target());
                 }
             }
+            case Changed e -> expression(e.place());        // whether it can be changed depends on types, as in an assignment
             case Index e -> {
                 expression(e.target());
                 expression(e.index());
@@ -616,6 +634,7 @@ final class Resolver {
                 expression(e.target());
                 e.typeArguments().forEach(this::type);
                 e.arguments().forEach(this::expression);
+                checkOverlap(e.arguments().stream().filter(a -> a instanceof Changed).map(a -> ((Changed) a).place()).toList());
                 e.using().forEach(p -> expression(p.value()));
             }
             case Unary e -> expression(e.operand());
@@ -648,6 +667,53 @@ final class Resolver {
                 e.arms().forEach(this::arm);
             }
         }
+    }
+
+    /** Two places that one call changes must not overlap. */
+    private void checkOverlap(List<Expression> places) {
+        for (int i = 1; i < places.size(); i++) {
+            for (int j = 0; j < i; j++) {
+                if (overlap(steps(places.get(i)), steps(places.get(j)))) {
+                    error(places.get(i).at(), "this call changes the same place twice", "pass different variables or fields");
+                    return;
+                }
+            }
+        }
+    }
+
+    /** Places are separate if they start at different variables or differ in a field. Two indexes may be equal. */
+    private static boolean overlap(List<String> a, List<String> b) {
+        for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
+            if (a.get(i).equals("()") || b.get(i).equals("()")) {
+                return true;
+            }
+            if (!a.get(i).equals(b.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The names of the variable and its fields; '[]' stands for any element, '()' for any place that a function returns. */
+    private static List<String> steps(Expression place) {
+        List<String> steps = new ArrayList<>();
+        switch (place) {
+            case Name e -> steps.add(e.name());
+            case Member e -> {
+                steps.addAll(steps(e.target()));
+                steps.add(e.name());
+            }
+            case Index e -> {
+                steps.addAll(steps(e.target()));
+                steps.add("[]");
+            }
+            case Call e when e.target() instanceof Member function -> {
+                steps.addAll(steps(function.target()));
+                steps.add("()");
+            }
+            default -> { }
+        }
+        return steps;
     }
 
     private void name(Name name) {

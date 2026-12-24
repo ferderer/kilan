@@ -315,9 +315,8 @@ pub fn total(self: Order) -> Int {
 - **Candidate:** a local name must differ from the other local names in scope. It may hide a name of the module.
 - There is no overloading: a name denotes one function per file, together with the `pub` functions of the directory, or one per type if the function has `self`.
 - A function with `self` is called only as `order.total()`, all others only as `rename(customer, "Bob")`.
-- **Candidate:** outside of `trait` and `impl`, `self` states its type and the function must be in the module that declares that type.
-- Parameters are read-only.
-- **Candidate:** a function whose `self` has a type parameter as its type, as in `reverse` (§8.3), must be in the module that declares one of its bounds.
+- Outside of `trait` and `impl`, `self` states its type, and the function must be in the module that declares that type. The type cannot be a type parameter. Everything that is not part of a type, such as an algorithm for many collections, is a function without `self`, which any module can declare.
+- Parameters are read-only, unless they are marked with `var` (§6.1).
 
 **Lambdas.** After `=>` stands an expression or a block. In a block, `return` ends the lambda.
 
@@ -330,23 +329,35 @@ const sum = numbers.iterator().fold(0, (a, b) => a + b)
 
 ### 6.1 Functions that change something
 
-`var self` states that a function changes the place before the dot:
+A parameter marked with `var` is a place of the caller (§3.2), which the function can change:
 
 ```kl
 pub fn rename(var self: Customer, name: String) {
     self.name = name
 }
+
+pub fn swap<T>(var a: T, var b: T) {
+    const old = a
+    a = b
+    b = old
+}
 ```
+
+At the call, `var` marks the argument. The place before the dot needs no mark:
 
 ```kl
 var customer = Customer { id: 1, name: "Alice" }
 customer.rename("Bob")
+swap(var first, var second)
 ```
 
-- Only `self` can be marked. Whoever reads a call knows that only what stands before the dot can change, besides objects behind a `Ref`.
+- Whoever reads a call knows what can change: what stands before the dot, what is marked with `var`, and objects behind a `Ref`.
 - The function works in place, without a hidden copy. If it ends with an error, changes made so far remain. A function that needs all or nothing checks first, or works on its own copy and assigns it at the end.
-- The arguments are evaluated before the change begins. In `items.add_all(items)`, the argument keeps the old content.
-- While the function changes an object behind a `Ref`, any other access to this object is an error. The compiler reports it where it can prove it, otherwise it is a defect.
+- The other arguments are evaluated before the change begins. In `items.add_all(items)`, the argument keeps the old content.
+- **The places that one call changes must not overlap,** the one before the dot included. They start at different variables or differ in a field: `swap(var a.first, var a.last)` is valid, `swap(var items[i], var items[j])` is not, because `i` and `j` may be equal.
+- While a function changes an object behind a `Ref`, any other access to this object is an error. The compiler reports it where it can prove it, otherwise it is a defect.
+- If a function expects a `var` of type `T`, a place of type `Ref<T>` stands for the content of the object.
+- A function with a `var` parameter, `self` included, cannot be passed as a callback. A service in `using` cannot be `var`.
 
 `-> var T` states that the result is a place, which the caller can change:
 
@@ -531,20 +542,20 @@ pub fn find<T: Equatable, R: Forward<T>>(items: R, target: T) -> Option<R.Positi
     return None
 }
 
-pub fn swap<T, R: Writable<T>>(var self: R, a: R.Position, b: R.Position) {
-    const old = self[a]
-    self[a] = self[b]
-    self[b] = old
+pub fn swap_elements<T, R: Writable<T>>(var items: R, a: R.Position, b: R.Position) {
+    const old = items[a]
+    items[a] = items[b]
+    items[b] = old
 }
 
-pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var self: R) {
-    var left = self.begin()
-    var right = self.end()
+pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var items: R) {
+    var left = items.begin()
+    var right = items.end()
     while left != right {
-        right = self.before(right)
+        right = items.before(right)
         if left == right { return }
-        self.swap(left, right)
-        left = self.after(left)
+        swap_elements(var items, left, right)
+        left = items.after(left)
     }
 }
 
@@ -564,12 +575,12 @@ pub fn lower_bound<T: Comparable, R: RandomAccess<T>>(items: R, target: T) -> R.
     return first
 }
 
-pub fn sort<T: Comparable, R: RandomAccess<T> & Writable<T>>(var self: R) {
-    self.sort_range(self.begin(), self.end())
+pub fn sort<T: Comparable, R: RandomAccess<T> & Writable<T>>(var items: R) {
+    sort_range(var items, items.begin(), items.end())
 }
 ```
 
-Algorithms that change a collection are called on it: `items.reverse()`.
+They are independent of the collections: any module can add an algorithm for all of them, or a collection for all algorithms.
 
 ### 8.4 Memory
 
@@ -1024,7 +1035,7 @@ bounds      = simple_type { "&" simple_type } ;
 function    = signature block ;
 signature   = "fn" lname [ type_params ] "(" list(param) ")"
               [ "->" [ "var" ] type ] [ "using" "(" list(using_param) ")" ] [ "raises" type ] ;
-param       = [ "var" ] "self" [ ":" type ] | lname ":" type ;
+param       = [ "var" ] ( "self" [ ":" type ] | lname ":" type ) ;
 using_param = lname ":" type ;
 
 type_params = "<" list(type_param) ">" ;
@@ -1063,7 +1074,7 @@ sum         = product { ( "+" | "-" ) product } ;
 product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = { "!" | "-" } postfix ;
 postfix     = primary { "." ( lname | uname ) | "[" expr "]" | call } ;
-call        = [ type_args ] "(" list(expr) ")" [ "using" "(" list(lname "=" expr) ")" ] ;
+call        = [ type_args ] "(" list([ "var" ] expr) ")" [ "using" "(" list(lname "=" expr) ")" ] ;
 primary     = literal | lname | "self" | "(" expr ")" | list_literal
             | uname [ type_args ] [ [ "." uname ] "{" list(init) "}" ] ;
 
@@ -1081,7 +1092,7 @@ Rules the grammar does not express:
 3. After `=>`, a `{` always starts a block.
 4. `using`, `raises` and `|` belong to the nearest function type. Parentheses change this.
 5. An unused variable is written with a leading underscore, or `_` alone.
-6. The left side of an assignment is a place (§3.2): it starts with a variable or `self`.
+6. The left side of an assignment and an argument after `var` are places (§3.2): they start with a variable or `self`.
 
 ## 14. First acceptance cases
 
@@ -1102,7 +1113,7 @@ Rules the grammar does not express:
 | C-13 | `reverse` on a container without `Bidirectional` | Compile error naming the missing trait |
 | C-14 | Use a position after removing elements | Some element or a defect, never foreign memory |
 | C-15 | Implement `Bidirectional` without `Forward` | Compile error |
-| C-16 | Function with `var self` changes it, then raises an error | Caller sees the change |
+| C-16 | Function changes a `var` parameter, then raises an error | Caller sees the change |
 | C-17 | `items.add_all(items)` | Accepted; the argument has the old content |
 | C-18 | `raise` with a value that is not an enum | Compile error |
 | C-19 | `match` on a union without one member | Compile error naming the member |
@@ -1139,7 +1150,10 @@ Rules the grammar does not express:
 | C-50 | Block with two resources ends with an error | Both cleaned up once, the later one first |
 | C-51 | Read an object through a second `Ref` while `var self` changes it | Compile error or defect, never a half-changed object |
 | C-52 | Implement `Value`, or `Equatable` for a record that is not opaque | Compile error |
-| C-53 | `Ref` in a constant of a module or in the default value of a field | Compile error |
+| C-53 | `Ref` in a constant outside of functions or in the default value of a field | Compile error |
+| C-54 | `swap(var a, var a)` or `swap(var items[i], var items[j])` | Compile error; `swap(var a.first, var a.last)` is accepted |
+| C-55 | `reverse(items)` without `var`, or `find(var items, x)` with it | Compile error with the correct form |
+| C-56 | Function with `self` for a type of another module | Compile error naming that module |
 
 ## 15. Open points
 
@@ -1149,5 +1163,4 @@ Rules the grammar does not express:
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
 5. Listing all variants of an enum, for example to find a status by its code
 6. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
-7. Functions that change a type of another module. A program can declare neither `items.shuffle()` nor another algorithm in place for a `Vector` (§6).
-8. Failures inside of `cleanup` (§12.5)
+7. Failures inside of `cleanup` (§12.5)

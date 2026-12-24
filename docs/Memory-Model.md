@@ -8,7 +8,7 @@ Kilan has values, one reference type, one marker for functions that change somet
 |---|---|
 | Values | The normal case. Assigning one behaves like copying it |
 | `Ref<T>` | Several places know the same object and see its changes |
-| `var self` | A function changes the variable before the dot |
+| `var` parameters | A function changes a variable of its caller: the one before the dot, or an argument marked with `var` |
 | Scope rule | Files and connections end with their scope, and nothing that uses them can leave it |
 
 A program states no lifetimes and no owners. Section 2 defines the model, section 3 its implementation. Sections 4 to 6 give the reasons: the alternatives, the errors to prevent, and what remains of them.
@@ -20,7 +20,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed). Se
 - Changing one variable never changes another, unless a `Ref` says so.
 - There is no null.
 - Hidden copies contradict the goal of minimal processing.
-- Signatures show what a function does: its errors with `raises`, its access with `using`, and its changes with `var self` and `Ref`.
+- Signatures show what a function does: its errors with `raises`, its access with `using`, and its changes with `var` and `Ref`.
 - The first implementation runs on the JVM, a later one natively. Both must behave alike.
 
 ## 2. The model
@@ -100,22 +100,26 @@ impl PolicyRepo for InMemoryPolicyRepo {
 }
 ```
 
-### 2.3 Changing functions: `var self`
+### 2.3 Changing functions: `var` parameters
 
-`var self` states that a function changes the variable before the dot. It replaces `mut`.
+A parameter marked with `var` is a place of the caller, which the function can change. At the call, the argument is marked as well; the place before the dot needs no mark.
 
 ```kl
 pub fn add<T>(var self: Vector<T>, value: T) { ... }
+pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var items: R) { ... }
 
 var names = ["Alice"]
 names.add("Bob")
+reverse(var names)
 ```
 
-- Only `self` can be marked. All other parameters are read-only.
+- All other parameters are read-only.
+- Functions with `self` belong to a type and stand in its module. Algorithms are functions without `self`, independent of the collections, and can be declared anywhere.
+- **The places that one call changes must not overlap.** They start at different variables or differ in a field. `swap(var a, var a)` is a compile error.
 - The function works in place, without a hidden copy. If it ends with an error, changes made so far remain.
 - It can be called on a `var` and on anything behind a `Ref`. `fn rename(var self: City, name: String)` is therefore written once and serves both.
 - Other arguments are values. In `items.add_all(items)`, the argument keeps the old content.
-- **While a function changes an object behind a `Ref` through `var self`, any other access to this object is an error.** The compiler reports it where it can prove it; otherwise it is a defect at run time. Nobody sees a half-changed object.
+- **While a function changes an object behind a `Ref` through a `var` parameter, any other access to this object is an error.** The compiler reports it where it can prove it; otherwise it is a defect at run time. Nobody sees a half-changed object.
 
 ```kl
 fn merge(var self: City, other: Ref<City>) {
@@ -125,15 +129,7 @@ fn merge(var self: City, other: Ref<City>) {
 wien.merge(wien)        // error: wien is read while it is being changed
 ```
 
-`Ref` and `var self` do different things. A `Ref` can be kept, `var self` ends with the call.
-
-Algorithms that change a collection become functions of it: `items.reverse()`. Their `self` is a type parameter with bounds:
-
-```kl
-pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var self: R) { ... }
-```
-
-**Candidate:** the module that declares one of the bounds may declare such a function.
+`Ref` and `var` parameters do different things. A `Ref` can be kept, a `var` parameter ends with the call.
 
 ### 2.4 Places
 
@@ -161,7 +157,7 @@ impl<T> Writable<T> for Vector<T> {
 ```
 
 - `-> var T` states that the result is a place. The function must return a place that starts at `self`.
-- The caller can only use the place at once: assign to it, continue the path, or call a function with `var self`. It cannot be kept in a variable or a field.
+- The caller can only use the place at once: assign to it, continue the path, or pass it as a `var` parameter. It cannot be kept in a variable or a field.
 - The collection decides what it offers. A `Map` returns the place of a value but not of a key, a sorted collection none at all.
 - `Writable` needs only this one function. `items[a] = x` replaces `set`, and `swap` becomes a function of the SKL.
 - `Buffer` provides its places itself.
@@ -254,7 +250,7 @@ A task belongs to a scope, so outer resources live long enough. State that runni
 The compiler does not enforce style. The language guide for agents should state:
 
 1. Prefer `const`. Use `var` only for a value that is built up step by step.
-2. Prefer returning a new value over `var self`. It belongs in collections, iterators and similar building blocks, rarely in application code.
+2. Prefer returning a new value over a `var` parameter. It belongs in collections, iterators and similar building blocks, rarely in application code.
 3. Use `Ref` only if several places must see the same changes, not to avoid copies. The implementation avoids them.
 
 ## 3. Implementation
@@ -295,7 +291,7 @@ Before a change, the implementation makes every shared buffer along the path its
 
 ### 3.5 Overlapping access
 
-Each object behind a `Ref` has a mark that is set while a `var self` function changes it. An access through a `Ref` checks the mark. The check is omitted if the running function cannot reach an object of that type. In `city.roads.add(b)`, `add` knows only the `Vector`, so nothing has to be checked.
+Each object behind a `Ref` has a mark that is set while a function changes it through a `var` parameter. An access through a `Ref` checks the mark. The check is omitted if the running function cannot reach an object of that type. In `city.roads.add(b)`, `add` knows only the `Vector`, so nothing has to be checked.
 
 ## 4. The alternatives
 
@@ -328,15 +324,16 @@ Without one, a graph is a collection of nodes that name each other by index. Thi
 
 It is written `Ref<City>` and not `&City`, because `&` stands for borrowed access in Rust and C++, which does not keep an object alive.
 
-### 4.2 Why `var self`
+### 4.2 Why `var` parameters
 
 | Variant | Example | Result |
 |---|---|---|
-| Any parameter can be marked | `fn sort(mut items: R)` | Needs a rule against conflicts between two changing parameters |
+| Marked only in the signature | `sort(items)` | The call conceals the change |
 | Purely functional | `items = items.add(x)` | No marker and no half-finished changes, but hidden copies; `pop` and `next` must return two results |
 | Only with `Ref` | `fn add(self: Ref<Vector<T>>, ...)` | Every growing list would have to be a `Ref`, and copies of an order would share their lines |
 | Inferred by the compiler | `fn add(self: Vector<T>, ...)` | The signature conceals the change; impossible for traits and foreign functions |
-| **Only the object before the dot** | `fn add(var self: Vector<T>, ...)` | One changing access per call, visible in the signature |
+| Only the object before the dot | `items.sort()` | One changing access per call, but algorithms would have to belong to the collections, and no other module could add one |
+| **Marked in the signature and at the call** | `sort(var items)`, `items.add(x)` | Visible in both places; algorithms stay independent. Needs the rule against overlapping places |
 
 The hidden copies of the functional form can be counted. The table shows the elements copied by 1,000 calls of `add` in a small simulation of the reference counts, without the growth of the buffer:
 
@@ -386,7 +383,7 @@ These are intended properties, not proven ones.
 
 Applied on 2026-12-24:
 
-- `var self` replaces `mut self`; `mut` parameters and the keyword `mut` disappear, also in `using`.
+- `var` replaces `mut` before parameters and marks the argument at the call. The keyword `mut` disappears, and a service in `using` cannot be `var`.
 - `Ref<T>`, `snapshot` and `replace` become part of the SKL. The compiler must know `Ref`, because the dot goes through it.
 - `a[i]` and results of the form `-> var T` become part of the core. `Writable` contains only `place`; `set` disappears from it and `swap` becomes a function of the SKL.
 - `Equatable` receives a function that opaque records can implement. This settles the open point about their `==`.
