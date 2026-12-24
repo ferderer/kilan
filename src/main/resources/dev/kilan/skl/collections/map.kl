@@ -1,3 +1,55 @@
-// Contents follow with the interpreter.
-pub opaque record Map<K, V>
-pub opaque record Set<T>
+import skl { Equatable, Option }
+import skl.iteration { InputIterator }
+
+// Both search from the start for now. Hashing follows with the interpreter.
+pub opaque record Map<K, V> { entries: Vector<Entry<K, V>> }
+
+pub fn size<K, V>(self: Map<K, V>) -> Int { return self.entries.size() }
+
+pub fn get<K: Equatable, V>(self: Map<K, V>, key: K) -> Option<V> {
+    for entry in self.entries {
+        if entry.key == key { return Some(entry.value) }
+    }
+    return None
+}
+
+pub fn put<K: Equatable, V>(var self: Map<K, V>, key: K, value: V) {
+    for index in 0..self.entries.size() {
+        if self.entries[index].key == key {
+            self.entries[index].value = value
+            return
+        }
+    }
+    self.entries.add(Entry { key: key, value: value })
+}
+
+impl<K: Equatable, V> FromItems<Entry<K, V>> for Map<K, V> {
+    fn from_items<E>(items: InputIterator<Entry<K, V>, E>) -> Self raises E {
+        var result: Map<K, V> = Map([])
+        for item in items { result.put(item.key, item.value) }
+        return result
+    }
+}
+
+pub opaque record Set<T> { items: Vector<T> }
+
+pub fn size<T>(self: Set<T>) -> Int { return self.items.size() }
+
+pub fn contains<T: Equatable>(self: Set<T>, value: T) -> Bool {
+    for item in self.items {
+        if item == value { return true }
+    }
+    return false
+}
+
+pub fn add<T: Equatable>(var self: Set<T>, value: T) {
+    if !self.contains(value) { self.items.add(value) }
+}
+
+impl<T: Equatable> FromItems<T> for Set<T> {
+    fn from_items<E>(items: InputIterator<T, E>) -> Self raises E {
+        var result: Set<T> = Set([])
+        for item in items { result.add(item) }
+        return result
+    }
+}

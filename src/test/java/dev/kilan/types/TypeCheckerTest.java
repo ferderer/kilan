@@ -1,0 +1,207 @@
+package dev.kilan.types;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import dev.kilan.names.Program;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class TypeCheckerTest {
+
+    private static final String IMPORTS = """
+        import skl { Comparable, Equatable, Option, Ordering, Ref, Result, capture, print, snapshot }
+        import skl.algorithms { find, reverse, swap }
+        import skl.collections { Map, Set, Vector }
+        """;
+
+    private static final String DECLARATIONS = """
+
+        record Customer { id: Int, name: String, is_active: Bool = true }
+        record Circle { radius: Int }
+        record Square { side: Int }
+        record Point
+        type Shape = Circle | Square
+        enum Status { Draft, Sent, Cancelled }
+        enum Code: Int { Fine(200), Missing(404) }
+        record Info { code: Code, text: String, id: Int = 0 }
+        enum Failure: Info { NotFound(Missing), Broken(Fine) }
+        """;
+
+    private static String check(String source) {
+        long offset = IMPORTS.lines().count();
+        return Program.check(Map.of("a.kl", IMPORTS + source.replace(" | ", "\n") + DECLARATIONS)).stream()
+            .map(p -> (p.diagnostic().at().line() - offset) + ":" + p.diagnostic().at().column() + ": " + p.diagnostic().message()
+                + (p.diagnostic().hint().isEmpty() ? "" : " (" + p.diagnostic().hint() + ")"))
+            .collect(Collectors.joining(" | "));
+    }
+
+    private static String inFunction(String statements) {
+        return check("fn f(n: Int, s: String, o: Option<Int>, c: Customer, r: Ref<Customer>, shape: Shape, status: Status, code: Code) { | "
+            + statements + " | }").replaceAll("(?<=^|\\| )\\d+:\\d+: ", "");
+    }
+
+    @Test
+    void acceptsAProgram() throws IOException {
+        assertEquals(List.of(), Program.check(Map.of("a.kl", Files.readString(Path.of("src/test/resources/types.kl")))));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "const x: Option<Int> = Some(1)",
+        "const x: Option<Option<Int>> = Some(None) | print(\"{x == None}\")",
+        "const x: Map<String, Vector<Int>> = [\"a\": [1, 2], \"b\": []]",
+        "const x = Some([1, 2]).or([]) | print(\"{x[0]}\")",
+        "r.name = \"B\"",
+        "var items = [c] | items[0].name = \"B\"",
+        "var a = [r] | a.add(Ref(c)) | a[0].name = \"B\"",
+        "var p = c | swap(var p.id, var r.id)",
+        "const x = capture(() => n + 1) | match x { Ok(v) => print(\"{v}\") | Err(_) => {} }",
+        "const x: Failure = NotFound { text: s } | print(x.text)",
+        "const x: Option<Shape> = Some(Circle(1))",
+        "const x: Vector<Shape> = [Circle(1), Square(2)]",
+        "print(\"{code.value + 1}\")",
+        "for i in 1..n { print(\"{i}\") }",
+        "const x: Int|String = n > 1 ? n : s",
+        "const x = Point | print(\"{x == Point}\")",
+    })
+    void accepts(String statements) {
+        assertEquals("", inFunction(statements));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "const x: Int = s~ expected 'Int', found 'String'",
+        "const x: Int = o~ expected 'Int', found 'Option<Int>' (the value can be missing; use 'match' or 'or')",
+        "const x: Int = code~ expected 'Int', found 'Code' ('.value' is the value below the enum)",
+        "const x: Vector<Circle> = [] | const y: Vector<Shape> = x~ expected 'Vector<Shape>', found 'Vector<Circle>'",
+        "const x: Customer = r~ expected 'Customer', found 'Ref<Customer>' ('snapshot' returns the content)",
+        "const x: Decimal = 1~ expected 'Decimal', found 'Int' (a 'Decimal' is written with a point, as in '1.0')",
+        "print(n)~ expected 'String', found 'Int' (write \"{value}\")",
+        "const x = n + 1.0~ '+' does not work with 'Int' and 'Decimal' (both must be 'Int' or both 'Decimal')",
+        "const x = s + s~ '+' does not work with 'String' and 'String' (join texts as in \"{first}{second}\")",
+        "const x = n == s~ 'Int' and 'String' are never equal",
+        "const x = !n~ expected 'Bool', found 'Int'",
+        "if n { }~ expected 'Bool', found 'Int'",
+        "const x = n > 1 ? n : s~ this value is 'String', the one before 'Int' (state the type that is wanted, as in 'const value: Int | String = ...')",
+        "const x = []~ the type of this empty collection is not known (state it, as in 'const names: Vector<String> = []')",
+        "const x = Ref([])~ the type of this empty collection is not known (state it, as in 'const names: Vector<String> = []')",
+        "const x: Map<Int, Int> = [1]~ 'Map<Int, Int>' needs a key for every value (write 'key: value')",
+        "for i in n { }~ 'for' cannot go through 'Int' (it needs an 'Iterable' or an 'InputIterator')",
+        "n == 1~ this value is not used (an assignment is written with '=')",
+        "const x = print(s)~ this call returns nothing",
+        "n.foo()~ 'Int' has no function 'foo'",
+        "const x = c.size~ 'Customer' has no field 'size' (its fields are 'id', 'name' and 'is_active')",
+        "const x = shape.radius~ 'Shape' has no field 'radius' (use 'match' to find out which of its types it is)",
+        "const x = Customer.name~ 'Customer' needs 'id' and 'name' (write 'Customer { id: ..., name: ... }')",
+        "const x = Int.name~ 'Int' is a type, not a value",
+        "return n~ this function returns nothing (state the type of the result with '->')",
+        "while true { } | print(s)~ this statement is never reached",
+        "raise n~ 'Int' is not an enum (errors are values of enums)",
+    })
+    void findsWrongTypes(String statements, String message) {
+        assertEquals(message, inFunction(statements));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "const x = Customer { id: 1 }~ 'Customer' needs 'name' (write 'Customer { id: ..., name: ... }')",
+        "const x = Customer { id: 1, name: s, age: 3 }~ 'Customer' has no field 'age' (its fields are 'id', 'name' and 'is_active')",
+        "const x = Customer(1)~ 'Customer' has 3 fields (name them: 'Customer { id: ..., name: ..., is_active: ... }')",
+        "const x = Circle(s)~ expected 'Int', found 'String'",
+        "const x = NotFound~ 'NotFound' needs 'text' (write 'NotFound { text: ... }')",
+        "const x = NotFound { code: Fine, text: s }~ 'NotFound' predefines 'code' (its fields are 'text' and 'id')",
+        "c.name = s~ 'c' cannot be changed (declare it with 'var')",
+        "var x: Failure = NotFound { text: s } | x.text = s~ 'x' cannot be changed (the fields of an enum are fixed)",
+        "var x = 1 | capture(() => { x = 2 })~ a lambda cannot change 'x' (it works with a copy; return the new value instead)",
+        "var x = [1] | reverse(x)~ 'reverse' changes 'items' (write 'var' before the argument)",
+        "reverse([1])~ 'reverse' changes 'items' (assign the value to a 'var' first)",
+        "var x = [1] | const y = find(var x, 1)~ 'find' does not change 'items' (omit 'var')",
+        "const x = [1] | reverse(var x)~ 'x' cannot be changed (declare it with 'var')",
+        "const x = [1] | x.add(2)~ 'x' cannot be changed (declare it with 'var')",
+        "[1].add(2)~ 'add' changes its object, but this value is not kept (assign it to a 'var' first)",
+        "var x: Set<Int> = [1] | reverse(var x)~ 'Set<Int>' does not implement 'Bidirectional' ('reverse' requires it)",
+        "const x = find([1])~ 'find' needs 2 arguments, found 1 ('fn find(items: R, target: T) -> Option<R.Position>')",
+    })
+    void checksRecordsAndCalls(String statements, String message) {
+        assertEquals(message, inFunction(statements));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "match status { Draft => print(s) | Sent => print(s) }~ 'match' does not cover 'Cancelled' (add an arm for it)",
+        "match shape { Circle(radius) => print(\"{radius}\") }~ 'match' does not cover 'Square' (add an arm for it)",
+        "match n { 1 => print(s) }~ 'match' does not cover all values of 'Int' (add an arm with '_')",
+        "match o { Some(1) => print(s) | None => print(s) }~ 'match' does not cover 'Some(_)' (add an arm for it)",
+        "match n > 1 { true => print(s) }~ 'match' does not cover 'false' (add an arm for it)",
+        "match o { Some(_) => print(s) | None => print(s) | _ => print(s) }~ this arm is never reached (the arms before cover it)",
+        "match shape { Circle(_) => print(s) | other => print(\"{other.side}\") }~ ``",
+        "match shape { Circle(_) => print(s) | other: Square => print(\"{other.side}\") }~ ``",
+        "match shape { Draft => print(s) | _ => print(s) }~ 'Shape' is never 'Draft'",
+        "match shape { Circle => print(s) | Square => print(s) }~ ``",
+        "const x = match n { 1 => { print(s) } | _ => 2 }~ a block has no value (write an expression after '=>', or put the statements into a function)",
+    })
+    void checksPatterns(String statements, String message) {
+        assertEquals(message, inFunction(statements));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "fn f(a: Bool) -> Int { if a { return 1 } }~ 1:1: 'f' can end without 'return' (every path must return a value of type 'Int')",
+        "fn f(a: Bool) -> Int { if a { return 1 } else { return 2 } }~ ``",
+        "fn f() -> Int { while true { } }~ ``",
+        "fn f() -> Int { while true { break } }~ 1:1: 'f' can end without 'return' (every path must return a value of type 'Int')",
+        "fn f() -> Int { return }~ 1:17: 'return' needs a value of type 'Int'",
+        "fn f<T>(a: T, b: T) -> Bool { return a == b }~ 1:38: values of type 'T' cannot be compared (state the bound 'T: Equatable')",
+        "fn f<T: Equatable>(a: T, b: T) -> Bool { return a == b }~ ``",
+        "fn f<T>(a: T) -> T { return 1 }~ 1:29: expected 'T', found 'Int'",
+        "record A { a: A }~ 1:1: 'A' contains itself, so no value of it can be created (use 'Option<A>' or a collection)",
+        "record A { a: Option<A> }~ ``",
+        "type A = A|Int~ 1:1: 'A' contains itself (only a field of a record can contain the union again)",
+        "record A { a: Int = true }~ 1:21: expected 'Int', found 'Bool'",
+        "const a: Int = b | const b = \"x\"~ 1:16: expected 'Int', found 'String'",
+        "enum E: Info { A(Fine), B(Fine, \"b\") }~ 1:25: 'B' predefines 2 fields, 'A' 1 (every variant of an enum predefines the same fields)",
+        "enum E: Int { A(\"a\") }~ 1:17: expected 'Int', found 'String'",
+        "enum E { A(1) }~ 1:10: 'A' has a value, but 'E' has no underlying type (write 'enum E: Int')",
+        "impl Comparable for Circle { }~ 1:1: 'Circle' does not implement all of 'Comparable' (missing: fn compare)",
+        "impl Comparable for Circle { fn compare(self, other: Int) -> Ordering { return Less } }~ "
+            + "1:30: 'compare' differs from its declaration in 'Comparable' (expected 'fn compare(self, other: Circle) -> Ordering')",
+        "impl Status for Circle { }~ 1:6: 'Status' is not a trait",
+        "type A = Comparable|Int~ 1:10: the trait 'Comparable' cannot be part of a union (a value could belong to several members)",
+        "trait A { } | trait B: A { } | impl B for Circle { }~ 3:1: 'Circle' does not implement 'A' ('B' builds on it)",
+        "trait A { } | impl A for Circle { } | impl A for Circle { }~ 3:1: 'A' is already implemented for 'Circle' (see 'a.kl')",
+        "record A { a: Vector<Int, Int> }~ 1:15: 'Vector' needs 1 type argument (such as 'Vector<Int>')",
+        "fn f() raises Circle { }~ 1:15: 'Circle' is not an enum (errors are values of enums)",
+    })
+    void checksDeclarations(String source, String message) {
+        assertEquals(message, check(source));
+    }
+
+    @Test
+    void hidesTheContentOfOpaqueRecords() {
+        String money = "pub opaque record Money { cents: Int }\nfn hidden(self: Money) -> Int { return self.cents }\n";
+        assertEquals("a.kl:2:32: 'Money' is opaque (only its module 'lib' can see its fields)\n"
+            + "a.kl:3:32: 'hidden' is not visible here (mark it 'pub' in 'lib/b.kl')",
+            Program.check(Map.of("lib/b.kl", money, "a.kl",
+                "import lib { Money }\nfn a(m: Money) -> Int { return m.cents }\nfn b(m: Money) -> Int { return m.hidden() }")).stream()
+                .map(Object::toString).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    void createsTheVectorOfTheLibrary() {
+        assertEquals("a.kl:2:19: expected 'Vector', found a collection\na.kl:4:16: expected 'Int', found 'Vector<Int>'", Program.check(Map.of("a.kl",
+            "record Vector\nconst a: Vector = [1]\nconst b = [1, 2]\nconst c: Int = b"))
+            .stream().map(Object::toString).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    void waitsUntilTheNamesAreKnown() {
+        assertEquals("1:15: unknown type 'Unknown'", check("record A { a: Unknown, b: Int = true }"));
+    }
+}

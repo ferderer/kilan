@@ -3,6 +3,13 @@ pub type Option<T> = Some<T> | None
 pub record Some<T> { value: T }
 pub record None
 
+pub fn or<T>(self: Option<T>, other: T) -> T {
+    return match self {
+        Some(value) => value
+        None => other
+    }
+}
+
 pub type Result<T, E> = Ok<T> | Err<E>
 
 pub record Ok<T> { value: T }
