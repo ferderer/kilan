@@ -8,6 +8,6 @@ impl Database for SqlDatabase {
     }
 }
 
-provide fn database() using (system: System) -> Database {
+provide fn database() -> Database using (system: System) {
     return SqlDatabase(system.env("DATABASE_URL").or("jdbc:h2:mem"))
 }

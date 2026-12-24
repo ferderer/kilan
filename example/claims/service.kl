@@ -10,6 +10,6 @@ impl Claims for ClaimService {
     fn count(self) -> Int { return self.repository.all().size() }
 }
 
-provide fn claims() using (repository: ClaimRepository) -> Claims {
+provide fn claims() -> Claims using (repository: ClaimRepository) {
     return ClaimService(repository)
 }

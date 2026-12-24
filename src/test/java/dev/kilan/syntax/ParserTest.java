@@ -145,9 +145,9 @@ class ParserTest {
     @Test
     void readsUsingInSignaturesTypesAndCalls() {
         var function = (FunctionDeclaration) declaration("""
-            provide fn policies(handler: fn(Request) using (User) -> Response)
-                using (db: Database, mut tx: DbTx)
-                -> Policies raises DatabaseError {
+            provide fn policies(handler: fn(Request) -> Response using (User))
+                -> Policies
+                using (db: Database, mut tx: DbTx) raises DatabaseError {
                 return build(1) using (db = target)
             }
             """);
@@ -161,14 +161,17 @@ class ParserTest {
 
     @Test
     void readsProvidedValues() {
-        var with = assertInstanceOf(With.class, statements("with (db = open(), InMemoryRepo {}) { serve() }").getFirst());
-        assertEquals(List.of(Optional.of("db"), Optional.empty()), with.values().stream().map(Provision::name).toList());
-        assertInstanceOf(RecordLiteral.class, with.values().get(1).value());
+        var with = assertInstanceOf(With.class, statements("with (db = open(), InMemoryRepo {}, writer: Writer) { serve() }").getFirst());
+        assertEquals(Optional.of("db"), ((Provision) with.items().getFirst()).name());
+        assertEquals("writer", ((Parameter) with.items().get(2)).name());
+        assertInstanceOf(RecordLiteral.class, ((Provision) with.items().get(1)).value());
     }
 
     @ParameterizedTest
     @CsvSource(delimiter = ';', quoteCharacter = '`', value = {
         "pub provide fn a() -> B { }; 1:5: 'provide' and 'pub' cannot be combined (only the compiler calls these functions)",
+        "fn a() using (b: B) -> C { }; 1:21: the result must come before 'using' (write '-> Policy using (db: Database)')",
+        "fn a(b: fn() using (B) -> C) { }; 1:24: the result must come before 'using' (write '-> Policy using (db: Database)')",
         "var count = 0;               1:1: a module has no variables (use 'const', or pass the value to the functions that need it)",
         "provide const a = 1;         1:9: expected 'fn', found 'const'",
         "enum A<T> { B(T) };          1:7: an enum has no type parameters (for cases with different data use 'type A = B | C' with records)",
