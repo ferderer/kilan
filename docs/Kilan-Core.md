@@ -1,6 +1,6 @@
 # Kilan Core — Minimal Specification
 
-**Working draft · core v0.1 · 2026-12-23**
+**Working draft · core v0.1 · 2026-12-24**
 
 This document defines the smallest useful subset of Kilan: enough to write a parser, a checker and an interpreter. The *Language Design Specification* describes the full design. Where the two differ in syntax, this document applies.
 
@@ -758,8 +758,9 @@ The compiler adds these arguments to the call. It takes them from the enclosing 
 
 - The type decides. A trait is satisfied by any value whose type implements it.
 - If several values have a matching type, the one with the name of the parameter is taken: `using (report_db: Database)` takes `report_db`. The name of a `provide` function is the name of its service.
-- A missing value is a compile-time error, and so are several matching values of which none has the right name. How deeply they are nested makes no difference. A call can also state the value: `write_rows(rows) using (db = target)`.
+- A missing value is a compile-time error, and so are several matching values of which none has the right name. A call can also state the value: `write_rows(rows) using (db = target)`.
 - `using` passes access, not a copy.
+- In a signature, `using` stands after the result and before `raises`: `fn find(id: Int) -> Policy using (db: Database) raises NotFound`.
 
 ### 12.2 Providing for a block: `with`
 
@@ -771,41 +772,87 @@ fn dispatch(request: Request, route: Route) -> Response raises AuthError {
 }
 ```
 
-`with` makes values available to the calls in its block. A name is needed only if the block uses the value itself. Ordinary variables are never provided. The value is cleaned up at the end of the block; a scope such as a request or a transaction is therefore simply a block.
+`with` opens a scope for its block. Everything in its head is available to the calls in the block, exactly as if the function had received it through `using`. A called function sees it only if it declares it. The head has three forms:
+
+| Form | Meaning |
+|---|---|
+| `tx = db.begin()` | A given value, which the block can also use by name |
+| `InMemoryPolicyRepo {}` | A given value only for the calls in the block |
+| `writer: TransactionalWriter` | A service that the compiler supplies, as in `using`, for use in the block itself |
+
+```kl
+fn create(draft: PolicyDraft) using (db: Database, repo: PolicyRepo) raises DatabaseError {
+    with (tx = db.begin(), writer: TransactionalWriter) {
+        writer.write(draft)
+        tx.commit()
+    }
+}
+```
+
+- A given value belongs to the scope of its block, whatever it was created from. It is cleaned up at the end of the block. A request or a transaction is therefore simply a block.
+- An entry can use those before it.
+- Ordinary variables are never provided.
+- `provide` functions cannot be called here either. The third form asks for a type, not for a function.
+
+**Hiding.** Inside the block, a named value hides outer values of the same type and name. A value without a name hides all outer values of a type it satisfies. A service that is built for the block (§12.3) hides outer values of its type, unless they have the name of another `provide` function. After `with (user = admin)`, no call in the block can therefore receive a repository that was built for the previous user.
 
 **Candidate:** only records and values of a trait can be provided, not numbers, strings, collections or functions. The type of a bare number says nothing about its meaning; `record PageLimit { value: Int }` does.
 
-### 12.3 Building the application: `provide`
+### 12.3 Building services: `provide`
 
-A `provide` function builds a service. Only the compiler calls it.
+A `provide` function states how a service is made from others. Only the compiler calls it.
 
 ```kl
-provide fn database() using (system: System) -> Database raises DatabaseError {
+provide fn database() -> Database using (system: System) raises DatabaseError {
     return open_database(system.env("DATABASE_URL"))
 }
 
-provide fn emitter() using (system: System) -> Emitter {
+provide fn emitter() -> Emitter using (system: System) {
     return LogEmitter(system.output)
 }
 
-provide fn policy_repo() using (db: Database) -> PolicyRepo {
-    return SqlPolicyRepo(db)
+provide fn current_user() -> User using (request: Request) raises AuthError {
+    return authenticate(request)
 }
 
-provide fn policies() using (repo: PolicyRepo, events: Emitter) -> Policies {
+provide fn policy_repo() -> PolicyRepo using (db: Database, user: User) {
+    return SqlPolicyRepo { db: db, tenant: user.tenant }
+}
+
+provide fn policies() -> Policies using (repo: PolicyRepo, events: Emitter) {
     return PolicyService { repo: repo, events: events }
 }
 
-fn main() using (system: System) raises DatabaseError {
-    serve()
+fn main() using (system: System) raises DatabaseError | AuthError {
+    for request in system.requests() {
+        with (request) { serve() }
+    }
 }
 ```
 
 - `provide` is a visibility of its own and cannot be combined with `pub`. Such a function can neither be called nor imported, not even in its own file. It has no ordinary parameters. Several functions can provide the same type under different names.
-- The compiler uses these functions for calls in `main`, in tests and for the `using` of other `provide` functions. In all other functions a missing value remains an error; otherwise they could obtain services without declaring it.
-- It builds only what is needed, dependencies first, and each service once. Errors belong to the call that needs the service. Services are cleaned up in reverse order.
+- The compiler builds only what is needed, dependencies first. Errors belong to the call that needs the service.
 - A cycle is a compile-time error.
-- A value from `with` takes precedence over `provide`. What depends on it is built for that block. A test replaces services this way:
+- A given value takes precedence over a `provide` function of the same type, which is then not called.
+
+**Scopes.** The active scopes form a tree with the application as its root. A function sees the path from its own scope to the root.
+
+> A service belongs to the innermost scope that owns one of its direct or transitive inputs. Without inputs it belongs to the application.
+
+```text
+Application          System -> Database
+└── Request          Request -> User -> PolicyRepo (+ Database)
+    └── Transaction  DbTx -> TransactionalWriter (+ PolicyRepo)
+```
+
+- A scope contains each service once. Two calls in the same request receive the same `PolicyRepo`, two requests receive different ones with the same `Database`.
+- A service is built in the scope it belongs to, even if it is first needed further in.
+- A service never lives longer than its inputs, so it can keep them in fields. The program states no lifetimes; they follow from the inputs.
+- At the end of a scope its contents are cleaned up in reverse order of their creation.
+
+**Where services are built.** Whoever introduces a value can have built what depends on it. `main` introduces `System`, `with` its given values, and the caller of a callback what the type of the callback names (§12.4). `main` and tests are the root and can have everything built. In any other place, a service that depends on no value introduced there must be declared with `using`. In `create` above, `TransactionalWriter` is built because it depends on `tx`; `repo`, its other input, is declared. A signature therefore still shows everything a function has access to.
+
+A test replaces services by giving values. If it provides its own `PolicyRepo`, neither `policy_repo` nor `current_user` is called for it:
 
 ```kl
 with (InMemoryPolicyRepo {}, SilentEmitter {}) {
@@ -813,9 +860,11 @@ with (InMemoryPolicyRepo {}, SilentEmitter {}) {
 }
 ```
 
-- Module boundaries stay intact: whoever requires a `PolicyRepo` must be able to import the type. If `policies` does not export it, no other module can obtain the repository.
+**Candidate:** a value from `using` or `with` can only be used and passed on through `using`. Only `provide` functions and the head of `with` can store it in a field. It can neither be returned nor assigned to a variable; otherwise it could outlive its scope. Lambdas are to be decided with the memory model.
 
-Long-lived services keep their dependencies in fields. `using` in ordinary functions is for what changes with the call, such as the transaction or the user.
+Scopes say nothing about memory. An implementation can give each scope an arena, a garbage collector needs none. Cleaning up means closing connections and rolling back transactions, and happens in either case.
+
+- Module boundaries stay intact: whoever requires a `PolicyRepo` must be able to import the type. If `policies` does not export it, no other module can obtain the repository.
 
 Plug-ins that are known only at run time are not part of this mechanism. They register with an object that the application passes to them, and are looked up as `Option`.
 
@@ -825,11 +874,13 @@ A function that requires services can be passed as a callback. Its services are 
 
 ```kl
 pub trait UserRouter {
-    fn get<E: WebError>(mut self, path: String, handler: fn(Request) using (User) -> Response raises E)
+    fn get<E: WebError>(mut self, path: String, handler: fn(Request) -> Response using (User) raises E)
 }
 ```
 
-**Open:** how long a service may keep access to another one in a field (ownership); services per request built by `provide`; whether a value from `with` can be passed to a `mut` parameter.
+The caller provides the `User` in a `with` block. What depends on it, such as `PolicyRepo`, is built in the scope of that block, although the router does not know the type. All callbacks called in the same block share these services.
+
+**Open:** how a service changes its state, since it is shared and `mut` requires exclusive access; whether `mut` is needed at all. Both are decided with the memory model.
 
 ## 13. Grammar
 
@@ -856,7 +907,7 @@ impl_item   = function | "type" uname "=" type ;
 bounds      = simple_type { "&" simple_type } ;
 function    = signature block ;
 signature   = "fn" lname [ type_params ] "(" list(param) ")"
-              [ "using" "(" list(using_param) ")" ] [ "->" type ] [ "raises" type ] ;
+              [ "->" type ] [ "using" "(" list(using_param) ")" ] [ "raises" type ] ;
 param       = [ "mut" ] ( "self" [ ":" type ] | lname ":" type ) ;
 using_param = [ "mut" ] lname ":" type ;
 
@@ -866,7 +917,7 @@ type        = simple_type { "|" simple_type } ;
 simple_type = uname [ type_args ] [ "." uname ] | function_type | "(" type ")" ;
 type_args   = "<" list(type_arg) ">" ;
 type_arg    = "none" | type ;
-function_type = "fn" "(" list(type) ")" [ "using" "(" list(type) ")" ] [ "->" type ] [ "raises" type ] ;
+function_type = "fn" "(" list(type) ")" [ "->" type ] [ "using" "(" list(type) ")" ] [ "raises" type ] ;
 
 block       = "{" [ statement { NL statement } ] "}" ;
 statement   = binding | assignment | if | while | for | with | exit | expr ;
@@ -875,7 +926,7 @@ assignment  = ( lname | "self" ) { "." lname } "=" expr ;
 if          = "if" head block [ "else" ( if | block ) ] ;
 while       = "while" head block ;
 for         = "for" lname "in" head block ;
-with        = "with" "(" list([ lname "=" ] expr) ")" block ;
+with        = "with" "(" list([ lname "=" ] expr | lname ":" type) ")" block ;
 exit        = "return" [ expr ] | "raise" expr | "break" | "continue" ;
 
 expr        = lambda | match | choice [ catch ] ;
@@ -912,7 +963,7 @@ Rules the grammar does not express:
 1. In a `head`, a `{` after a type name starts the block, not a record literal. Inside brackets this restriction does not apply.
 2. After a function name, `<` starts type arguments if a matching `>` followed by `(` can be read as such. This is unambiguous because comparisons cannot be chained.
 3. After `=>`, a `{` always starts a block.
-4. `raises` and `|` belong to the nearest function type. Parentheses change this.
+4. `using`, `raises` and `|` belong to the nearest function type. Parentheses change this.
 5. An unused variable is written with a leading underscore, or `_` alone.
 
 ## 14. First acceptance cases
@@ -940,7 +991,7 @@ Rules the grammar does not express:
 | C-19 | `match` on a union without one member | Compile error naming the member |
 | C-20 | Register a handler with an error that does not satisfy `WebError` | Compile error naming the error |
 | C-21 | `var` at module level | Compile error |
-| C-22 | Call without a value for `using`, outside of `main` and tests | Compile error naming the type, even if a `provide` function exists |
+| C-22 | Call without a value for `using`, outside of `main` and tests | Compile error naming the type, even if a `provide` function exists, unless it depends on a value introduced there |
 | C-23 | Two matching values for `using`, none with the name of the parameter | Compile error naming both |
 | C-24 | Call or import a `provide` function | Compile error |
 | C-25 | Circular `provide` functions | Compile error showing the circle |
@@ -959,6 +1010,10 @@ Rules the grammar does not express:
 | C-38 | Field of an opaque record with a type that is less visible | Accepted |
 | C-39 | Foreign function without `foreign = true` | Compile error naming the `module.toml` |
 | C-40 | Read an element of a `Buffer` beyond its length | Defect, never an uninitialised value |
+| C-41 | Two calls in one request need `PolicyRepo`, which depends on the user | The same instance; another request gets another one |
+| C-42 | A transaction is the first to need the `PolicyRepo` of the request | Built in the scope of the request, not of the transaction |
+| C-43 | `with (user = admin)` in a function that received a `PolicyRepo` | Calls in the block receive a new repository for `admin` |
+| C-44 | `with (writer: TransactionalWriter)` without a transaction | Compile error naming the missing `DbTx` |
 
 ## 15. Open points
 
@@ -969,3 +1024,4 @@ Rules the grammar does not express:
 5. Listing all variants of an enum, for example to find a status by its code
 6. Own `==` for opaque records (§4.1)
 7. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
+8. Memory model: whether `mut` is needed, how shared services change their state, how values are kept from outliving their scope (§6, §12)

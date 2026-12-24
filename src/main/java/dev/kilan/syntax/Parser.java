@@ -205,7 +205,17 @@ public final class Parser {
         List<TypeParameter> typeParameters = typeParameters();
         expect("(");
         List<Parameter> parameters = list(")", this::parameter);
-        return new Signature(at, name, typeParameters, parameters, using(this::usingParameter), result(), raises());
+        Optional<Type> result = result();
+        return new Signature(at, name, typeParameters, parameters, requirements(this::usingParameter), result, raises());
+    }
+
+    /** The 'using' of a signature. It stands after the result. */
+    private <T> List<T> requirements(Supplier<T> item) {
+        List<T> required = using(item);
+        if (!required.isEmpty() && at("->")) {
+            throw error("the result must come before 'using'", "write '-> Policy using (db: Database)'");
+        }
+        return required;
     }
 
     private <T> List<T> using(Supplier<T> item) {
@@ -260,7 +270,8 @@ public final class Parser {
         if (accept("fn")) {
             expect("(");
             List<Type> parameters = list(")", this::type);
-            return new FunctionType(at, parameters, using(this::type), result(), raises());
+            Optional<Type> result = result();
+            return new FunctionType(at, parameters, requirements(this::type), result, raises());
         }
         if (at(TokenType.NAME)) {
             throw error("expected a type, found " + current().describe(), "type names start with an uppercase letter");
@@ -312,7 +323,7 @@ public final class Parser {
             case "with" -> {
                 next();
                 expect("(");
-                yield new With(at, list(")", () -> provision(false)), block());
+                yield new With(at, list(")", this::withItem), block());
             }
             case "for" -> {
                 next();
@@ -343,11 +354,15 @@ public final class Parser {
         };
     }
 
-    private Provision provision(boolean inCall) {
-        Position at = here();
-        if (!inCall && !(at(TokenType.NAME) && tokens.get(index + 1).is("="))) {
-            return new Provision(at, Optional.empty(), expression());
+    private WithItem withItem() {
+        if (at(TokenType.NAME) && tokens.get(index + 1).is("=")) {
+            return provision();
         }
+        return at(TokenType.NAME) && tokens.get(index + 1).is(":") ? parameter() : new Provision(here(), Optional.empty(), expression());
+    }
+
+    private Provision provision() {
+        Position at = here();
         String name = name();
         expect("=");
         return new Provision(at, Optional.of(name), expression());
@@ -477,7 +492,7 @@ public final class Parser {
             } else if (at("(") || atTypeArguments()) {
                 List<Type> typeArguments = typeArguments();
                 expect("(");
-                expression = new Call(at, expression, typeArguments, list(")", this::expression), using(() -> provision(true)));
+                expression = new Call(at, expression, typeArguments, list(")", this::expression), using(this::provision));
             } else {
                 return expression;
             }

@@ -20,6 +20,6 @@ impl Policies for PolicyService {
     }
 }
 
-provide fn policies() using (repository: PolicyRepository) -> Policies {
+provide fn policies() -> Policies using (repository: PolicyRepository) {
     return PolicyService(repository)
 }

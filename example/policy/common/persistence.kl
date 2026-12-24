@@ -20,6 +20,6 @@ impl PolicyRepository for SqlPolicyRepository {
     }
 }
 
-provide fn policy_repository() using (database: Database) -> PolicyRepository {
+provide fn policy_repository() -> PolicyRepository using (database: Database) {
     return SqlPolicyRepository(database)
 }

@@ -478,9 +478,17 @@ final class Resolver {
             }
             case With s -> {
                 scope.open();
-                for (Provision provision : s.values()) {
-                    expression(provision.value());
-                    provision.name().ifPresent(name -> declare(provision.at(), name, false));
+                for (WithItem item : s.items()) {
+                    switch (item) {
+                        case Provision given -> {
+                            expression(given.value());
+                            given.name().ifPresent(name -> declare(given.at(), name, false));
+                        }
+                        case Parameter required -> {
+                            type(required.type().orElseThrow());
+                            declare(required.at(), required.name(), false);
+                        }
+                    }
                 }
                 block(s.body());
                 scope.close();

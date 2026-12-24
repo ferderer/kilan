@@ -311,4 +311,12 @@ class ProgramTest {
         assertEquals("a.kl:1:1: only a 'pub' record can be opaque (without 'pub' it is visible only in this file anyway)",
             check(Map.of("a.kl", "opaque record A")));
     }
+
+    @Test
+    void knowsTheNamesOfWith() {
+        String source = "import skl { print }\npub trait Writer {}\nfn f(w: Writer) {\n    with (a = w, b: Writer) {\n        print(\"{a}{b}\")\n    }\n";
+        assertEquals("", check(Map.of("a.kl", source + "}")));
+        assertEquals("a.kl:7:11: unknown name 'b'", check(Map.of("a.kl", source + "    print(b)\n}")));
+        assertEquals("a.kl:1:21: unknown type 'Missing'", check(Map.of("a.kl", "fn fff() { with (a: Missing) {} }")));
+    }
 }

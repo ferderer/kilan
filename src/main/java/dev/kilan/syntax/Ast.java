@@ -56,7 +56,7 @@ public sealed interface Ast {
         Optional<Type> raises) implements TraitItem {}
 
     /** The receiver is called {@code self}; only its type may be missing. */
-    record Parameter(Position at, boolean mutable, String name, Optional<Type> type) implements Ast {}
+    record Parameter(Position at, boolean mutable, String name, Optional<Type> type) implements WithItem {}
 
     record TypeParameter(Position at, String name, List<Type> bounds) implements Ast {}
 
@@ -88,10 +88,13 @@ public sealed interface Ast {
 
     record While(Position at, Expression condition, Block body) implements Statement {}
 
-    record With(Position at, List<Provision> values, Block body) implements Statement {}
+    record With(Position at, List<WithItem> items, Block body) implements Statement {}
 
     /** A value for {@code using}; in a call the name of the parameter is required. */
-    record Provision(Position at, Optional<String> name, Expression value) implements Ast {}
+    record Provision(Position at, Optional<String> name, Expression value) implements WithItem {}
+
+    /** {@code tx = db.begin()} gives a value, {@code writer: Writer} requires a service. */
+    sealed interface WithItem extends Ast {}
 
     record For(Position at, String name, Expression items, Block body) implements Statement {}
 
