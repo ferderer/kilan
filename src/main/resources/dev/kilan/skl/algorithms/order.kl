@@ -1,0 +1,24 @@
+import skl.iteration { Bidirectional, Writable }
+
+pub fn swap<T>(var a: T, var b: T) {
+    const old = a
+    a = b
+    b = old
+}
+
+pub fn swap_elements<T, R: Writable<T>>(var items: R, a: R.Position, b: R.Position) {
+    const old = items[a]
+    items[a] = items[b]
+    items[b] = old
+}
+
+pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var items: R) {
+    var left = items.begin()
+    var right = items.end()
+    while left != right {
+        right = items.before(right)
+        if left == right { return }
+        swap_elements(var items, left, right)
+        left = items.after(left)
+    }
+}

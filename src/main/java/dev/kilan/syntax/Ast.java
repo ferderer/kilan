@@ -59,7 +59,7 @@ public sealed interface Ast {
     record Signature(Position at, String name, List<TypeParameter> typeParameters, List<Parameter> parameters, List<Parameter> using, Optional<Type> result,
         boolean returnsPlace, Optional<Type> raises) implements TraitItem {}
 
-    /** The receiver is called {@code self}; only its type may be missing, and only it can be mutable. */
+    /** The receiver is called {@code self}; only its type may be missing. A mutable parameter changes the place that the caller passes. */
     record Parameter(Position at, boolean mutable, String name, Optional<Type> type) implements WithItem {}
 
     record TypeParameter(Position at, String name, List<Type> bounds) implements Ast {}
@@ -155,6 +155,9 @@ public sealed interface Ast {
     record TypeName(Position at, String name, List<Type> arguments) implements Expression {}
 
     record Member(Position at, Expression target, String name) implements Expression {}
+
+    /** {@code var items} as an argument: the function changes this place. */
+    record Changed(Position at, Expression place) implements Expression {}
 
     record Index(Position at, Expression target, Expression index) implements Expression {}
 

@@ -344,4 +344,31 @@ class ProgramTest {
             "import skl { Equatable, Ref, Resource, Value, snapshot }\n" + declaration.replace(" | ", "\n")
                 + "\nrecord A { all: B }\npub opaque record B { all: Int }")));
     }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "swap(var a, var b)~",
+        "swap(var a.x, var a.y)~",
+        "swap(var a[0].x, var a[1].y)~",
+        "swap(var a, b)~",
+        "swap(var a, var a)~ 3:40: this call changes the same place twice (pass different variables or fields)",
+        "swap(var a, var a.x)~ 3:40: this call changes the same place twice (pass different variables or fields)",
+        "swap(var a[0], var a[1])~ 3:43: this call changes the same place twice (pass different variables or fields)",
+        "swap(var a.first(), var a.x)~ 3:48: this call changes the same place twice (pass different variables or fields)",
+        "swap(var a, var c)~ 3:40: unknown name 'c'",
+    })
+    void checksChangedArguments(String call, String expected) {
+        assertEquals(expected == null ? "" : "a.kl:" + expected, check(Map.of("a.kl",
+            "import skl.algorithms { swap }\nrecord A\nfn f(var a: A, b: A) { " + call + " }")));
+    }
+
+    @Test
+    void keepsFunctionsWithSelfInTheModuleOfTheirType() {
+        Map<String, String> sources = new TreeMap<>(Map.of("shop/a.kl", "pub record A", "shop/b.kl", "fn f(self: A) {}"));
+        assertEquals("", check(sources));
+        sources.put("b.kl", "import shop { A }\nfn f(self: A) {}\nfn g(self: Int) {}\nfn h<T>(self: T) {}");
+        assertEquals("b.kl:2:1: 'f' must be in the module 'shop' of 'A' (write a function without 'self')\n"
+            + "b.kl:3:1: 'g' cannot be added to the built-in type 'Int' (write a function without 'self')\n"
+            + "b.kl:4:1: 'self' cannot be of the type parameter 'T' (write a function without 'self')", check(sources));
+    }
 }
