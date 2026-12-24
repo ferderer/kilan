@@ -1,139 +1,138 @@
-# Kilan Memory Model — Analysis and Proposal
+# Kilan Memory Model
 
-**Working draft · 2026-12-24 · nothing in this document is decided yet**
+**Working draft · 2026-12-24 · model decided, not yet part of `Kilan-Core.md` or the prototype**
 
-This document compares ways to manage memory, checks them against the errors they should prevent, and proposes a model. Decisions go into `Kilan-Core.md`.
+Kilan has values, one reference type, one marker for functions that change something, and one rule for files and connections:
+
+| Element | Purpose |
+|---|---|
+| Values | The normal case. Assigning one behaves like copying it |
+| `Ref<T>` | Several places know the same object and see its changes |
+| `var self` | A function changes the variable before the dot |
+| Scope rule | Files, connections and everything that contains them end with their scope |
+
+A program states no lifetimes and no owners. Section 2 defines the model, section 3 its implementation. Sections 4 to 6 give the reasons: the alternatives, the errors to prevent, and what remains of them.
+
+Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or **Open**.
 
 ## 1. Starting point
 
-Decisions already made narrow the choice:
-
-- Assignment and argument passing behave like copies. Changing one variable never changes another. There are no references in the language, and no null.
+- Changing one variable never changes another, unless a `Ref` says so.
+- There is no null.
 - Hidden copies contradict the goal of minimal processing.
-- The programmer states no lifetimes.
-- All collections are built on `Buffer<T>`.
-- A service belongs to the innermost scope that owns one of its inputs.
-- The first implementation runs on the JVM, a later one natively.
+- Signatures show what a function does: its errors with `raises`, its access with `using`, and its changes with `var self` and `Ref`.
+- The first implementation runs on the JVM, a later one natively. Both must behave alike.
 
-One consequence matters more than all others. **A value cannot contain itself.** It is built from values that exist before it, and changing it never changes a value inside of it that someone else holds. Cycles, the classic weakness of reference counting, cannot arise between values.
+## 2. The model
 
-Two questions must be kept apart:
+### 2.1 Values
 
-1. **Semantics:** what can a program observe? This is part of the language.
-2. **Implementation:** when is memory copied, reused and freed? This may differ between the JVM and native code.
-
-## 2. The options
-
-| Model | Idea | For Kilan | Against Kilan |
-|---|---|---|---|
-| Manual (C, Zig) | The program frees memory | No cost at run time | Not memory-safe |
-| Tracing GC (Java, Go) | The runtime finds unreachable objects | Handles cycles, nothing to write, free of charge on the JVM | Needs more memory and a runtime; does not close files or connections in time |
-| Reference counting (Swift) | Each object counts its owners | Frees at once; shows whether a value is shared | Cost of counting; leaks cycles |
-| **Lobster** | Reference counting, but the compiler infers owners and borrowers and removes most counting | Nothing to write; works for every program, because counting remains as a fallback | Objects are references there, so changes are visible through other names; leaks cycles |
-| Rust | Ownership and borrowing are checked completely at compile time | No cost, no races | Lifetimes in signatures, rejected programs, much work for people and agents |
-| **Mutable value semantics (Hylo, Swift structs)** | Only values; parts can be changed in place | Exactly the semantics of Kilan; no lifetimes | Graphs need identifiers; copying must be avoided by the implementation |
-| **Perceus (Koka), Lean** | Purely functional; counting shows when a value can be reused in place | Shows that value semantics can be fast | Speed depends on whether a value happens to be shared |
-| Generational references (Vale) | Every access checks whether the object still exists | Flexible | Solves a problem that a language without references does not have |
-| Regions, arenas | Memory is freed together with its scope | Fits scopes of services | Values that leave the region must be copied |
-
-Reported figures: Lobster removes about 95 % of the counting operations at compile time [1]. Koka's authors describe their results as competitive with other memory collectors [2]. Vale measured 2 % to 10.84 % overhead in a single program [3]. None of this has been measured for Kilan.
-
-**No option is needed alone.** Mutable value semantics answers the first question, Lobster and Perceus the second. Lobster's two weaknesses, visible aliases and cycles, come from its references. Kilan has none.
-
-## 3. Classes of errors
-
-| ID | Error | Example |
-|---|---|---|
-| E-01 | Use after free, dangling reference | A view into a `Vector` whose buffer has grown |
-| E-02 | Freed twice | Two owners of the same buffer |
-| E-03 | Memory never freed | Parent and child refer to each other |
-| E-04 | Read of uninitialised memory | Spare capacity of a `Vector` |
-| E-05 | Access outside of the bounds | `at(length)` |
-| E-06 | Change visible through another name | A list passed to a function comes back changed |
-| E-07 | Change lost | An element is read, changed and never written back |
-| E-08 | Collection changed while it is traversed | `add` inside of `for` |
-| E-09 | Two conflicting accesses in one call | `items.add_all(items)`, `swap_values(a, a)` |
-| E-10 | Half-finished change after an error | The third of five steps fails |
-| E-11 | Data race | Two requests change the same map |
-| E-12 | Resource used after its scope | A repository kept beyond its transaction |
-| E-13 | Resource not closed, closed twice or in the wrong order | Connection closed before its transaction |
-| E-14 | Hidden copy | A million elements copied because of one `add` |
-| E-15 | Large memory held by a small part | A name that keeps a whole file buffer alive |
-| E-16 | Stack overflow while freeing | A list of a million linked nodes |
-
-## 4. How the options deal with them
-
-✓ excluded, ! detected at run time, – possible, ○ not affected by the model
-
-| Error | Manual | GC (Java) | Lobster | Rust | Value semantics with counting |
-|---|---|---|---|---|---|
-| E-01, E-02 | – | ✓ | ✓ | ✓ | ✓ |
-| E-03 cycles | – | ✓ | – | – with `Rc` | ✓ no cycles between values |
-| E-04 uninitialised | – | ✓ | ✓ | ✓ | ✓ `Buffer` never shows spare capacity |
-| E-05 bounds | – | ! | ! | ! | ! defect |
-| E-06 aliases | – | – | – | ✓ | ✓ |
-| E-07 lost change | ○ | ○ | – for inline values | – for copies | – **see 4.1** |
-| E-08 traversal | – | ! often | – | ✓ | ✓ the loop keeps the old value |
-| E-09 conflict | – | – | ✓ partly | ✓ | ✓ with one changing access per call |
-| E-10 half-finished | – | – | – | – | – unless the program works on a copy |
-| E-11 race | – | – | outside of the model | ✓ | ✓ for values; resources see 5.3 |
-| E-12, E-13 resources | – | – | – | ✓ mostly | Needs a rule of its own, see 5.2 |
-| E-14 hidden copy | ✓ | ✓ | ✓ | ✓ explicit | – **see 4.2** |
-| E-15 retention | – | – | – | – | – |
-| E-16 deep freeing | – | ✓ | – | – | – solved by freeing in a loop |
-
-Value semantics leaves two errors that references do not have: lost changes and hidden copies. They deserve a closer look.
-
-### 4.1 Lost changes (E-07)
+Records, unions, enums, basic types and collections are values.
 
 ```kl
-var line = order.lines.at(0)
-line.quantity = 3
+const order = Order { id: 1, lines: [] }
+var draft = order
+draft.id = 2                    // order is unchanged
 ```
 
-`order` is unchanged, which a Java programmer does not expect. The compiler can detect the harmful case, because the changed value is never read again: **a change to a variable that is not read afterwards is a compile error.** The message can show the correct form, `order.lines.set(0, line)`.
+- Values can be assigned, passed, returned and stored without restriction.
+- A parameter gives read access. Passing it copies nothing.
+- A write affects only the variable it names. If someone else still needs the old content, the implementation copies it first.
 
-### 4.2 Hidden copies (E-14)
+A value cannot contain itself. Lists and trees are unions that contain themselves through a field of a record:
 
-A write copies a buffer only if someone else still needs the old content. How often that happens depends on how changes are written. The table counts copied elements for 1,000 calls of `add`, in a small simulation of the reference counts (growth of the buffer not included):
+```kl
+pub type Tree<T> = Branch<T> | Leaf
 
-| Program | Functional, no analysis | Functional, last use is moved | Functional, whole paths are moved | In place |
-|---|---|---|---|---|
-| Local variable | 499,500 | 0 | 0 | 0 |
-| Field of a record: `order.lines` | 499,500 | 499,500 | 0 | 0 |
-| Failure of `add` is caught | 499,500 | 499,500 | 499,500 | 0 |
-| 10 snapshots that are kept | 499,500 | 4,500 | 4,500 | 4,500 |
+pub record Branch<T> { left: Tree<T>, value: T, right: Tree<T> }
+pub record Leaf
+```
 
-"Functional" means `items = add(items, x)`, "in place" `items.add(x)`. The 4,500 copies in the last row are necessary: the program asked for ten independent snapshots.
+Inserting into such a tree creates new nodes only along the path. All others are shared, which nobody can observe.
 
-In the third row, the functional form needs the old value in case the call fails. The price is not a constant factor: ten times as many elements cost a hundred times as many copies.
+### 2.2 References: `Ref<T>`
 
-## 5. Proposal
+`Ref<T>` is an object with an identity that contains a value. Copying a `Ref` copies the reference, not the object.
 
-### 5.1 Values
+```kl
+record City {
+    name: String,
+    roads: Vector<Ref<City>> = [],
+}
 
-1. **Everything is a value unless it is a resource.** Values can be assigned, passed, returned and stored without restriction.
-2. **A parameter gives read access.** Nothing is copied by passing it. A function that stores or returns a parameter shares it.
-3. **A write affects only the variable it names.** If the memory is shared, the implementation copies it first.
+fn connect(a: Ref<City>, b: Ref<City>) {
+    a.roads.add(b)
+    b.roads.add(a)
+}
 
-The program contains no annotation about ownership. `own` and `share` from the full design are not needed for values: the compiler sees the last use of a variable and hands the memory on.
+fn print_neighbours(city: Ref<City>) {
+    for other in city.roads { print(other.name) }
+}
+```
 
-| Implementation | Frees memory | Recognises sharing |
-|---|---|---|
-| Native | Reference counting with owners inferred as in Lobster | Count above one |
-| JVM | Garbage collector | One bit per buffer, set when it is shared |
+- `Ref(City { name: "Wien" })` creates the object.
+- The dot goes through the reference: `city.name`, `city.roads.add(b)`.
+- The content can be changed even if the variable is `const`. `const` protects the reference, not the object behind it.
+- `==` between two `Ref` values asks whether they are the same object. `snapshot(city)` returns the content as a value, which `==` compares by content.
+- A `Ref` always refers to an existing object. It keeps the object alive.
+- **Candidate:** a `Ref<City>` does not fit where a `City` is expected; `snapshot` makes the copy visible. `replace(city, value)` exchanges the whole content, for example of a `Ref<Int>`.
 
-The bit is coarser than a count: after a snapshot has been dropped, the next write still copies once. In the simulation, ten dropped snapshots cost 4,500 copied elements instead of none.
+`City` remains an ordinary record. Sharing is visible at every place where it happens, in fields as well as in signatures.
 
-`kilan` should be able to report which writes may copy. This makes E-14 visible where it cannot be excluded.
+A service with a state of its own needs nothing else:
 
-### 5.2 Resources
+```kl
+record InMemoryPolicyRepo { policies: Ref<Vector<Policy>> }
 
-Files, connections, transactions and services cannot be copied; two copies of a connection would still be the same connection. They form the second kind of type:
+impl PolicyRepo for InMemoryPolicyRepo {
+    fn save(self, policy: Policy) { self.policies.add(policy) }
+}
+```
 
-1. **A resource has exactly one owner, a scope.** At the end of the scope it is cleaned up, in reverse order of creation.
-2. **What contains a resource is a resource.** This includes records with a resource in a field, lambdas that use one, and iterators that read from one.
-3. **The rule for services applies to all resources:** a resource made from others belongs to the innermost scope that owns one of its inputs. It can therefore neither be returned from the block of that scope nor assigned to a variable outside of it.
+### 2.3 Changing functions: `var self`
+
+`var self` states that a function changes the variable before the dot. It replaces `mut`.
+
+```kl
+pub fn add<T>(var self: Vector<T>, value: T) { ... }
+
+var names = ["Alice"]
+names.add("Bob")
+```
+
+- Only `self` can be marked. All other parameters are read-only.
+- The function works in place, without a hidden copy. If it ends with an error, changes made so far remain.
+- It can be called on a `var` and on anything behind a `Ref`. `fn rename(var self: City, name: String)` is therefore written once and serves both.
+- Other arguments are values. In `items.add_all(items)`, the argument keeps the old content.
+
+`Ref` and `var self` do different things. A `Ref` can be kept, `var self` ends with the call.
+
+Algorithms that change a collection become functions of it: `items.reverse()`. Their `self` is a type parameter with bounds:
+
+```kl
+pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var self: R) { ... }
+```
+
+**Candidate:** the module that declares one of the bounds may declare such a function.
+
+### 2.4 Places
+
+A place is a variable followed by any number of fields and indexes. It can be changed directly if it starts with a `var` or passes through a `Ref`:
+
+```kl
+order.lines[0].quantity = 3
+city.roads.add(other)
+```
+
+Nothing is read, copied and written back. `a[i]` thereby moves from "later" into the core. **Open:** how a collection written in Kilan offers changing access to its elements.
+
+### 2.5 Files and connections
+
+Some objects need more than memory: they must be closed. They are called resources.
+
+1. A resource belongs to a scope. At its end, resources are cleaned up in reverse order of their creation.
+2. What contains a resource is a resource: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one.
+3. A resource made from others belongs to the innermost scope that owns one of its inputs. It can neither be returned from the block of that scope nor stored outside of it.
 
 ```kl
 with (file = open_file(path)) {
@@ -143,73 +142,154 @@ with (file = open_file(path)) {
 }
 ```
 
-The compiler checks this without annotations, by assuming the worst: every resource passed to a function may be contained in its result or in the object it changes. This is cautious but simple, and concerns only arguments that can contain a resource. A `String` read from a file is a value and can go anywhere.
+This is the rule for services from `Kilan-Core.md` §12.3, applied to everything. The compiler checks it without annotations by assuming the worst: a resource passed to a function may be contained in its result or in the object it changes. Arguments that cannot contain a resource, such as a `String`, are not affected.
 
-This replaces the candidate rule of `Kilan-Core.md` §12.3, needs no lifetimes in signatures and excludes E-12 and E-13.
+A `Ref` without a resource is not bound to a scope. It lives as long as something refers to it.
 
-It also closes a gap in the current specification. An iterator is a value there, so it could be copied. For a database cursor this is wrong: both copies would advance the same cursor.
+### 2.6 Guidance for agents
 
-### 5.3 State that is shared
+The compiler does not enforce style. The language guide for agents should state:
 
-A repository for tests, a cache or a counter is shared and changes. This needs a resource that contains a value, as a type of the SKL:
+1. Prefer `const`. Use `var` only for a value that is built up step by step.
+2. Prefer returning a new value over `var self`. It belongs in collections, iterators and similar building blocks, rarely in application code.
+3. Use `Ref` only if several places must see the same changes, not to avoid copies. The implementation avoids them.
 
-```kl
-pub record InMemoryPolicyRepo { policies: State<Vector<Policy>> }
-```
+## 3. Implementation
 
-- `State<T>` has an identity and belongs to a scope. Everyone who has access to it sees changes.
-- `T` must be a value. A `State` can therefore not contain itself, directly or through others, and **cycles remain impossible**.
-- It is the only place where E-06 can occur, and it is visible in the type. It is also the only place in Kilan code where E-11 could occur, and thus the place for a lock.
+### 3.1 Values
 
-### 5.4 Can Kilan do without `mut`?
+| Implementation | Frees memory | Recognises sharing |
+|---|---|---|
+| Native | Reference counting, with owners inferred by the compiler as in Lobster | Count above one |
+| JVM | Garbage collector | One bit per buffer, set when it is shared |
+
+Counting is complete for values, because they have no cycles. The bit is coarser than a count: after the other user is gone, the next write still copies once.
+
+### 3.2 References
+
+On the JVM, a `Ref` is an ordinary object. Natively, the compiler chooses the cheapest safe form. The program does not show the choice.
+
+| What the compiler sees | What it generates |
+|---|---|
+| The `Ref` never leaves the function | No management, the object is on the stack |
+| There is one clear owner | The object is freed at a fixed point, without a counter |
+| Ownership is not clear | A counter |
+
+### 3.3 Cycles
+
+Counting does not free cycles. A cycle needs two conditions, and the compiler can see both:
+
+1. **The type reaches itself through `Ref`.** `City` does, `Ref<Vector<Policy>>` does not.
+2. **Something behind such a `Ref` is changed after its creation.** A new object can only refer to objects that already exist, so only a later change can close a circle. A shared syntax tree that is never rebuilt has no cycles, although its type contains itself.
+
+Only for types that meet both conditions does the program contain a search. It examines only objects whose counter was reduced without reaching zero. The end of a scope, such as a request, is a good moment for it.
+
+The analysis needs the whole program. Behind a field with the type of a trait, or behind a lambda, there can be many types. If the compiler cannot exclude a cycle there, it includes the search.
+
+## 4. The alternatives
+
+| Model | Idea | For Kilan | Against Kilan |
+|---|---|---|---|
+| Manual (C, Zig) | The program frees memory | No cost at run time | Not memory-safe |
+| Tracing GC (Java, Go) | The runtime finds unreachable objects | Handles cycles; present on the JVM anyway | Needs more memory and a runtime; does not close files in time |
+| Reference counting (Swift) | Each object counts its owners | Frees at once; shows whether a value is shared | Cost of counting; leaks cycles |
+| **Lobster** | Counting, but the compiler infers owners and removes most of it | Nothing to write; counting remains as a fallback, so every program works | Leaks cycles |
+| Rust | Ownership and borrowing are checked at compile time | No cost, no races | Lifetimes in signatures, rejected programs |
+| **Mutable value semantics (Hylo, Swift structs)** | Only values; parts can be changed in place | Changes stay local; no lifetimes | Graphs need identifiers instead of references |
+| Perceus (Koka), Lean | Purely functional; counting shows when memory can be reused | Shows that value semantics can be fast | Speed depends on whether a value happens to be shared |
+| Generational references (Vale) | Every access checks whether the object still exists | Flexible | A reference can fail at run time |
+| Regions, arenas | Memory is freed together with its scope | Fits scopes | Objects that leave the region must be copied |
+
+Reported figures: Lobster removes about 95 % of the counting operations at compile time [1]. Koka's authors describe their results as competitive with other memory collectors [2]. Vale measured 2 % to 10.84 % overhead in a single program [3]. None of this has been measured for Kilan.
+
+Kilan combines two of them: the semantics of mutable values, extended by `Ref`, and the implementation of Lobster, extended by a search for cycles where the types require it.
+
+### 4.1 Why a reference type
+
+Without one, a graph is a collection of nodes that name each other by index. This works, but the program rebuilds pointers by hand: every access needs the collection, an index can become stale, and a change must be written back.
 
 | Variant | Example | Result |
 |---|---|---|
-| A. As today | `fn sort(mut items: R)` | Works; two changing parameters need a rule against conflicts |
-| B. Purely functional | `items = sort(items)` | No keyword, no half-finished changes (E-10). But `pop` and `next` must return two results, and speed depends on 4.2 |
-| C. Inferred by the compiler | `sort(items)` changes `items` | Nobody sees at the call or in the signature that `items` changes |
-| **D. Only the object before the dot** | `items.sort()`, declared with `var self` | One changing access per call |
+| Indexes | `roads: Vector<CityId>` | No language support needed, laborious to use |
+| A second kind of record | `entity City { ... }` | The use does not show that a `City` is shared; the declaration must be looked up |
+| Owner and reference | `City` owns, `&City` refers | No cycles of owners, but a reference can lose its object |
+| **A type** | `roads: Vector<Ref<City>>` | Visible at every use, no new kind of declaration |
 
-**Variant D is proposed.** Of the 14 uses of `mut` in the standard library, 11 are already `mut self`. The other three are parameters named `items`: two take an iterator that can be passed as a value, and `reverse(items)` becomes `items.reverse()`.
+It is written `Ref<City>` and not `&City`, because `&` stands for borrowed access in Rust and C++, which does not keep an object alive.
 
-`mut` can then be replaced by a word the language already has. `var` means "this variable can change", which is precisely what is meant:
+### 4.2 Why `var self`
 
-```kl
-pub fn add<T>(var self: Vector<T>, value: T) { ... }
-```
+| Variant | Example | Result |
+|---|---|---|
+| Any parameter can be marked | `fn sort(mut items: R)` | Needs a rule against conflicts between two changing parameters |
+| Purely functional | `items = items.add(x)` | No marker and no half-finished changes, but hidden copies; `pop` and `next` must return two results |
+| Only with `Ref` | `fn add(self: Ref<Vector<T>>, ...)` | Every growing list would have to be a `Ref`, and copies of an order would share their lines |
+| Inferred by the compiler | `fn add(self: Vector<T>, ...)` | The signature conceals the change; impossible for traits and foreign functions |
+| **Only the object before the dot** | `fn add(var self: Vector<T>, ...)` | One changing access per call, visible in the signature |
 
-- The keyword `mut` disappears. All other parameters are read-only without exception.
-- The rule against passing one variable to two `mut` parameters disappears, because there is only one changing access. In `items.add_all(items)`, the argument is a value and keeps the old content.
-- Whoever reads a call knows: only the object before the dot can change.
-- Functions that change two objects are not possible. They return a value or are written as two calls.
+The hidden copies of the functional form can be counted. The table shows the elements copied by 1,000 calls of `add` in a small simulation of the reference counts, without the growth of the buffer:
 
-It requires one extension: algorithms such as `reverse` need `self` with a type parameter, `fn reverse<T, R: Bidirectional<T> & Writable<T>>(var self: R)`. The module that declares one of the traits would be allowed to declare it.
+| Program | Functional, no analysis | Functional, last use is moved | Functional, whole paths are moved | In place |
+|---|---|---|---|---|
+| Local variable | 499,500 | 0 | 0 | 0 |
+| Field of a record: `order.lines` | 499,500 | 499,500 | 0 | 0 |
+| Failure of `add` is caught | 499,500 | 499,500 | 499,500 | 0 |
+| 10 snapshots that are kept | 499,500 | 4,500 | 4,500 | 4,500 |
 
-Variant B is the purer one, and the only one that also excludes E-10. It is rejected because the speed of a program would depend on analyses whose limits nobody sees while writing it.
+The 4,500 copies in the last row are necessary: the program asked for ten independent snapshots. The others grow with the square of the number of elements.
 
-## 6. Result
+Of the 14 uses of `mut` in the standard library at the time of this decision, 11 were `mut self`. The insurance example contained none.
 
-| Error | With the proposal |
-|---|---|
-| E-01 to E-04, E-06, E-08, E-09 | Excluded by the language, without annotations |
-| E-05 | Defect |
-| E-07 | Compile error if the change is never read |
-| E-10 | Remains possible; a function that needs all or nothing works on its own copy |
-| E-11 | Excluded for values; `State` to be decided with concurrency |
-| E-12, E-13 | Excluded by the rule for resources |
-| E-14 | Only if a shared value is written; reported by the tool |
-| E-15 | Remains possible; a copy can be made explicitly |
-| E-16 | Matter of the implementation |
+## 5. Classes of errors
 
-These are intended properties, not proven ones. The proposal needs a prototype and at least the counterexamples from section 7.
+✓ excluded, ! detected at run time, – possible, ○ not affected by the model
+
+| ID | Error | Example | GC (Java) | Lobster | Rust | Kilan |
+|---|---|---|---|---|---|---|
+| E-01 | Use after free | View into a buffer that has grown | ✓ | ✓ | ✓ | ✓ |
+| E-02 | Freed twice | Two owners of a buffer | ✓ | ✓ | ✓ | ✓ |
+| E-03 | Memory never freed | Two cities refer to each other | ✓ | – | – with `Rc` | ✓ by the search for cycles |
+| E-04 | Read of uninitialised memory | Spare capacity of a `Vector` | ✓ | ✓ | ✓ | ✓ |
+| E-05 | Access outside of the bounds | `items[items.size()]` | ! | ! | ! | ! defect |
+| E-06 | Unexpected change through another name | A list passed to a function comes back changed | – | – | ✓ | ✓ for values; with `Ref` it is intended and visible |
+| E-07 | Change lost | A copy is changed instead of the original | ○ | – for inline values | – for copies | ✓ if the copy is never read, see below |
+| E-08 | Collection changed while it is traversed | `add` inside of `for` | ! often | – | ✓ | ✓ the loop keeps the old value |
+| E-09 | Overlapping changes | An object is changed through a second `Ref` during a call on it | – | ✓ partly | ✓ | ✓ for values; **open** for `Ref` |
+| E-10 | Half-finished change after an error | The third of five steps fails | – | – | – | – |
+| E-11 | Data race | Two requests change the same map | – | not examined | ✓ | ✓ for values; **open** for `Ref` |
+| E-12 | Resource used after its scope | A repository kept beyond its transaction | – | – | ✓ | ✓ |
+| E-13 | Resource not closed, or in the wrong order | Connection closed before its transaction | – | – | ✓ mostly | ✓ |
+| E-14 | Hidden copy | A million elements copied because of one `add` | ✓ | ✓ | ✓ explicit | – only when a shared value is written |
+| E-15 | Large memory held by a small part | A name that keeps a whole file buffer alive | – | – | – | – |
+| E-16 | Stack overflow while freeing | A list of a million nodes | ✓ | – | – | ✓ if the implementation frees in a loop |
+
+These are intended properties, not proven ones.
+
+**E-07.** After `var line = order.lines[0]`, a change to `line` leaves `order` unchanged, which a Java programmer does not expect. A change to a variable that is not read afterwards is therefore a compile error. The message shows the direct form, `order.lines[0].quantity = 3`.
+
+**E-10.** A function that needs all or nothing checks first, or works on its own copy and assigns it at the end.
+
+**E-14.** `kilan` should be able to report which writes may copy.
+
+## 6. Consequences for `Kilan-Core.md`
+
+To be applied in a next step:
+
+- `var self` replaces `mut self`; `mut` parameters and the keyword `mut` disappear, also in `using`.
+- `Ref<T>`, `snapshot` and `replace` become part of the SKL. The compiler must know `Ref`, because the dot goes through it.
+- `a[i]` becomes part of the core.
+- The scope rule replaces the candidate in §12.3. An iterator over a resource can no longer be copied.
+- `own`, `share` and the object store of the full design are not needed for the reasons given there.
 
 ## 7. Open questions
 
-1. How is a resource declared, and how does it state its cleanup? What happens if the cleanup fails?
-2. Can a collection contain resources, for example several open files? The simplest answer is no.
-3. A trait can be implemented by values and by resources. Is `InputIterator` therefore always treated as a possible resource, or must a signature say so?
-4. Is the cautious assumption in 5.2 too strict in practice? The SKL and an example with a database cursor should show it.
-5. Do tasks share values by atomic counting, or does each task receive its own copy?
+1. **Overlapping changes through `Ref`:** while `wien.rename(...)` runs, another `Ref` could change the same city. Swift checks this at run time. A rule for Kilan is missing.
+2. **Concurrency:** may a `Ref` be passed to another task, and who locks it? Do tasks share values by atomic counting, or do they receive copies?
+3. **Resources:** how is one declared, how does it state its cleanup, and what happens if the cleanup fails?
+4. **Collections of resources,** for example several open files: allowed or not?
+5. **Traits** can be implemented with and without resources. Is `InputIterator` always treated as a possible resource, or must a signature say so?
+6. **Is the cautious assumption in 2.5 too strict in practice?** An example with a database cursor should show it.
+7. **Changing access to elements** in collections written in Kilan (2.4).
 
 ## Sources
 
