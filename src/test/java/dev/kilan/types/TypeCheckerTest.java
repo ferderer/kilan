@@ -195,7 +195,7 @@ class TypeCheckerTest {
 
     @Test
     void createsTheVectorOfTheLibrary() {
-        assertEquals("a.kl:2:19: expected 'Vector', found a collection\na.kl:4:16: expected 'Int', found 'Vector<Int>'", Program.check(Map.of("a.kl",
+        assertEquals("a.kl:2:19: expected 'Vector', found 'Vector<Int>' (one is declared in 'a.kl', the other in 'skl/collections/vector.kl')\na.kl:4:16: expected 'Int', found 'Vector<Int>'", Program.check(Map.of("a.kl",
             "record Vector\nconst a: Vector = [1]\nconst b = [1, 2]\nconst c: Int = b"))
             .stream().map(Object::toString).collect(Collectors.joining("\n")));
     }
