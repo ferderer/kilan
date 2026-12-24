@@ -1,0 +1,8 @@
+// An object with an identity. The dot goes through it to the content.
+pub record Ref<T> { content: T }
+
+pub fn snapshot<T>(object: Ref<T>) -> T {
+    return match object { Ref(content) => content }
+}
+
+pub foreign fn replace<T>(object: Ref<T>, content: T)

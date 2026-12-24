@@ -51,11 +51,15 @@ public sealed interface Ast {
 
     record ValueDeclaration(Position at, boolean exported, Binding binding) implements Declaration {}
 
-    /** {@code raises} names every error that can reach the caller. */
+    /**
+     * {@code raises} names every error that can reach the caller.
+     *
+     * @param returnsPlace whether the result is a place that the caller can change, as in {@code -> var T}
+     */
     record Signature(Position at, String name, List<TypeParameter> typeParameters, List<Parameter> parameters, List<Parameter> using, Optional<Type> result,
-        Optional<Type> raises) implements TraitItem {}
+        boolean returnsPlace, Optional<Type> raises) implements TraitItem {}
 
-    /** The receiver is called {@code self}; only its type may be missing. */
+    /** The receiver is called {@code self}; only its type may be missing, and only it can be mutable. */
     record Parameter(Position at, boolean mutable, String name, Optional<Type> type) implements WithItem {}
 
     record TypeParameter(Position at, String name, List<Type> bounds) implements Ast {}
@@ -80,8 +84,8 @@ public sealed interface Ast {
 
     record Binding(Position at, boolean mutable, String name, Optional<Type> type, Expression value) implements Statement {}
 
-    /** The target {@code order.customer.name} is a path of names. */
-    record Assignment(Position at, List<String> target, Expression value) implements Statement {}
+    /** The target is a place: a variable followed by fields, indexes and calls, as in {@code order.lines[0].quantity}. */
+    record Assignment(Position at, Expression target, Expression value) implements Statement {}
 
     /** {@code otherwise} is a block or another {@code if}. */
     record If(Position at, Expression condition, Block then, Optional<Statement> otherwise) implements Statement {}
@@ -110,7 +114,19 @@ public sealed interface Ast {
 
     // Expressions
 
-    sealed interface Expression extends Ast {}
+    sealed interface Expression extends Ast {
+
+        /** The variable at which a place starts: {@code order} in {@code order.lines[0].quantity}. Empty if this is no place. */
+        default Optional<Name> root() {
+            return switch (this) {
+                case Name name -> Optional.of(name);
+                case Member member -> member.target().root();
+                case Index index -> index.target().root();
+                case Call call when call.target() instanceof Member function -> function.target().root();
+                default -> Optional.empty();
+            };
+        }
+    }
 
     record IntegerLiteral(Position at, long value) implements Expression {}
 
@@ -139,6 +155,8 @@ public sealed interface Ast {
     record TypeName(Position at, String name, List<Type> arguments) implements Expression {}
 
     record Member(Position at, Expression target, String name) implements Expression {}
+
+    record Index(Position at, Expression target, Expression index) implements Expression {}
 
     record Call(Position at, Expression target, List<Type> typeArguments, List<Expression> arguments, List<Provision> using) implements Expression {}
 

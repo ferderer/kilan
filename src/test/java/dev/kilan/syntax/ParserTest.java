@@ -38,6 +38,7 @@ class ParserTest {
             case IntegerLiteral e -> "" + e.value();
             case Name e -> e.name();
             case TypeName e -> e.name();
+            case Index e -> show(e.target()) + "[" + show(e.index()) + "]";
             case Member e -> show(e.target()) + "." + e.name();
             case Unary e -> "(" + e.operator() + show(e.operand()) + ")";
             case Binary e -> "(" + show(e.left()) + " " + e.operator() + " " + show(e.right()) + ")";
@@ -147,7 +148,7 @@ class ParserTest {
         var function = (FunctionDeclaration) declaration("""
             provide fn policies(handler: fn(Request) -> Response using (User))
                 -> Policies
-                using (db: Database, mut tx: DbTx) raises DatabaseError {
+                using (db: Database, tx: DbTx) raises DatabaseError {
                 return build(1) using (db = target)
             }
             """);
@@ -172,6 +173,10 @@ class ParserTest {
         "pub provide fn a() -> B { }; 1:5: 'provide' and 'pub' cannot be combined (only the compiler calls these functions)",
         "fn a() using (b: B) -> C { }; 1:21: the result must come before 'using' (write '-> Policy using (db: Database)')",
         "fn a(b: fn() using (B) -> C) { }; 1:24: the result must come before 'using' (write '-> Policy using (db: Database)')",
+        "fn a(mut b: B) { };          1:6: 'mut' does not exist in Kilan (a function that changes its object takes 'var self')",
+        "fn a(var b: B) { };          1:10: only 'self' can be changed by a function (return the new value, or take a 'Ref')",
+        "fn a() { 1 + b = 2 };        1:10: only variables, their fields and elements can be assigned",
+        "fn a() { b[1, 2] = 2 };      1:13: expected ']', found ','",
         "var count = 0;               1:1: a module has no variables (use 'const', or pass the value to the functions that need it)",
         "provide const a = 1;         1:9: expected 'fn', found 'const'",
         "enum A<T> { B(T) };          1:7: an enum has no type parameters (for cases with different data use 'type A = B | C' with records)",
@@ -189,7 +194,15 @@ class ParserTest {
 
     @Test
     void readsAssignmentsToFields() {
-        assertEquals(List.of("self", "address", "city"), ((Assignment) statements("self.address.city = name").getFirst()).target());
+        assertEquals("self.address.city", show(((Assignment) statements("self.address.city = name").getFirst()).target()));
+        assertEquals("order.lines[(i + 1)].quantity", show(((Assignment) statements("order.lines[i + 1].quantity = 3").getFirst()).target()));
+    }
+
+    @Test
+    void readsFunctionsThatChangeSomething() {
+        FunctionDeclaration place = (FunctionDeclaration) Parser.parse("fn place(var self: List, i: Int) -> var Int { return self.items[i] }").file().declarations().getFirst();
+        assertTrue(place.signature().returnsPlace());
+        assertTrue(place.signature().parameters().getFirst().mutable());
     }
 
     @ParameterizedTest
@@ -201,7 +214,7 @@ class ParserTest {
         "const x = if a { b };     2:11: 'if' has no value (use 'a ? b : c' or 'match')",
         "save({ id: 1 });          2:6: a record literal needs its type here (write 'Customer { ... }')",
         "if a = b { };             2:6: an assignment is not a condition (use '==' to compare)",
-        "f() = 1;                  2:1: only variables and their fields can be assigned",
+        "f() = 1;                  2:1: only variables, their fields and elements can be assigned",
         "const a = 1 const b = 2;  2:13: expected a new line, found 'const'",
         "try { f() };              2:1: 'try' does not exist in Kilan (put the statements into a function and use 'catch' on its call)",
         "const a = 99999999999999999999; 2:11: the number is too large for 'Int'",

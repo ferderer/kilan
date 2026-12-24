@@ -4,7 +4,7 @@ import skl.iteration { Forward, RandomAccess }
 pub fn find<T: Equatable, R: Forward<T>>(items: R, target: T) -> Option<R.Position> {
     var position = items.begin()
     while position != items.end() {
-        if items.at(position) == target { return Some(position) }
+        if items[position] == target { return Some(position) }
         position = items.after(position)
     }
     return None
@@ -16,7 +16,7 @@ pub fn lower_bound<T: Comparable, R: RandomAccess<T>>(items: R, target: T) -> R.
     while count > 0 {
         const half = count / 2
         const middle = items.advance(first, half)
-        if items.at(middle).compare(target) == Less {
+        if items[middle].compare(target) == Less {
             first = items.after(middle)
             count = count - half - 1
         } else {

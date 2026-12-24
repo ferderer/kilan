@@ -40,6 +40,8 @@ final class Resolver {
     private boolean hasSelfType = false;
     /** The 'pub' declaration whose signature is being checked, or null inside of bodies and values. */
     private Declaration exposed;
+    /** Whether the results of the current function must be places. */
+    private boolean returnsPlace = false;
 
     Resolver(SourceFile file, Module module, Map<String, Module> modules, List<Diagnostic> diagnostics) {
         this.file = file;
@@ -240,6 +242,7 @@ final class Resolver {
             case ImplDeclaration d -> withTypeParameters(d.typeParameters(), () -> {
                 type(d.trait());
                 type(d.target());
+                checkAutomatic(d);
                 Set<String> associated = new HashSet<>();
                 if (d.trait() instanceof NamedType t) {
                     symbols.getOrDefault(t.name(), List.of()).stream()
@@ -269,6 +272,27 @@ final class Resolver {
         }
     }
 
+    /** Whether the name stands here for this declaration of the library, which the compiler treats in a special way. */
+    private boolean isLibraryName(String name, String declaration) {
+        Symbol symbol = lookup(file, name);
+        return symbol != null && symbol.file().directory().equals(List.of("skl")) && declaration.equals(nameOf(symbol.declaration()));
+    }
+
+    /** Some traits of the library are satisfied automatically. */
+    private void checkAutomatic(ImplDeclaration d) {
+        if (!(d.trait() instanceof NamedType trait)) {
+            return;
+        }
+        if (isLibraryName(trait.name(), "Value")) {
+            error(d.at(), "'Value' cannot be implemented", "every type without 'Ref' and without a resource satisfies it");
+        } else if (isLibraryName(trait.name(), "Equatable")) {
+            Symbol target = d.target() instanceof NamedType t ? lookup(file, t.name()) : null;
+            if (target != null && !(target.declaration() instanceof RecordDeclaration r && r.opaque())) {
+                error(d.at(), "only an opaque record can define its own '=='", "all other types are compared by their content");
+            }
+        }
+    }
+
     private void function(Signature signature, Block body) {
         withTypeParameters(signature.typeParameters(), () -> {
             scope.open();
@@ -282,9 +306,14 @@ final class Resolver {
             }
             signature.result().ifPresent(this::type);
             signature.raises().ifPresent(this::type);
+            if (signature.returnsPlace() && !receiver(signature).map(Parameter::mutable).orElse(false)) {
+                error(signature.at(), "only a function with 'var self' can return a place", "without 'var' after '->' the result is a value");
+            }
             if (body != null) {
                 exposed = null;
+                returnsPlace = signature.returnsPlace();
                 block(body);
+                returnsPlace = false;
             }
             scope.close();
         });
@@ -493,7 +522,12 @@ final class Resolver {
                 block(s.body());
                 scope.close();
             }
-            case Return s -> s.value().ifPresent(this::expression);
+            case Return s -> {
+                s.value().ifPresent(this::expression);
+                if (returnsPlace && s.value().flatMap(Expression::root).filter(root -> root.name().equals("self")).isEmpty()) {
+                    error(s.at(), "the result must be a place that starts at 'self'", "such as 'return self.items[position]'");
+                }
+            }
             case Raise s -> expression(s.error());
             case Break s -> { }
             case Continue s -> { }
@@ -502,7 +536,11 @@ final class Resolver {
     }
 
     private void assignment(Assignment assignment) {
-        String name = assignment.target().getFirst();
+        if (!(assignment.target() instanceof Name variable)) {
+            expression(assignment.target());        // whether the place can be changed depends on types: it can behind a Ref
+            return;
+        }
+        String name = variable.name();
         Scope.Local local = scope.find(name);
         if (local == null) {
             if (symbols.containsKey(name)) {
@@ -511,7 +549,7 @@ final class Resolver {
                 unknown(assignment.at(), name, "variable");
             }
         } else if (!local.mutable()) {
-            error(assignment.at(), "'" + name + "' cannot be changed", "declare it with 'var', or a parameter with 'mut'");
+            error(assignment.at(), "'" + name + "' cannot be changed", name.equals("self") ? "write 'var self' in the signature" : "declare it with 'var'");
         } else if (local.lambda() < scope.lambda) {
             error(assignment.at(), "a lambda cannot change '" + name + "'", "it works with a copy; return the new value instead");
         }
@@ -570,6 +608,10 @@ final class Resolver {
                     expression(e.target());
                 }
             }
+            case Index e -> {
+                expression(e.target());
+                expression(e.index());
+            }
             case Call e -> {
                 expression(e.target());
                 e.typeArguments().forEach(this::type);
@@ -589,8 +631,11 @@ final class Resolver {
             case Lambda e -> {
                 scope.open();
                 scope.lambda++;
+                boolean outer = returnsPlace;
+                returnsPlace = false;
                 e.parameters().forEach(p -> declare(e.at(), p, false));
                 statement(e.body());
+                returnsPlace = outer;
                 scope.lambda--;
                 scope.close();
             }
@@ -677,8 +722,9 @@ final class Resolver {
             case BooleanLiteral e -> null;
             case StringLiteral e -> null;
             case Name e -> null;
-            case TypeName e -> null;
+            case TypeName e -> isLibraryName(e.name(), "Ref") ? e.at() : null;
             case Interpolation e -> first(e.parts());
+            case RecordLiteral e when e.type().filter(t -> isLibraryName(t.name(), "Ref")).isPresent() -> e.at();
             case RecordLiteral e -> first(e.fields().stream().map(FieldValue::value).toList());
             case ListLiteral e -> {
                 List<Expression> values = new ArrayList<>();
@@ -688,8 +734,9 @@ final class Resolver {
                 });
                 yield first(values);
             }
+            case Index e -> e.at();
             case Member e -> notConstant(e.target());
-            case Call e -> e.target() instanceof TypeName ? first(e.arguments()) : e.at();
+            case Call e -> e.target() instanceof TypeName t && !isLibraryName(t.name(), "Ref") ? first(e.arguments()) : e.at();
             case Unary e -> notConstant(e.operand());
             case Binary e -> first(List.of(e.left(), e.right()));
             case Choice e -> first(List.of(e.condition(), e.then(), e.otherwise()));

@@ -205,8 +205,12 @@ public final class Parser {
         List<TypeParameter> typeParameters = typeParameters();
         expect("(");
         List<Parameter> parameters = list(")", this::parameter);
-        Optional<Type> result = result();
-        return new Signature(at, name, typeParameters, parameters, requirements(this::usingParameter), result, raises());
+        boolean returnsPlace = at("->") && tokens.get(index + 1).is("var");
+        if (returnsPlace) {
+            index += 2;
+        }
+        Optional<Type> result = returnsPlace ? Optional.of(type()) : result();
+        return new Signature(at, name, typeParameters, parameters, requirements(this::usingParameter), result, returnsPlace, raises());
     }
 
     /** The 'using' of a signature. It stands after the result. */
@@ -235,13 +239,19 @@ public final class Parser {
 
     private Parameter parameter() {
         Position at = here();
-        boolean mutable = accept("mut");
+        if (at(TokenType.NAME) && current().text().equals("mut") && !tokens.get(index + 1).is(":")) {
+            throw error("'mut' does not exist in Kilan", "a function that changes its object takes 'var self'");
+        }
+        boolean mutable = accept("var");
         if (accept("self")) {
             return new Parameter(at, mutable, "self", accept(":") ? Optional.of(type()) : Optional.empty());
         }
+        if (mutable) {
+            throw error("only 'self' can be changed by a function", "return the new value, or take a 'Ref'");
+        }
         String name = name();
         expect(":");
-        return new Parameter(at, mutable, name, Optional.of(type()));
+        return new Parameter(at, false, name, Optional.of(type()));
     }
 
     private List<TypeParameter> typeParameters() {
@@ -349,7 +359,12 @@ public final class Parser {
             }
             default -> {
                 Expression expression = expression();
-                yield accept("=") ? new Assignment(at, path(expression), expression()) : new ExpressionStatement(at, expression);
+                if (!at("=")) {
+                    yield new ExpressionStatement(at, expression);
+                }
+                requirePlace(expression);
+                next();
+                yield new Assignment(at, expression, expression());
             }
         };
     }
@@ -384,16 +399,10 @@ public final class Parser {
         return new If(at, condition, then, accept("else") ? Optional.of(at("if") ? ifElse() : block()) : Optional.empty());
     }
 
-    private List<String> path(Expression target) {
-        return switch (target) {
-            case Name name -> List.of(name.name());
-            case Member member -> {
-                List<String> path = new ArrayList<>(path(member.target()));
-                path.add(member.name());
-                yield List.copyOf(path);
-            }
-            default -> throw new SyntaxError(new Diagnostic(target.at(), "only variables and their fields can be assigned", ""));
-        };
+    private static void requirePlace(Expression target) {
+        if (target.root().isEmpty()) {
+            throw new SyntaxError(new Diagnostic(target.at(), "only variables, their fields and elements can be assigned", ""));
+        }
     }
 
     /** What follows '=>': a block, an exit or an expression. */
@@ -489,6 +498,10 @@ public final class Parser {
             Position at = expression.at();
             if (accept(".")) {
                 expression = new Member(at, expression, at(TokenType.TYPE_NAME) ? typeName() : name());
+            } else if (accept("[")) {
+                Expression position = bracketed(this::expression);
+                expect("]");
+                expression = new Index(at, expression, position);
             } else if (at("(") || atTypeArguments()) {
                 List<Type> typeArguments = typeArguments();
                 expect("(");

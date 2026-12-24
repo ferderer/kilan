@@ -8,20 +8,20 @@ pub fn size<T>(self: Vector<T>) -> Int { return self.items.length() }
 
 pub fn is_empty<T>(self: Vector<T>) -> Bool { return self.items.length() == 0 }
 
-pub fn add<T>(mut self: Vector<T>, value: T) {
+pub fn add<T>(var self: Vector<T>, value: T) {
     if self.items.length() == self.items.capacity() {
         self.items = self.items.resized(self.items.capacity() * 2 + 4)
     }
     self.items.push(value)
 }
 
-pub fn remove_last<T>(mut self: Vector<T>) -> Option<T> {
+pub fn remove_last<T>(var self: Vector<T>) -> Option<T> {
     if self.is_empty() { return None }
     return Some(self.items.pop())
 }
 
 impl<T> FromItems<T> for Vector<T> {
-    fn from_items<E>(mut items: InputIterator<T, E>) -> Self raises E {
+    fn from_items<E>(items: InputIterator<T, E>) -> Self raises E {
         var result = Vector(buffer<T>(0))
         for item in items { result.add(item) }
         return result
@@ -34,7 +34,7 @@ impl<T> Forward<T> for Vector<T> {
     fn begin(self) -> Position { return 0 }
     fn end(self) -> Position { return self.items.length() }
     fn after(self, position: Position) -> Position { return position + 1 }
-    fn at(self, position: Position) -> T { return self.items.at(position) }
+    fn at(self, position: Position) -> T { return self.items[position] }
 }
 
 impl<T> Bidirectional<T> for Vector<T> {
@@ -47,13 +47,7 @@ impl<T> RandomAccess<T> for Vector<T> {
 }
 
 impl<T> Writable<T> for Vector<T> {
-    fn set(mut self, position: Position, value: T) { self.items.set(position, value) }
-
-    fn swap(mut self, a: Position, b: Position) {
-        const old = self.items.at(a)
-        self.items.set(a, self.items.at(b))
-        self.items.set(b, old)
-    }
+    fn place(var self, position: Position) -> var T { return self.items[position] }
 }
 
 impl<T> Iterable<T, none> for Vector<T> {
@@ -63,9 +57,9 @@ impl<T> Iterable<T, none> for Vector<T> {
 record VectorIterator<T> { items: Vector<T>, next_index: Int }
 
 impl<T> InputIterator<T, none> for VectorIterator<T> {
-    fn next(mut self) -> Option<T> {
+    fn next(var self) -> Option<T> {
         if self.next_index == self.items.size() { return None }
-        const value = self.items.at(self.next_index)
+        const value = self.items[self.next_index]
         self.next_index = self.next_index + 1
         return Some(value)
     }

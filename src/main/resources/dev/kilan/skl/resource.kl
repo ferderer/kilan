@@ -1,0 +1,7 @@
+// What must be closed. The end of the scope calls 'cleanup'; no program does.
+pub trait Resource {
+    fn cleanup(self)
+}
+
+// Satisfied by every type without 'Ref' and without a resource.
+pub trait Value {}

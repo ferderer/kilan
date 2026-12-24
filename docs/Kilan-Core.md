@@ -12,7 +12,9 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); built-in `test` blocks |
-| **Later** | `own`, `resource`, `share`, language blocks, `spec`, object stores, concurrency, index syntax `a[i]`, compound assignment, default trait methods, `catch` for blocks |
+| **Later** | Language blocks, `spec`, concurrency, compound assignment, default trait methods, `catch` for blocks |
+
+`Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
 
 Until stage 2, `print` is an ordinary function that needs no access. This is a temporary exception.
 
@@ -44,12 +46,13 @@ var count: Int = 0
 count = count + 1
 ```
 
-- `const` permits neither reassignment nor mutation. **Candidate:** this is deep and covers all nested fields and elements.
+- `const` permits neither reassignment nor changes. This covers all nested fields and elements, up to a `Ref` (§3.1).
 - `var` permits both.
 - The type may be omitted if it follows from the value.
 - Assignment and argument passing behave like copies. Changing one variable never changes another.
 - `==` compares contents. Every type is `Equatable` unless it contains a function. Generic code states the bound: `T: Equatable`.
-- At module level only `const` is allowed, and its value must be constant: literals, other constants, operators, and records, variants or collections of these. A module therefore has no state and no initialisation.
+- A change to a variable that is never read afterwards is a compile error. After `var line = order.lines[0]`, a change to `line` does not change `order`.
+- At module level only `const` is allowed, and its value must be constant: literals, other constants, operators, and records, variants or collections of these. A `Ref` is not constant, neither here nor as the default value of a field: everyone would share its object. A module therefore has no state and no initialisation.
 - There is no null. Absence is `Option<T>`.
 
 **Built-in types** are those with literals of their own: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Only their names are reserved. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
@@ -69,8 +72,48 @@ import skl.collections { Map, Vector }
 | `[...]` | `FromItems`, `Vector`, `Entry` |
 | `..` | A range type |
 | `==` | `Equatable` |
+| `.` | `Ref` |
+| End of a scope | `Resource` |
+| Check of what can be bound to a scope | `Value` |
 
 They are otherwise ordinary declarations without special rules. The other examples in this document omit imports.
+
+### 3.1 References
+
+A `Ref<T>` is an object with an identity that contains a value. Assigning it copies the reference, not the object, so several places can know the same object and see its changes.
+
+```kl
+record City {
+    name: String,
+    roads: Vector<Ref<City>> = [],
+}
+
+fn connect(a: Ref<City>, b: Ref<City>) {
+    a.roads.add(b)
+    b.roads.add(a)
+}
+
+fn found(name: String) -> Ref<City> {
+    return Ref(City { name: name })
+}
+```
+
+- The dot goes through the reference to the content: `city.name`.
+- The content can be changed even if the variable is `const` or a parameter.
+- Copying and `==` end at a `Ref`: two of them are equal if they are the same object. `snapshot(city)` returns the content as a value.
+- A `Ref` keeps its object alive and always refers to one.
+- **Candidate:** a `Ref<City>` does not fit where a `City` is expected. `replace(city, value)` exchanges the whole content.
+
+### 3.2 Places
+
+A place is a variable followed by any number of fields, elements and calls that return a place (§6.1). It can be changed in place if it starts with a `var` or passes through a `Ref`:
+
+```kl
+order.lines[0].quantity = 3
+city.roads.add(other)
+```
+
+`a[i]` reads an element with the function `at` of the collection and changes it with `place`. An assignment to a plain variable of type `Ref` replaces the reference, not the object.
 
 ## 4. Records, unions and enums
 
@@ -122,7 +165,8 @@ pub fn parse_email(text: String) -> Option<Email> {
 
 - A value of the record can therefore only be created by functions of the module, which can guarantee its properties.
 - The types of the fields are not part of the interface and may be less visible than the record.
-- Only a `pub` record can be opaque. **Open:** whether it can define its own `==`; two maps with the same entries in a different order should be equal.
+- Only a `pub` record can be opaque.
+- An opaque record can define its own `==` with `impl Equatable`. Two maps with the same entries in a different order are equal, for example. No other type can, because everyone sees its content.
 
 ### 4.2 Unions
 
@@ -190,7 +234,7 @@ fn check_limit(amount: Decimal, limit: Decimal) raises PaymentError {
 - Predefined values are constant, like those of a module-level `const`.
 - Fields can be read without `match`: `error.status`. If the underlying type is not a record, the value is `status.value`. Nothing can be changed.
 - `match` looks only at the name. `==` compares name and value. Two variants with equal values are therefore different.
-- An enum satisfies the traits of its underlying type and has its functions, except where they take `mut self` or use `Self` elsewhere. **Candidate:** an `impl` for the enum itself takes precedence.
+- An enum satisfies the traits of its underlying type and has its functions, except where they take `var self` or use `Self` elsewhere. **Candidate:** an `impl` for the enum itself takes precedence.
 - An enum value is not a value of the underlying type: `NotFound` cannot be passed as an `Int`.
 
 `Context` is a library collection from names to simple values. It accompanies an error into logs and responses. A value that the program itself needs gets a field of its own.
@@ -249,7 +293,7 @@ const ages: Map<String, Int> = ["Alice": 30, "Bob": 41]
 
 ```kl
 pub trait FromItems<T> {
-    fn from_items<E>(mut items: InputIterator<T, E>) -> Self raises E
+    fn from_items<E>(items: InputIterator<T, E>) -> Self raises E
 }
 ```
 
@@ -272,9 +316,8 @@ pub fn total(self: Order) -> Int {
 - There is no overloading: a name denotes one function per file, together with the `pub` functions of the directory, or one per type if the function has `self`.
 - A function with `self` is called only as `order.total()`, all others only as `rename(customer, "Bob")`.
 - **Candidate:** outside of `trait` and `impl`, `self` states its type and the function must be in the module that declares that type.
-- Parameters are read-only. A `mut` parameter changes the caller's variable; the argument must be a `var`. The same variable cannot be passed to two `mut` parameters of one call.
-- All arguments of a call are evaluated before the changing access of a `mut` parameter begins. `sort_range(items, items.begin(), items.end())` is therefore valid.
-- `mut` works in place, without a hidden copy. If the function ends with an error, changes made so far remain. A function that needs all-or-nothing behaviour checks first, or works on its own copy and assigns it at the end.
+- Parameters are read-only.
+- **Candidate:** a function whose `self` has a type parameter as its type, as in `reverse` (§8.3), must be in the module that declares one of its bounds.
 
 **Lambdas.** After `=>` stands an expression or a block. In a block, `return` ends the lambda.
 
@@ -283,7 +326,37 @@ const by_name = customers.iterator().map(c => c.name)
 const sum = numbers.iterator().fold(0, (a, b) => a + b)
 ```
 
-**Candidate:** a lambda captures copies of outer variables and cannot change them.
+**Candidate:** a lambda captures copies of outer variables and cannot change them. What is behind a captured `Ref` can be changed.
+
+### 6.1 Functions that change something
+
+`var self` states that a function changes the place before the dot:
+
+```kl
+pub fn rename(var self: Customer, name: String) {
+    self.name = name
+}
+```
+
+```kl
+var customer = Customer { id: 1, name: "Alice" }
+customer.rename("Bob")
+```
+
+- Only `self` can be marked. Whoever reads a call knows that only what stands before the dot can change, besides objects behind a `Ref`.
+- The function works in place, without a hidden copy. If it ends with an error, changes made so far remain. A function that needs all or nothing checks first, or works on its own copy and assigns it at the end.
+- The arguments are evaluated before the change begins. In `items.add_all(items)`, the argument keeps the old content.
+- While the function changes an object behind a `Ref`, any other access to this object is an error. The compiler reports it where it can prove it, otherwise it is a defect.
+
+`-> var T` states that the result is a place, which the caller can change:
+
+```kl
+fn first_line(var self: Order) -> var Line {
+    return self.lines[0]
+}
+```
+
+The function needs `var self` and must return a place that starts at `self`. The caller can only use the place at once, as in `order.first_line().quantity = 3`. It cannot be kept in a variable or a field.
 
 ## 7. Expressions and statements
 
@@ -310,7 +383,7 @@ fn describe(count: Int) -> String {
 
 | Precedence, high to low | Operators |
 |---|---|
-| Call, member | `f(x)`, `a.b` |
+| Call, member, element | `f(x)`, `a.b`, `a[i]` |
 | Unary | `!`, `-` |
 | Multiplicative | `*`, `/`, `%` |
 | Additive | `+`, `-` |
@@ -331,7 +404,7 @@ There are two loops: `while` and `for`. `for` is defined entirely by single-pass
 
 ```kl
 pub trait InputIterator<T, E> {
-    fn next(mut self) -> Option<T> raises E
+    fn next(var self) -> Option<T> raises E
 }
 
 pub trait Iterable<T, E> {
@@ -358,6 +431,7 @@ while true {
 ```
 
 - An iterator is itself iterable.
+- **Whoever passes on an `InputIterator` cannot use it afterwards.** It may read from a file, where a second pass is impossible. Assigning it, storing it, passing it as an argument, calling `map` or `collect` on it and using it in `for` count as passing on; calling `next` does not. An algorithm takes it as an ordinary parameter and advances its own copy.
 - Errors of `next` propagate like those of any call.
 - `0..10` creates a library value that yields 0 to 9.
 - `map`, `filter` and similar functions are lazy library functions. `collect()` builds the expected collection through `FromItems`.
@@ -375,10 +449,10 @@ Algorithms that revisit, reorder or search elements work with positions. The mod
 
 | C++ | Kilan |
 |---|---|
-| `*it` | `items.at(position)` |
+| `*it` | `items[position]` |
 | `++it`, `--it` | `items.after(position)`, `items.before(position)` |
 | `it + n`, `b - a` | `items.advance(position, n)`, `items.distance(a, b)` |
-| `*it = x` | `items.set(position, x)` |
+| `*it = x` | `items[position] = x` |
 
 ```kl
 pub trait Forward<T> {
@@ -400,10 +474,11 @@ pub trait RandomAccess<T>: Bidirectional<T> {
 }
 
 pub trait Writable<T>: Forward<T> {
-    fn set(mut self, position: Position, value: T)
-    fn swap(mut self, a: Position, b: Position)
+    fn place(var self, position: Position) -> var T
 }
 ```
+
+`items[position]` calls `at` to read and `place` to change. A collection decides which places it offers: a `Map` those of its values but not of its keys.
 
 `end` is the position after the last element. A range is a pair of positions that includes the first and excludes the last.
 
@@ -418,7 +493,7 @@ pub trait Writable<T>: Forward<T> {
 Contract:
 
 - Each operation takes constant time, amortised for `after` and `before`.
-- `set` and `swap` keep all positions valid.
+- Changing an element through `place` keeps all positions valid.
 - After insertion or removal, older positions are stale unless the container promises more. Using a stale position, or one from another container, yields some element or stops the program as a defect. It never accesses foreign memory.
 - `at(end)` and moving beyond either end are defects.
 - Position operations do not raise errors. Only `InputIterator` can fail.
@@ -450,20 +525,26 @@ Algorithms are library functions. Each requires only the capabilities it needs.
 pub fn find<T: Equatable, R: Forward<T>>(items: R, target: T) -> Option<R.Position> {
     var position = items.begin()
     while position != items.end() {
-        if items.at(position) == target { return Some(position) }
+        if items[position] == target { return Some(position) }
         position = items.after(position)
     }
     return None
 }
 
-pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(mut items: R) {
-    var left = items.begin()
-    var right = items.end()
+pub fn swap<T, R: Writable<T>>(var self: R, a: R.Position, b: R.Position) {
+    const old = self[a]
+    self[a] = self[b]
+    self[b] = old
+}
+
+pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var self: R) {
+    var left = self.begin()
+    var right = self.end()
     while left != right {
-        right = items.before(right)
+        right = self.before(right)
         if left == right { return }
-        items.swap(left, right)
-        left = items.after(left)
+        self.swap(left, right)
+        left = self.after(left)
     }
 }
 
@@ -473,7 +554,7 @@ pub fn lower_bound<T: Comparable, R: RandomAccess<T>>(items: R, target: T) -> R.
     while count > 0 {
         const half = count / 2
         const middle = items.advance(first, half)
-        if items.at(middle).compare(target) == Less {
+        if items[middle].compare(target) == Less {
             first = items.after(middle)
             count = count - half - 1
         } else {
@@ -483,10 +564,12 @@ pub fn lower_bound<T: Comparable, R: RandomAccess<T>>(items: R, target: T) -> R.
     return first
 }
 
-pub fn sort<T: Comparable, R: RandomAccess<T> & Writable<T>>(mut items: R) {
-    sort_range(items, items.begin(), items.end())
+pub fn sort<T: Comparable, R: RandomAccess<T> & Writable<T>>(var self: R) {
+    self.sort_range(self.begin(), self.end())
 }
 ```
+
+Algorithms that change a collection are called on it: `items.reverse()`.
 
 ### 8.4 Memory
 
@@ -500,9 +583,9 @@ pub foreign fn buffer<T>(capacity: Int) -> Buffer<T>
 pub foreign fn capacity<T>(self: Buffer<T>) -> Int
 pub foreign fn length<T>(self: Buffer<T>) -> Int
 pub foreign fn at<T>(self: Buffer<T>, index: Int) -> T
-pub foreign fn set<T>(mut self: Buffer<T>, index: Int, value: T)
-pub foreign fn push<T>(mut self: Buffer<T>, value: T)
-pub foreign fn pop<T>(mut self: Buffer<T>) -> T
+pub foreign fn place<T>(var self: Buffer<T>, index: Int) -> var T
+pub foreign fn push<T>(var self: Buffer<T>, value: T)
+pub foreign fn pop<T>(var self: Buffer<T>) -> T
 ```
 
 - Only elements that were added can be read. There are no uninitialised values.
@@ -643,7 +726,7 @@ pub record Route {
     handle: fn(Request) -> Response,
 }
 
-pub fn get<E: WebError>(mut self: Router, path: String, handler: fn(Request) -> Response raises E) {
+pub fn get<E: WebError>(var self: Router, path: String, handler: fn(Request) -> Response raises E) {
     self.routes.add(Route {
         path: path,
         handle: request => handler(request) catch error => error_response(error),
@@ -777,7 +860,7 @@ fn dispatch(request: Request, route: Route) -> Response raises AuthError {
 | Form | Meaning |
 |---|---|
 | `tx = db.begin()` | A given value, which the block can also use by name |
-| `InMemoryPolicyRepo {}` | A given value only for the calls in the block |
+| `InMemoryPolicyRepo(Ref([]))` | A given value only for the calls in the block |
 | `writer: TransactionalWriter` | A service that the compiler supplies, as in `using`, for use in the block itself |
 
 ```kl
@@ -855,12 +938,20 @@ Application          System -> Database
 A test replaces services by giving values. If it provides its own `PolicyRepo`, neither `policy_repo` nor `current_user` is called for it:
 
 ```kl
-with (InMemoryPolicyRepo {}, SilentEmitter {}) {
+with (InMemoryPolicyRepo(Ref([])), SilentEmitter {}) {
     check_creation()
 }
 ```
 
-**Candidate:** a value from `using` or `with` can only be used and passed on through `using`. Only `provide` functions and the head of `with` can store it in a field. It can neither be returned nor assigned to a variable; otherwise it could outlive its scope. Lambdas are to be decided with the memory model.
+A service that changes keeps its state behind a `Ref`:
+
+```kl
+record InMemoryPolicyRepo { policies: Ref<Vector<Policy>> }
+
+impl PolicyRepo for InMemoryPolicyRepo {
+    fn save(self, policy: Policy) { self.policies.add(policy) }
+}
+```
 
 Scopes say nothing about memory. An implementation can give each scope an arena, a garbage collector needs none. Cleaning up means closing connections and rolling back transactions, and happens in either case.
 
@@ -874,13 +965,38 @@ A function that requires services can be passed as a callback. Its services are 
 
 ```kl
 pub trait UserRouter {
-    fn get<E: WebError>(mut self, path: String, handler: fn(Request) -> Response using (User) raises E)
+    fn get<E: WebError>(var self, path: String, handler: fn(Request) -> Response using (User) raises E)
 }
 ```
 
 The caller provides the `User` in a `with` block. What depends on it, such as `PolicyRepo`, is built in the scope of that block, although the router does not know the type. All callbacks called in the same block share these services.
 
-**Open:** how a service changes its state, since it is shared and `mut` requires exclusive access; whether `mut` is needed at all. Both are decided with the memory model.
+### 12.5 Resources
+
+A resource is an object that must be closed, such as a file, a connection or a transaction. A type becomes one by stating its cleanup:
+
+```kl
+impl Resource for Transaction {
+    fn cleanup(self) {
+        if !self.is_committed() { rollback(self.handle) }
+    }
+}
+```
+
+- A resource has an identity like the object behind a `Ref`, but it belongs to a scope. Copying copies only the access to it.
+- The scope cleans up its resources in reverse order of their creation, each exactly once. Only the compiler calls `cleanup`, and it cannot raise errors. What can fail, such as `commit`, is called by the program before.
+- Functions are not scopes. A new resource belongs to the innermost scope that is active when it is created, or to the scope of the service that a `provide` function builds.
+- What contains access to a resource is bound to its scope: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one. If there are several, the innermost scope counts. It can neither be returned from the block of that scope nor stored outside of it.
+- The compiler assumes that a resource passed to a function may be contained in the result or in the object that the function changes. Behind a trait or a function type there can be a resource, unless the trait builds on `Value`: `trait Event: Value`.
+- `Value` is satisfied automatically by every type without `Ref` and without a resource. It cannot be implemented.
+
+```kl
+with (file = open_file(path)) {
+    for customer in read_customers(file) { print(customer.name) }
+}
+```
+
+**Open:** where a failure inside of `cleanup` is reported.
 
 ## 13. Grammar
 
@@ -907,9 +1023,9 @@ impl_item   = function | "type" uname "=" type ;
 bounds      = simple_type { "&" simple_type } ;
 function    = signature block ;
 signature   = "fn" lname [ type_params ] "(" list(param) ")"
-              [ "->" type ] [ "using" "(" list(using_param) ")" ] [ "raises" type ] ;
-param       = [ "mut" ] ( "self" [ ":" type ] | lname ":" type ) ;
-using_param = [ "mut" ] lname ":" type ;
+              [ "->" [ "var" ] type ] [ "using" "(" list(using_param) ")" ] [ "raises" type ] ;
+param       = [ "var" ] "self" [ ":" type ] | lname ":" type ;
+using_param = lname ":" type ;
 
 type_params = "<" list(type_param) ">" ;
 type_param  = uname [ ":" bounds ] ;
@@ -922,7 +1038,7 @@ function_type = "fn" "(" list(type) ")" [ "->" type ] [ "using" "(" list(type) "
 block       = "{" [ statement { NL statement } ] "}" ;
 statement   = binding | assignment | if | while | for | with | exit | expr ;
 binding     = ( "const" | "var" ) lname [ ":" type ] "=" expr ;
-assignment  = ( lname | "self" ) { "." lname } "=" expr ;
+assignment  = postfix "=" expr ;
 if          = "if" head block [ "else" ( if | block ) ] ;
 while       = "while" head block ;
 for         = "for" lname "in" head block ;
@@ -946,7 +1062,7 @@ range       = sum [ ".." sum ] ;
 sum         = product { ( "+" | "-" ) product } ;
 product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = { "!" | "-" } postfix ;
-postfix     = primary { "." ( lname | uname ) | call } ;
+postfix     = primary { "." ( lname | uname ) | "[" expr "]" | call } ;
 call        = [ type_args ] "(" list(expr) ")" [ "using" "(" list(lname "=" expr) ")" ] ;
 primary     = literal | lname | "self" | "(" expr ")" | list_literal
             | uname [ type_args ] [ [ "." uname ] "{" list(init) "}" ] ;
@@ -965,6 +1081,7 @@ Rules the grammar does not express:
 3. After `=>`, a `{` always starts a block.
 4. `using`, `raises` and `|` belong to the nearest function type. Parentheses change this.
 5. An unused variable is written with a leading underscore, or `_` alone.
+6. The left side of an assignment is a place (§3.2): it starts with a variable or `self`.
 
 ## 14. First acceptance cases
 
@@ -978,15 +1095,15 @@ Rules the grammar does not express:
 | C-06 | Undeclared error leaves a public function | Compile error naming call and error |
 | C-07 | `map` with a callback that cannot fail | No error at the caller |
 | C-08 | Callback `raises E`, function calls it without handling or naming `E` | Compile error |
-| C-09 | Collect the same iterator into `Vector` and `Set` | Decided by the expected type |
+| C-09 | Collect the same `InputIterator` twice | Compile error naming the first use |
 | C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible; accepted if its module is public or a package |
 | C-11 | Use a name that another directory declares, without importing it | Compile error with the import to add |
 | C-12 | Call a `self` function without a dot | Compile error with the correct form |
 | C-13 | `reverse` on a container without `Bidirectional` | Compile error naming the missing trait |
 | C-14 | Use a position after removing elements | Some element or a defect, never foreign memory |
 | C-15 | Implement `Bidirectional` without `Forward` | Compile error |
-| C-16 | Function changes a `mut` parameter, then raises an error | Caller sees the change |
-| C-17 | Read a variable in other arguments while passing it as `mut` | Accepted; arguments see the old value |
+| C-16 | Function with `var self` changes it, then raises an error | Caller sees the change |
+| C-17 | `items.add_all(items)` | Accepted; the argument has the old content |
 | C-18 | `raise` with a value that is not an enum | Compile error |
 | C-19 | `match` on a union without one member | Compile error naming the member |
 | C-20 | Register a handler with an error that does not satisfy `WebError` | Compile error naming the error |
@@ -1014,6 +1131,15 @@ Rules the grammar does not express:
 | C-42 | A transaction is the first to need the `PolicyRepo` of the request | Built in the scope of the request, not of the transaction |
 | C-43 | `with (user = admin)` in a function that received a `PolicyRepo` | Calls in the block receive a new repository for `admin` |
 | C-44 | `with (writer: TransactionalWriter)` without a transaction | Compile error naming the missing `DbTx` |
+| C-45 | Change a field through a `const` of type `Ref` | Accepted; visible through every other `Ref` to the object |
+| C-46 | Compare two `Ref` to different objects with equal content | Not equal; their snapshots are |
+| C-47 | Change a copy that is never read | Compile error with the direct form |
+| C-48 | `-> var T` without `var self`, or with a result that is not part of `self` | Compile error |
+| C-49 | Return an iterator over a file from the block of the file | Compile error naming the resource |
+| C-50 | Block with two resources ends with an error | Both cleaned up once, the later one first |
+| C-51 | Read an object through a second `Ref` while `var self` changes it | Compile error or defect, never a half-changed object |
+| C-52 | Implement `Value`, or `Equatable` for a record that is not opaque | Compile error |
+| C-53 | `Ref` in a constant of a module or in the default value of a field | Compile error |
 
 ## 15. Open points
 
@@ -1022,6 +1148,6 @@ Rules the grammar does not express:
 3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
 5. Listing all variants of an enum, for example to find a status by its code
-6. Own `==` for opaque records (§4.1)
-7. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
-8. Memory model: whether `mut` is needed, how shared services change their state, how values are kept from outliving their scope (§6, §12)
+6. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
+7. Functions that change a type of another module. A program can declare neither `items.shuffle()` nor another algorithm in place for a `Vector` (§6).
+8. Failures inside of `cleanup` (§12.5)
