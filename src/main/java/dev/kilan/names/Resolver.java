@@ -160,7 +160,7 @@ final class Resolver {
                     owner != null ? "it is a variant; import '" + owner + "'"
                         : source.files().stream().anyMatch(f -> hasReceiver(f, imported)) ? "a function with 'self' needs no import, it belongs to its type"
                         : suggestion(imported));
-            } else if (visibility(symbol.declaration()) == Visibility.PROVIDED) {
+            } else if (visibility(symbol.declaration()).isProvided()) {
                 error(statement.at(), "'" + imported + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
             } else if (visibility(symbol.declaration()) == Visibility.PRIVATE) {
                 error(statement.at(), "'" + imported + "' is not visible outside of '" + symbol.file().name() + "'", "mark it 'pub' there");
@@ -425,6 +425,7 @@ final class Resolver {
                 t.raises().ifPresent(this::type);
             }
             case UnionType t -> t.members().forEach(this::type);
+            case AllType t -> type(t.service());
         }
     }
 
@@ -693,7 +694,7 @@ final class Resolver {
         }
         List<Symbol> found = symbols.getOrDefault(name.name(), List.of());
         if (!found.isEmpty()) {
-            if (visibility(found.getFirst().declaration()) == Visibility.PROVIDED) {
+            if (visibility(found.getFirst().declaration()).isProvided()) {
                 error(name.at(), "'" + name.name() + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
             }
         } else if (hasReceiver(file, name.name()) || siblings(file).stream().anyMatch(f -> hasReceiver(f, name.name()))) {
@@ -887,7 +888,7 @@ final class Resolver {
             for (SourceFile source : other.files()) {
                 String declared = source == file ? null : unionWith(source, name) != null ? unionWith(source, name) : find(source, name) != null ? name : enumWith(source, name);
                 Declaration declaration = declared == null ? null : find(source, declared);
-                if (declaration == null || visibility(declaration) == Visibility.PROVIDED) {
+                if (declaration == null || visibility(declaration).isProvided()) {
                     continue;
                 }
                 if (visibility(declaration) == Visibility.PRIVATE) {

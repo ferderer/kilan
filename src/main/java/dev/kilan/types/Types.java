@@ -9,6 +9,7 @@ import dev.kilan.syntax.Ast.EnumDeclaration;
 import dev.kilan.syntax.Ast.FunctionDeclaration;
 import dev.kilan.syntax.Ast.FunctionType;
 import dev.kilan.syntax.Ast.ImplDeclaration;
+import dev.kilan.syntax.Ast.AllType;
 import dev.kilan.syntax.Ast.NamedType;
 import dev.kilan.syntax.Ast.RecordDeclaration;
 import dev.kilan.syntax.Ast.Signature;
@@ -305,6 +306,7 @@ final class Types {
                 t.result().map(r -> convert(r, names, scope, reporter)).orElse(Special.NOTHING),
                 t.raises().map(r -> convert(r, names, scope, reporter)).orElse(Type.NONE));
             case NamedType t -> convertNamed(t, names, scope, reporter);
+            case AllType t -> new Named(library("skl.collections", "Vector"), List.of(convert(t.service(), names, scope, reporter)));
         };
     }
 
@@ -651,6 +653,7 @@ final class Types {
         return switch (type) {
             case NamedType t -> t.name().equals("Self") || t.arguments().stream().anyMatch(Types::namesSelf);
             case UnionType t -> t.members().stream().anyMatch(Types::namesSelf);
+            case AllType t -> namesSelf(t.service());
             case FunctionType t -> t.parameters().stream().anyMatch(Types::namesSelf) || t.result().filter(Types::namesSelf).isPresent();
         };
     }

@@ -44,7 +44,14 @@ public sealed interface Ast {
 
     record TypeDefinition(Position at, String name, Type type) implements ImplItem {}
 
-    enum Visibility { PRIVATE, EXPORTED, PROVIDED }
+    /** Only the compiler calls provided functions. It takes one with 'default' if there is no other for the type. */
+    enum Visibility {
+        PRIVATE, EXPORTED, PROVIDED, PROVIDED_BY_DEFAULT;
+
+        public boolean isProvided() {
+            return this == PROVIDED || this == PROVIDED_BY_DEFAULT;
+        }
+    }
 
     /** Only foreign functions have no body. */
     record FunctionDeclaration(Position at, Visibility visibility, Signature signature, Optional<Block> body) implements Declaration, ImplItem {}
@@ -75,6 +82,9 @@ public sealed interface Ast {
 
     /** {@code A | B}; without members it stands for {@code none}. */
     record UnionType(Position at, List<Type> members) implements Type {}
+
+    /** {@code all Route}: every service of the type, as a {@code Vector<Route>}. Only for what the compiler supplies. */
+    record AllType(Position at, Type service) implements Type {}
 
     // Statements
 

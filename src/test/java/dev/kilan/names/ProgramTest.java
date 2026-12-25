@@ -88,6 +88,7 @@ class ProgramTest {
         "print(self)~ 6:11: this function has no 'self'",
         "area(p)~ 6:5: 'area' is a function with 'self' (call it as 'value.area(...)')",
         "p.area()~",
+        "fallback()~ 6:5: 'fallback' is a 'provide' function (only the compiler calls it; require its type with 'using')",
         "service()~ 6:5: 'service' is a 'provide' function (only the compiler calls it; require its type with 'using')",
         "const d = Ok~ 6:15: 'Ok' is ambiguous (write 'Result.Ok' or 'Status.Ok')",
         "const d = Status.Ok~",
@@ -111,6 +112,7 @@ class ProgramTest {
             fn each(f: fn(Int)) { f(1) }
             fn area(self: Point) -> Int { return self.x }
             provide fn service() -> Point { return Point(1) }
+            default provide fn fallback() -> Point { return Point(1) }
             record Point { x: Int }
             enum Status { Ok, Failed }
             const limit = 1
@@ -190,6 +192,7 @@ class ProgramTest {
         "pub fn a() { const _b: B = B(1) }~",
         "pub trait A { | fn a(self) -> B | }~ x/y/a.kl:4:15: 'B' is less visible than 'A' ('A' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
         "provide fn a() -> B { return B(1) }~",
+        "pub fn a() using (b: all B) {}~ x/y/a.kl:3:26: 'B' is less visible than 'a' ('a' is visible in 'x/', 'B' only in the file 'x/y/a.kl')",
     })
     void requiresVisibleTypesInVisibleDeclarations(String declaration, String expected) {
         String source = "import x.y.z { D }\nimport skl.collections { Vector }\n" + declaration.replace(" | ", "\n") + "\nrecord B { value: Int }\nenum E { F }";

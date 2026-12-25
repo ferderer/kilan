@@ -861,6 +861,7 @@ The compiler adds these arguments to the call. It takes them from the enclosing 
 - If several values have a matching type, the one with the name of the parameter is taken: `using (report_db: Database)` takes `report_db`. The name of a `provide` function is the name of its service.
 - A missing value is a compile-time error, and so are several matching values of which none has the right name. A call can also state the value: `write_rows(rows) using (db = target)`.
 - `using` passes access, not a copy.
+- `using (routes: all Route)` asks for every service of the type, as a `Vector<Route>` (§12.4).
 - In a signature, `using` stands after the result and before `raises`: `fn find(id: Int) -> Policy using (db: Database) raises NotFound`.
 
 ### 12.2 Providing for a block: `with`
@@ -879,7 +880,7 @@ fn dispatch(request: Request, route: Route) -> Response raises AuthError {
 |---|---|
 | `tx = db.begin()` | A given value, which the block can also use by name |
 | `InMemoryPolicyRepo(Ref([]))` | A given value only for the calls in the block |
-| `writer: TransactionalWriter` | A service that the compiler supplies, as in `using`, for use in the block itself |
+| `writer: TransactionalWriter` | A service that the compiler supplies, as in `using`, for use in the block itself; `routes: all Route` is possible, too |
 
 ```kl
 fn create(draft: PolicyDraft) using (db: Database, repo: PolicyRepo) raises DatabaseError {
@@ -934,7 +935,44 @@ fn main() using (system: System) raises DatabaseError | AuthError {
 - `provide` is a visibility of its own and cannot be combined with `pub`. Such a function can neither be called nor imported, not even in its own file. It has no ordinary parameters. Several functions can provide the same type under different names.
 - The compiler builds only what is needed, dependencies first. Errors belong to the call that needs the service.
 - A cycle is a compile-time error.
-- A given value takes precedence over a `provide` function of the same type, which is then not called.
+- Several values can have the type that is needed. **First the rank decides:** a given value goes before a `provide` function, and this before a `default provide` function. What has a lower rank is not called. Only among several of the same rank the name decides (§12.1). If it does not, the compile error names all of them.
+- A `provide` function never receives its own result. It can therefore choose between others or extend what it replaces.
+
+**Defaults.** With `default provide`, a library supplies a service that a program can replace. It is used only if nothing else provides the type:
+
+```kl
+// In a web library
+default provide fn trie_router() -> Router using (routes: all Route) {
+    return TrieRouter { routes: routes }
+}
+
+default provide fn dispatcher() -> Dispatcher using (router: Router) {
+    return StandardDispatcher { router: router }
+}
+
+// In the application or in another library
+provide fn fast_router() -> Router using (routes: all Route) {
+    return FastRouter { routes: routes }
+}
+```
+
+The dispatcher receives `fast_router`, because services are chosen for the whole program and not for each package. It does not matter who depends on whom.
+
+If two libraries provide a `Router` by default, the application chooses one by its name:
+
+```kl
+provide fn router() -> Router using (trie_router: Router) {
+    return trie_router
+}
+```
+
+If two libraries provide one without `default`, only a given value can decide:
+
+```kl
+with (routes: all Route, router = FastRouter { routes: routes }) {
+    serve()
+}
+```
 
 **Scopes.** The active scopes form a tree with the application as its root. A function sees the path from its own scope to the root.
 
@@ -951,7 +989,7 @@ Application          System -> Database
 - A service never lives longer than its inputs, so it can keep them in fields. The program states no lifetimes; they follow from the inputs.
 - At the end of a scope its contents are cleaned up in reverse order of their creation.
 
-**Where services are built.** Whoever introduces a value can have built what depends on it. `main` introduces `System`, `with` its given values, and the caller of a callback what the type of the callback names (§12.4). `main` and tests are the root and can have everything built. In any other place, a service that depends on no value introduced there must be declared with `using`. In `create` above, `TransactionalWriter` is built because it depends on `tx`; `repo`, its other input, is declared. A signature therefore still shows everything a function has access to.
+**Where services are built.** Whoever introduces a value can have built what depends on it. `main` introduces `System`, `with` its given values, and the caller of a callback what the type of the callback names (§12.5). `main` and tests are the root and can have everything built. In any other place, a service that depends on no value introduced there must be declared with `using`. In `create` above, `TransactionalWriter` is built because it depends on `tx`; `repo`, its other input, is declared. A signature therefore still shows everything a function has access to.
 
 A test replaces services by giving values. If it provides its own `PolicyRepo`, neither `policy_repo` nor `current_user` is called for it:
 
@@ -977,7 +1015,33 @@ Scopes say nothing about memory. An implementation can give each scope an arena,
 
 Plug-ins that are known only at run time are not part of this mechanism. They register with an object that the application passes to them, and are looked up as `Option`.
 
-### 12.4 Callbacks
+### 12.4 Collecting services: `all`
+
+Routes, health checks or event handlers are declared in many places and needed in one. `all` collects them at compile time, without a registry and without reflection:
+
+```kl
+provide fn policy_list() -> Route using (policies: Policies) {
+    return get("/policies", request => list_policies(request))
+}
+
+provide fn health() -> Route {
+    return get("/health", request => check_health(request))
+}
+```
+
+The router of §12.3 receives both.
+
+- `all T` consists of the results of all `provide` functions for `T` in the whole program, packages included, and of the given values of this type. If there are none, it is empty.
+- `default provide` is ignored. It supplies what can be replaced; a library that contributes to a collection uses `provide`. What it contributes is switched off by configuration, which it requires as a service with a default. Nothing in the language is needed for this.
+- Given values hide others as described in §12.2: `with (FakeRoute)` replaces the whole content, `with (health = ...)` only the one with this name.
+- Nothing is left out silently. If a `provide` function needs a service that does not exist where the collection is built, the compile error names the function and what it lacks.
+- The collection belongs to a scope like any other service: to the innermost one that owns an input of one of its elements.
+- The order is fixed, by module and name, but has no meaning. Whoever needs an order gives the elements a field for it.
+- Elsewhere in a program, a function passes on what it has declared: a call to a function with `using (routes: all Route)` needs the same in its own signature, unless it stands where services are built.
+
+`all` and `default` are ordinary names everywhere else.
+
+### 12.5 Callbacks
 
 A function that requires services can be passed as a callback. Its services are taken from the place where it is passed on. If the caller of the callback supplies a value, the type says so:
 
@@ -989,7 +1053,7 @@ pub trait UserRouter {
 
 The caller provides the `User` in a `with` block. What depends on it, such as `PolicyRepo`, is built in the scope of that block, although the router does not know the type. All callbacks called in the same block share these services.
 
-### 12.5 Resources
+### 12.6 Resources
 
 A resource is an object that must be closed, such as a file, a connection or a transaction. A type becomes one by stating its cleanup:
 
@@ -1026,7 +1090,7 @@ import      = "import" lname { "." lname } "{" list(name) "}" ;
 name        = lname | uname ;
 
 declaration = [ "pub" ] ( record | union | enum | trait | function | foreign | constant )
-            | "pub" "opaque" record | "provide" function | impl ;
+            | "pub" "opaque" record | [ "default" ] "provide" function | impl ;
 foreign     = "foreign" signature ;
 constant    = "const" lname [ ":" type ] "=" expr ;
 record      = "record" uname [ type_params ] [ "{" list(field) "}" ] ;
@@ -1043,7 +1107,7 @@ function    = signature block ;
 signature   = "fn" lname [ type_params ] "(" list(param) ")"
               [ "->" [ "var" ] type ] [ "using" "(" list(using_param) ")" ] [ "raises" type ] ;
 param       = [ "var" ] ( "self" [ ":" type ] | lname ":" type ) ;
-using_param = lname ":" type ;
+using_param = lname ":" [ "all" ] type ;
 
 type_params = "<" list(type_param) ">" ;
 type_param  = uname [ ":" bounds ] ;
@@ -1060,7 +1124,7 @@ assignment  = postfix "=" expr ;
 if          = "if" head block [ "else" ( if | block ) ] ;
 while       = "while" head block ;
 for         = "for" lname "in" head block ;
-with        = "with" "(" list([ lname "=" ] expr | lname ":" type) ")" block ;
+with        = "with" "(" list([ lname "=" ] expr | using_param) ")" block ;
 exit        = "return" [ expr ] | "raise" expr | "break" | "continue" ;
 
 expr        = lambda | match | choice [ catch ] ;
@@ -1161,6 +1225,14 @@ Rules the grammar does not express:
 | C-54 | `swap(var a, var a)` or `swap(var items[i], var items[j])` | Compile error; `swap(var a.first, var a.last)` is accepted |
 | C-55 | `reverse(items)` without `var`, or `find(var items, x)` with it | Compile error with the correct form |
 | C-56 | Function with `self` for a type of another module | Compile error naming that module |
+| C-57 | `all Route` with two `provide` functions and one `default provide` for `Route` | The two ordinary ones, always in the same order |
+| C-58 | `all Route` without any `provide` for `Route` | Empty |
+| C-59 | `default provide` for `Router` in a library, `provide` in the application, both named like the parameter or not | The one of the application |
+| C-60 | Two `default provide` for `Router`, none without `default` | Compile error naming both |
+| C-61 | The same with `provide fn router() -> Router using (trie_router: Router)` | `trie_router` everywhere |
+| C-62 | `provide fn logging_router() -> Router using (router: Router)` and one `default provide` for `Router` | It receives the default; everyone else receives `logging_router` |
+| C-63 | An element of `all Route` needs the `Request`, the router is needed in `main` | Compile error naming the function that provides the element |
+| C-64 | `with (FakeRoute)` around a call that needs `all Route` | Contains only the `FakeRoute` |
 
 ## 15. Open points
 
@@ -1170,4 +1242,4 @@ Rules the grammar does not express:
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
 5. Listing all variants of an enum, for example to find a status by its code
 6. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
-7. Failures inside of `cleanup` (§12.5)
+7. Failures inside of `cleanup` (§12.6)
