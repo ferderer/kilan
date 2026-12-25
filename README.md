@@ -5,6 +5,7 @@ A general-purpose programming language for human and AI-assisted software engine
 **Status:** design and first prototype. Parser, name resolution and most of the type checker work. Errors after `raises`, services in `using` and the scope of resources are not checked yet, and there is no way to run programs.
 
 - [Kilan Core](docs/Kilan-Core.md) — the minimal specification that the prototype implements
+- [Generics](docs/Generics.md) — open questions for choosing a model of generics
 
 ## Build
 
