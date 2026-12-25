@@ -611,6 +611,8 @@ pub foreign fn pop<T>(var self: Buffer<T>) -> T
 
 ## 9. Traits and generics
 
+**Candidate:** this chapter as a whole. It describes what the prototype does; the model of generics has not been chosen yet. `Generics.md` collects the questions.
+
 ```kl
 pub trait Comparable {
     fn compare(self, other: Self) -> Ordering
