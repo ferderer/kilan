@@ -108,6 +108,12 @@ public final class Parser {
     private Declaration declaration(boolean exported) {
         rejectForeignWord();
         Position at = here();
+        if (acceptName("default")) {
+            if (!at("provide")) {
+                throw error("expected 'provide' after 'default', found " + current().describe(), "only a 'provide' function can be a default");
+            }
+            return provided(exported, Visibility.PROVIDED_BY_DEFAULT);
+        }
         return switch (current().type() == TokenType.KEYWORD ? current().text() : "") {
             case "record", "opaque" -> {
                 if (at("opaque") && !exported) {
@@ -156,17 +162,22 @@ public final class Parser {
                 }
                 yield new FunctionDeclaration(at, exported ? Visibility.EXPORTED : Visibility.PRIVATE, signature, Optional.empty());
             }
-            case "provide" -> {
-                if (exported) {
-                    throw error("'provide' and 'pub' cannot be combined", "only the compiler calls these functions");
-                }
-                next();
-                yield function(Visibility.PROVIDED);
-            }
+            case "provide" -> provided(exported, Visibility.PROVIDED);
             case "const" -> new ValueDeclaration(at, exported, binding());
             case "var" -> throw error("a module has no variables", "use 'const', or pass the value to the functions that need it");
             default -> throw error("expected a declaration, found " + current().describe(), "");
         };
+    }
+
+    private FunctionDeclaration provided(boolean exported, Visibility visibility) {
+        if (exported) {
+            throw error("'provide' and 'pub' cannot be combined", "only the compiler calls these functions");
+        }
+        expect("provide");
+        if (at(TokenType.NAME) && current().text().equals("default")) {
+            throw error("'default' stands before 'provide'", "write 'default provide fn'");
+        }
+        return function(visibility);
     }
 
     private Field field() {
@@ -237,7 +248,16 @@ public final class Parser {
         if (at("var")) {
             throw error("a service cannot be 'var'", "it keeps its state behind a 'Ref'");
         }
-        return parameter();
+        return service();
+    }
+
+    /** What the compiler supplies: {@code db: Database} or {@code routes: all Route}. */
+    private Parameter service() {
+        Position at = here();
+        String name = name();
+        expect(":");
+        Position start = here();
+        return new Parameter(at, false, name, Optional.of(acceptName("all") ? new AllType(start, type()) : type()));
     }
 
     private Parameter parameter() {
@@ -284,6 +304,9 @@ public final class Parser {
             return new FunctionType(at, parameters, requirements(this::type), result, raises());
         }
         if (at(TokenType.NAME)) {
+            if (current().text().equals("all") && tokens.get(index + 1).type() == TokenType.TYPE_NAME) {
+                throw error("'all' is possible only for services", "write 'using (routes: all Route)', or 'Vector<Route>' for a given collection");
+            }
             throw error("expected a type, found " + current().describe(), "type names start with an uppercase letter");
         }
         return new NamedType(at, typeName(), typeArguments(), accept(".") ? Optional.of(typeName()) : Optional.empty());
@@ -373,7 +396,7 @@ public final class Parser {
         if (at(TokenType.NAME) && tokens.get(index + 1).is("=")) {
             return provision();
         }
-        return at(TokenType.NAME) && tokens.get(index + 1).is(":") ? parameter() : new Provision(here(), Optional.empty(), expression());
+        return at(TokenType.NAME) && tokens.get(index + 1).is(":") ? service() : new Provision(here(), Optional.empty(), expression());
     }
 
     private Provision provision() {

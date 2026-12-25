@@ -162,6 +162,17 @@ class ParserTest {
     }
 
     @Test
+    void readsDefaultsAndCollectedServices() {
+        var router = (FunctionDeclaration) declaration("default provide fn router() -> Router using (routes: all Route, log: Log) { return a }");
+        assertEquals(Visibility.PROVIDED_BY_DEFAULT, router.visibility());
+        assertInstanceOf(AllType.class, router.signature().using().getFirst().type().orElseThrow());
+        assertInstanceOf(NamedType.class, router.signature().using().getLast().type().orElseThrow());
+        var with = assertInstanceOf(With.class, statements("with (routes: all Route, router = Fast(routes)) { serve() }").getFirst());
+        assertInstanceOf(AllType.class, ((Parameter) with.items().getFirst()).type().orElseThrow());
+        assertEquals("", errors("fn all(default: Int) -> Int {\n const all = default\n return all\n}"));
+    }
+
+    @Test
     void readsProvidedValues() {
         var with = assertInstanceOf(With.class, statements("with (db = open(), InMemoryRepo {}, writer: Writer) { serve() }").getFirst());
         assertEquals(Optional.of("db"), ((Provision) with.items().getFirst()).name());
@@ -172,6 +183,10 @@ class ParserTest {
     @ParameterizedTest
     @CsvSource(delimiter = ';', quoteCharacter = '`', value = {
         "pub provide fn a() -> B { }; 1:5: 'provide' and 'pub' cannot be combined (only the compiler calls these functions)",
+        "pub default provide fn a() -> B { }; 1:13: 'provide' and 'pub' cannot be combined (only the compiler calls these functions)",
+        "provide default fn a() -> B { }; 1:9: 'default' stands before 'provide' (write 'default provide fn')",
+        "default fn a() -> B { };     1:9: expected 'provide' after 'default', found 'fn' (only a 'provide' function can be a default)",
+        "fn a(b: all B) { };          1:9: 'all' is possible only for services (write 'using (routes: all Route)', or 'Vector<Route>' for a given collection)",
         "fn a() using (b: B) -> C { }; 1:21: the result must come before 'using' (write '-> Policy using (db: Database)')",
         "fn a(b: fn() using (B) -> C) { }; 1:24: the result must come before 'using' (write '-> Policy using (db: Database)')",
         "fn a(mut b: B) { };          1:6: 'mut' does not exist in Kilan (write 'var' before a parameter that the function changes)",

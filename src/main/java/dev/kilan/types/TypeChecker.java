@@ -316,6 +316,7 @@ public final class TypeChecker {
                 checkMembers(m);
             });
             case NamedType t -> t.arguments().forEach(this::checkMembers);
+            case AllType t -> checkMembers(t.service());
             case FunctionType t -> {
                 t.parameters().forEach(this::checkMembers);
                 t.result().ifPresent(this::checkMembers);
