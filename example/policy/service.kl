@@ -7,9 +7,9 @@ pub trait Policies {
     fn exists(self, id: Int) -> Bool
 }
 
-record PolicyService { repository: PolicyRepository }
+record PolicyService<R> { repository: R }
 
-impl Policies for PolicyService {
+impl<R: PolicyRepository> Policies for PolicyService<R> {
     fn count(self) -> Int { return self.repository.all().size() }
 
     fn exists(self, id: Int) -> Bool {

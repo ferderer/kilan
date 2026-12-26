@@ -8,9 +8,9 @@ pub trait PolicyRepository {
     fn save(self, draft: PolicyDraft) raises DatabaseFailure
 }
 
-record SqlPolicyRepository { database: Database }
+record SqlPolicyRepository<D> { database: D }
 
-impl PolicyRepository for SqlPolicyRepository {
+impl<D: Database> PolicyRepository for SqlPolicyRepository<D> {
     fn all(self) -> Vector<PolicyDraft> { return [] }
 
     fn find(self, id: Int) -> Option<PolicyDraft> { return None }

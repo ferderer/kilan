@@ -4,10 +4,12 @@ import skl { Option }
 pub opaque record Range { first: Int, end: Int }
 
 impl Iterable<Int, none> for Range {
-    fn iterator(self) -> InputIterator<Int, none> { return RangeIterator { next_value: self.first, end: self.end } }
+    type Iterator = RangeIterator
+
+    fn iterator(self) -> Iterator { return RangeIterator { next_value: self.first, end: self.end } }
 }
 
-record RangeIterator { next_value: Int, end: Int }
+pub opaque record RangeIterator { next_value: Int, end: Int }
 
 impl InputIterator<Int, none> for RangeIterator {
     fn next(var self) -> Option<Int> {

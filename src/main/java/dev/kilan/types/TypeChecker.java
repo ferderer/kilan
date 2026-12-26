@@ -262,6 +262,14 @@ public final class TypeChecker {
             for (int i = 0; i < own; i++) {
                 substitution.put(declared.typeParameters().get(i), function.typeParameters().get(impl.parameters().size() + i));
             }
+            for (int i = 0; i < own; i++) {
+                List<Type> a = declared.typeParameters().get(i).bounds;
+                List<Type> b = function.typeParameters().get(impl.parameters().size() + i).bounds;
+                same &= a.size() == b.size();
+                for (int j = 0; same && j < a.size(); j++) {
+                    same = types.unify(types.substitute(a.get(j), substitution), b.get(j));
+                }
+            }
             for (int i = 0; i < declared.parameters().size(); i++) {
                 Argument a = declared.parameters().get(i);
                 Argument b = function.parameters().get(i);
@@ -291,8 +299,8 @@ public final class TypeChecker {
             Signature syntax = function.syntax();
             syntax.typeParameters().forEach(p -> p.bounds().forEach(this::trait));
             syntax.parameters().forEach(p -> p.type().ifPresent(this::written));
-            syntax.using().forEach(p -> p.type().ifPresent(this::written));
-            syntax.result().ifPresent(this::written);
+            syntax.using().forEach(p -> p.type().ifPresent(this::service));
+            syntax.result().ifPresent(function.visibility().isProvided() ? this::service : this::written);
             syntax.raises().ifPresent(this::raised);
         });
     }
@@ -304,7 +312,24 @@ public final class TypeChecker {
         return type;
     }
 
+    /** A service can be named by a trait, because the compiler knows the one type that is meant. */
+    private Type service(Ast.Type syntax) {
+        Type type = types.convert(syntax, names, scope, this::error);
+        if (!(syntax instanceof AllType all ? isTrait(all.service()) : isTrait(syntax))) {
+            checkMembers(syntax);
+        }
+        return type;
+    }
+
+    private boolean isTrait(Ast.Type syntax) {
+        return types.convert(syntax, names, scope, Types.Reporter.SILENT) instanceof Named n && n.isTrait();
+    }
+
+    /** Reports traits that are used as types and what cannot be part of a union. */
     private void checkMembers(Ast.Type syntax) {
+        if (isTrait(syntax)) {
+            error(syntax.at(), "the trait '" + ((NamedType) syntax).name() + "' is not the type of a value", "use a type parameter, as in 'fn f<T: " + ((NamedType) syntax).name() + ">(value: T)'");
+        }
         switch (syntax) {
             case UnionType u -> u.members().forEach(m -> {
                 Type member = types.resolve(types.convert(m, names, scope, Types.Reporter.SILENT));
@@ -313,7 +338,9 @@ public final class TypeChecker {
                 } else if (member instanceof Type.Parameter || member instanceof Type.Function) {
                     error(m.at(), "'" + member + "' cannot be part of a union", "members are records, enums, basic types and other unions");
                 }
-                checkMembers(m);
+                if (!isTrait(m)) {
+                    checkMembers(m);
+                }
             });
             case NamedType t -> t.arguments().forEach(this::checkMembers);
             case AllType t -> checkMembers(t.service());
@@ -352,7 +379,7 @@ public final class TypeChecker {
                 declare("self", function.receiver().type(), function.receiver().mutable());
             }
             function.parameters().forEach(p -> declare(p.name(), p.type(), p.mutable()));
-            function.using().forEach(p -> declare(p.name(), p.type(), false));
+            function.using().forEach(p -> declare(p.name(), types.anonymous(p.type(), p.name()), false));
             result = function.result();
             boolean completes = block(body);
             blocks.pop();
@@ -463,7 +490,7 @@ public final class TypeChecker {
                             Type type = value(given.value(), null);
                             given.name().ifPresent(name -> declare(name, type, false));
                         }
-                        case Ast.Parameter required -> declare(required.name(), written(required.type().orElseThrow()), false);
+                        case Ast.Parameter required -> declare(required.name(), types.anonymous(service(required.type().orElseThrow()), required.name()), false);
                     }
                 }
                 boolean completes = block(s.body());
