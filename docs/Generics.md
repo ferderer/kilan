@@ -1,6 +1,6 @@
 # Kilan Generics — Open Questions
 
-**Working paper · 2026-12-26 · nothing here is decided**
+**Working paper · 2026-12-26 · questions 1 and 6 are decided (§7), the others are open**
 
 Starting point for choosing a model of generics from the ground up. `Kilan-Core.md` §9 describes what the prototype does today. That was assumed on the way and never discussed, so it is no argument for keeping it.
 
@@ -76,3 +76,111 @@ It bears directly on questions 1 and 5:
 4. Try the result in the type checker, then rewrite Core §9.
 
 Stage 3 of the type checker (sets of errors) waits for this, because it relies on type parameters for errors.
+
+Step 1 is done. The comparison of the models is a separate paper in the project, `Kilan-Generics-Models.md`.
+
+## 7. Traits as concepts
+
+An idea of the author, worked out here. ⚙ marks what the type checker accepts or rejects as described. It only checks types; programs cannot run yet.
+
+**Decided by the author on 2026-12-26:**
+
+1. The body of a generic function is checked once, against the traits that its signature states.
+2. A trait is a condition on types and never the type of a value, not even in a field.
+3. A function without `self` can be called on a type parameter: `C.from_items(items)`.
+4. A union can contain a generic type several times. A pattern cannot tell these members apart.
+
+Everything else in this section is a candidate.
+
+### 7.1 What follows
+
+- `fn same(a: Comparable, b: Comparable)` does not exist. `fn same<T: Comparable>(a: T, b: T)` does, and `same(1, "a")` finds no `T` ⚙.
+- Positions of two collections cannot be mixed, because `A.Position` and `B.Position` are different types ⚙.
+- A union satisfies a trait if its members satisfy it with the union as `Self`. `Int | String` is not `Comparable`, a union of errors still satisfies `WebError` ⚙.
+- With `using (repo: PolicyRepo)`, the function knows only that `repo` has some type that satisfies the trait. Two services have two types ⚙.
+
+What replaces values of a trait:
+
+| Need | Means |
+|---|---|
+| One type, known at compile time | Type parameter |
+| Several known types, chosen at run time | Union: `SqlRepo | MemoryRepo` satisfies `PolicyRepo` ⚙ |
+| Types that are not known, such as plug-ins | Record with functions, like `Route` |
+
+`all T` for a trait is a `Vector` of the union of all provided types. The type checker does not form this union yet.
+
+### 7.2 Inspection: `Record` and `Field`
+
+The description of a field carries two types: the record it belongs to and its own. The compiler implements the trait `Record` for every record, as it does with `Equatable`:
+
+```kl
+// F is the union of all field descriptions, such as Field<Customer, Int> | Field<Customer, String>
+pub trait Record<F> { fn fields() -> Vector<F> }
+
+pub opaque record Field<T, V> { name: String }
+pub fn get<T, V>(self: Field<T, V>, object: T) -> V
+
+pub opaque record Draft<T>              // an object under construction
+pub fn set<T, V>(var self: Draft<T>, field: Field<T, V>, value: V)
+pub fn finish<T>(self: Draft<T>) -> T
+```
+
+A library states what it does with one field. There, `V` is one fixed type:
+
+```kl
+impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
+    fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError {
+        target.set(self, V.from_json(members.get(self.name()).or(JsonNull)))
+    }
+}
+
+pub fn read_record<T: Record<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
+    var target = draft<T>()
+    match json {
+        JsonObject(members) => { for field in T.fields() { field.read(members, var target) } }
+        _ => raise WrongType
+    }
+    return target.finish()
+}
+```
+
+- `set` takes a `Field<T, V>` and a `V`, so the name of a field and its type cannot be separated.
+- The union `F` satisfies `ReadableField<T>` if every member does, and a member does if its `V` satisfies `FromJson`. No new kind of loop is needed.
+- ⚙ `src/test/resources/json` reads and writes nested and optional fields. Its `impl Record` is written by hand.
+- A type states with a one-line `impl` that it can become JSON or be read from it. An opaque record satisfies `Record` only in its own module.
+- Copying a function for each type is an optimisation after the check. Copying it before would mean checking at each use, as in Zig.
+
+Open: default values of fields that are missing, other names in JSON, enums, the names of the members of a union.
+
+### 7.3 Default functions in traits
+
+A function in a trait can have a body. It applies to every type that does not implement the function itself:
+
+```kl
+pub trait InputIterator<T, E> {
+    fn next(var self) -> Option<T> raises E
+
+    fn map<U, F>(self, f: fn(T) -> U raises F) -> MapIterator<Self, T, U, E, F> {
+        return MapIterator { source: self, f: f }
+    }
+}
+```
+
+**Why.** Two gaps have no other solution so far. `items.map(...)` needs a type or a trait to belong to, and `distance` needs a slow way for all collections and a fast one for some.
+
+**Rules.**
+
+1. The body is checked once and can use only what the trait and those it builds on promise.
+2. An `impl` can replace the function with the same signature. It must implement all functions without a body.
+3. If two traits of a type have a function of the same name, a call with a dot is an error.
+4. A default function does not prevent a union from satisfying the trait, even if it uses `Self` elsewhere: it runs for the union as a whole.
+
+**When.** A default function belongs into a trait only if it must be called with a dot in a chain, or if a type can do it better. Everything else remains a free function, as in Core §8.3.
+
+⚙ Tried in a changed copy of the type checker: `map`, `filter`, `fold` and `count` on iterators, with the errors of the callback; `distance` replaced by one type and called through a function that knows only the trait; a union that takes a default with `Self`; one error for each of the rules 1 to 3.
+
+**Price.**
+
+- Other modules cannot add a function with a dot to a trait. They write `chunks(items, 3)` instead of `items.chunks(3)`.
+- Types become long: `items.filter(...).map(...)` is a `MapIterator<FilterIterator<...>, ...>`. It is inferred, but it appears in messages and must be written in signatures and fields.
+- A type can forget to replace a slow default. If `distance` moves to `Forward`, nobody is told that a `RandomAccess` type still counts steps.
