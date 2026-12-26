@@ -594,7 +594,11 @@ final class Types {
         }
         if (to instanceof Union union) {
             return union.members().stream().filter(m -> !(resolve(m) instanceof Variable)).anyMatch(m -> unify(from, m))
-                || union.members().stream().filter(m -> resolve(m) instanceof Variable).anyMatch(m -> unify(from, m));
+                || union.members().stream().filter(m -> resolve(m) instanceof Variable).anyMatch(m -> unify(from, m))
+                || union.members().stream().anyMatch(m -> isWrapper(from, resolve(m)) && fits(from, m));
+        }
+        if (isWrapper(from, to)) {
+            return fits(((Named) from).arguments().getFirst(), ((Named) to).arguments().getFirst());
         }
         if (to instanceof Named trait && trait.isTrait()) {
             return satisfies(from, trait);
@@ -611,6 +615,12 @@ final class Types {
             return fits(f.result(), t.result());
         }
         return same(from, to);
+    }
+
+    /** The records of 'Option' and 'Result' are the only ones that fit if their content does. All other types need the same arguments. */
+    private static boolean isWrapper(Type from, Type to) {
+        return from instanceof Named f && to instanceof Named t && f.definition() == t.definition()
+            && List.of("Some", "Ok", "Err").stream().anyMatch(n -> f.definition().isFromLibrary("skl", n));
     }
 
     // Traits

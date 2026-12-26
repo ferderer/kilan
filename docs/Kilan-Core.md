@@ -75,6 +75,7 @@ import skl.collections { Map, Vector }
 | `==` | `Equatable` |
 | `.` | `Ref` |
 | End of a scope | `Resource` |
+| Type arguments that may differ (§9) | `Some`, `Ok`, `Err` |
 | Check of what can be bound to a scope | `Value` |
 
 They are otherwise ordinary declarations without special rules. The other examples in this document omit imports.
@@ -631,7 +632,7 @@ pub foreign fn pop<T>(var self: Buffer<T>) -> T
 
 ## 9. Traits and generics
 
-**Decided:** the body of a generic function is checked once, against the traits that its signature states, a trait is a condition on types, never the type of a value, and a function with a body in a trait can be replaced only if it is marked with `default`. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions.
+**Decided:** the body of a generic function is checked once, against the traits that its signature states, a trait is a condition on types, never the type of a value, a function with a body in a trait can be replaced only if it is marked with `default`, and type arguments match exactly except in `Option` and `Result`. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions.
 
 ```kl
 pub trait Comparable {
@@ -656,7 +657,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A trait can declare an associated type, which each `impl` defines: `type Position = Int`. For a type parameter `R` it is written `R.Position`.
 - A type argument is used where the caller or context chooses a type, an associated type where the implementing type determines it. `T` in `Forward<T>` stays an argument so that signatures can name the element type directly.
 - Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`.
-- **Candidate:** type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. The same holds for `Option<Circle>` and `Option<Shape>`; `Some(circle)` has the type that is expected.
+- Type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. Only `Option` and `Result` fit if their content does: an `Option<Circle>` fits an `Option<Shape>`, and a `Result<Int, IoError>` a `Result<Int, IoError | ParseError>`. Other types are converted by the program, for example with `match`.
 - A trait stands only after the colon of a type parameter, in an `impl`, and in `using` and `provide`, where the compiler knows the one type that is meant. It cannot be the type of a field, a variable or a type argument: a record that contains a service has a type parameter for it, `record PolicyService<R> { repo: R }`. Several types that are chosen at run time are a union.
 - A function in a trait can have a body, which can use only what the trait and those it builds on promise. Without `default` it is fixed: no `impl` can replace it. With `default` it applies to every type whose `impl` does not define the function itself. Functions without a body must be implemented.
 - If two traits of a type have a function of the same name, a call with a dot is a compile error.
@@ -1265,6 +1266,7 @@ Rules the grammar does not express:
 | C-65 | `impl` that defines a function with a body in the trait | Accepted with `default`, otherwise a compile error |
 | C-66 | Trait as the type of a parameter or a field | Compile error showing the type parameter |
 | C-67 | `maximum` with two values of type <code>Int &#124; String</code> | Compile error naming `Comparable` |
+| C-68 | `Option<Circle>` where `Option<Shape>` is expected, and the same with `Vector` | Accepted; compile error with `Vector` |
 
 ## 15. Open points
 
