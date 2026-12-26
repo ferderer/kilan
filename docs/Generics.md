@@ -1,6 +1,6 @@
 # Kilan Generics — Open Questions
 
-**Working paper · 2026-12-26 · questions 1, 4 and 6 are decided (§7), the others are open**
+**Working paper · 2026-12-26 · all questions are decided (§7); the traits for inspection are a candidate**
 
 Starting point for choosing a model of generics from the ground up. `Kilan-Core.md` §9 describes what the prototype does today. That was assumed on the way and never discussed, so it is no argument for keeping it.
 
@@ -41,7 +41,7 @@ What is decided elsewhere and has to work with any model:
 | 6 | What does a trait mean as a type? | Any implementation, chosen at run time · only a bound |
 | 7 | How is it translated? | One copy per type · shared code · mixed. Must a program be able to notice? |
 
-Question 4 is decided, see §7.4.
+All of them are answered in §7.
 
 ## 4. Inspection of types
 
@@ -91,6 +91,10 @@ An idea of the author, worked out here. ⚙ marks what the type checker accepts 
 4. A union can contain a generic type several times. A pattern cannot tell these members apart.
 5. A function in a trait can have a body. Only one marked with `default` can be replaced by an `impl` (§7.3).
 6. Type arguments match exactly. Only `Option` and `Result` fit if their content does (§7.4).
+7. A type satisfies a trait through an `impl`. The compiler adds only what follows from the structure of a type.
+8. A type parameter stands for a type or a set of errors, later perhaps for a number, never for a generic type.
+9. Code depends on a type only through traits.
+10. How generic code is translated cannot be observed.
 
 Everything else in this section is a candidate.
 
@@ -111,48 +115,87 @@ What replaces values of a trait:
 
 `all T` for a trait is a `Vector` of the union of all provided types. The type checker does not form this union yet.
 
-### 7.2 Inspection: `Record` and `Field`
+### 7.2 Inspection of types
 
-The description of a field carries two types: the record it belongs to and its own. The compiler implements the trait `Record` for every record, as it does with `Equatable`:
+**Candidate.** The hierarchy is an idea of the author. The compiler implements these traits; no program can:
 
-```kl
-// F is the union of all field descriptions, such as Field<Customer, Int> | Field<Customer, String>
-pub trait Record<F> { fn fields() -> Vector<F> }
-
-pub opaque record Field<T, V> { name: String }
-pub fn get<T, V>(self: Field<T, V>, object: T) -> V
-
-pub opaque record Draft<T>              // an object under construction
-pub fn set<T, V>(var self: Draft<T>, field: Field<T, V>, value: V)
-pub fn finish<T>(self: Draft<T>) -> T
+```text
+TypeInfo                type_name()
+├── RecordInfo<F>       fields()
+├── EnumInfo<F>         variants(), variant(), fields()
+└── UnionInfo<M>        members()
 ```
 
-A library states what it does with one field. There, `V` is one fixed type:
+```kl
+pub trait TypeInfo { fn type_name() -> String }
+
+pub trait RecordInfo<F>: TypeInfo { fn fields() -> Vector<F> }
+
+pub trait EnumInfo<F>: TypeInfo {
+    fn variants() -> Vector<Variant<Self>>
+    fn variant(self) -> Variant<Self>
+    fn fields() -> Vector<F>            // those of the underlying type
+}
+
+pub trait UnionInfo<M>: TypeInfo { fn members() -> Vector<M> }
+```
+
+| Description | Offers |
+|---|---|
+| `Field<T, V>` | `name()`, `get(object) -> V` |
+| `Variant<T>` | `name()`, `value() -> Option<T>` if everything is predefined, `draft()` |
+| `Member<T, V>` | `name()`, `get(object) -> Option<V>`, `wrap(value) -> T` |
+| `Draft<T>`, an object under construction | `set(field, value)`, `is_set(field)`, `is_predefined(field)`, `finish() -> T` |
+
+`F` is the union of all field descriptions, such as `Field<Customer, Int> | Field<Customer, String>`, and `M` that of all members. A description carries the type it belongs to and its own, so a name and its type cannot be separated.
+
+**A library states what it does with one field.** There, `V` is one fixed type:
 
 ```kl
 impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
     fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError {
-        target.set(self, V.from_json(members.get(self.name()).or(JsonNull)))
+        if target.is_predefined(self) { return }
+        match members.get(self.name()) {
+            Some(json) => { target.set(self, V.from_json(json)) }
+            None => { if !target.is_set(self) { raise MissingField } }
+        }
     }
 }
 
-pub fn read_record<T: Record<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
-    var target = draft<T>()
-    match json {
-        JsonObject(members) => { for field in T.fields() { field.read(members, var target) } }
-        _ => raise WrongType
-    }
+pub fn read_record<T: RecordInfo<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
+    var target = draft_of<T, F>()
+    const members = members_of(json)
+    for field in T.fields() { field.read(members, var target) }
     return target.finish()
 }
 ```
 
-- `set` takes a `Field<T, V>` and a `V`, so the name of a field and its type cannot be separated.
-- The union `F` satisfies `ReadableField<T>` if every member does, and a member does if its `V` satisfies `FromJson`. No new kind of loop is needed.
-- ⚙ `src/test/resources/json` reads and writes nested and optional fields. Its `impl Record` is written by hand.
-- A type states with a one-line `impl` that it can become JSON or be read from it. An opaque record satisfies `Record` only in its own module.
-- Copying a function for each type is an optimisation after the check. Copying it before would mean checking at each use, as in Zig.
+The union `F` satisfies `ReadableField<T>` if every member does, and a member does if its `V` satisfies `FromJson`. No new kind of loop is needed.
 
-Open: default values of fields that are missing, other names in JSON, enums, the names of the members of a union.
+**The type chooses its form with one line:**
+
+```kl
+impl FromJson for Customer { fn from_json(json: Json) -> Customer raises JsonError { return read_record(json) } }
+impl FromJson for Status { fn from_json(json: Json) -> Status raises JsonError { return read_name(json) } }
+impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { return read_union(json) } }
+```
+
+- **No function asks what kind of type it has.** It requires the kind: `T: EnumInfo<F>`. A record given to a function for enums is an error at the call ⚙.
+- **The bound keeps signatures honest.** `fn f<T>(value: T)` cannot even name the type ⚙.
+- **Default values** are in a draft from the start, so a field that is missing in the JSON keeps its default.
+- **Predefined fields** of an enum are written but not read.
+- **All variants of an enum** can be listed, for example to find a status by its code (Core §15) ⚙.
+- **A union has no name of its own.** `type Shape = Circle | Square` is the same type as `Circle | Square`, so `type_name()` can only list the members.
+- An opaque record satisfies only `TypeInfo` outside of its module, like `Int` and `String`.
+- An `impl` for a union goes before the rule that a union has the traits of its members ⚙. Otherwise `Shape` would be written without the name of its member and could not be read again.
+
+⚙ `src/test/resources/json` reads and writes records, nested and optional fields, enums and unions. Its descriptions are written by hand, until the compiler creates them.
+
+Open:
+
+1. Other names in JSON, and fields that must not be written, such as a password.
+2. A field of type `Int | Shape` is the union `Int | Circle | Square`. The `impl` for `Shape` no longer applies to it.
+3. The text of `type_name()` for generic types and for types with the same name in different modules.
 
 ### 7.3 Functions with a body in traits
 

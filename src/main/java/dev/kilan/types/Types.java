@@ -657,7 +657,7 @@ final class Types {
             return underlying != null && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().allMatch(Types::worksOnEnums))
                 && fits(underlying, trait);
         }
-        return type instanceof Union union && !union.members().isEmpty()
+        return type instanceof Union union
             && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().noneMatch(f -> !isFixed(t.definition(), f.name()) && !worksOnUnions(f)))
             && closure(trait).stream().noneMatch(t -> ((TraitDeclaration) t.definition().syntax()).items().stream().anyMatch(i -> i instanceof AssociatedType))
             && union.members().stream().allMatch(m -> fits(m, trait));

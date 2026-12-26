@@ -1156,6 +1156,13 @@ public final class TypeChecker {
             }
             return invoke(call, function.function(), function.substitution(), expected);
         }
+        if (member.target() instanceof TypeName t && !scope.containsKey(t.name())) {
+            Type named = types.convert(new NamedType(t.at(), t.name(), t.arguments(), Optional.empty()), names, scope, Types.Reporter.SILENT);
+            Method function = named == Special.UNKNOWN ? null : types.method(named, member.name(), call.at());
+            if (function != null && function.function().receiver() == null) {
+                return invoke(call, function.function(), function.substitution(), expected);
+            }
+        }
         Type written = value(member.target(), null);
         Type type = throughRef(written);
         if (type == Special.UNKNOWN) {
