@@ -1,18 +1,48 @@
+import skl { Option }
 import skl.collections { Vector }
 
-// Implemented by the compiler for every record. F is the union of its field descriptions.
-pub trait Record<F> { fn fields() -> Vector<F> }
+// Implemented by the compiler. A type satisfies at most one of the three traits below TypeInfo.
+pub trait TypeInfo { fn type_name() -> String }
+
+// F is the union of all field descriptions.
+pub trait RecordInfo<F>: TypeInfo { fn fields() -> Vector<F> }
+
+// F describes the fields of the underlying type; it is none if there is no such type.
+pub trait EnumInfo<F>: TypeInfo {
+    fn variants() -> Vector<Variant<Self>>
+    fn variant(self) -> Variant<Self>
+    fn fields() -> Vector<F>
+}
+
+// M is the union of all member descriptions.
+pub trait UnionInfo<M>: TypeInfo { fn members() -> Vector<M> }
 
 pub opaque record Field<T, V> { name: String }
 pub fn name<T, V>(self: Field<T, V>) -> String { return self.name }
 pub foreign fn get<T, V>(self: Field<T, V>, object: T) -> V
 
-// An object under construction.
+pub opaque record Variant<T> { name: String }
+pub fn name<T>(self: Variant<T>) -> String { return self.name }
+// The value, if the variant predefines all fields
+pub foreign fn value<T>(self: Variant<T>) -> Option<T>
+pub foreign fn draft<T>(self: Variant<T>) -> Draft<T>
+
+pub opaque record Member<T, V> { name: String }
+pub fn name<T, V>(self: Member<T, V>) -> String { return self.name }
+pub foreign fn get<T, V>(self: Member<T, V>, object: T) -> Option<V>
+pub foreign fn wrap<T, V>(self: Member<T, V>, value: V) -> T
+
+// An object under construction. Default values and what a variant predefines are set from the start.
 pub opaque record Draft<T>
-pub foreign fn draft<T>() -> Draft<T>
+pub foreign fn draft_of<T: RecordInfo<F>, F>() -> Draft<T>
+pub foreign fn is_set<T, V>(self: Draft<T>, field: Field<T, V>) -> Bool
+pub foreign fn is_predefined<T, V>(self: Draft<T>, field: Field<T, V>) -> Bool
 pub foreign fn set<T, V>(var self: Draft<T>, field: Field<T, V>, value: V)
-// A field that was never set and has no default value is a defect.
+// A field that is not set is a defect.
 pub foreign fn finish<T>(self: Draft<T>) -> T
 
-// Only for this test: stands for generated code
+// Only for this test: stand for generated code
 pub foreign fn field<T, V>(name: String) -> Field<T, V>
+pub foreign fn member<T, V>(name: String) -> Member<T, V>
+pub foreign fn all_variants<T>() -> Vector<Variant<T>>
+pub foreign fn variant_of<T>(object: T) -> Variant<T>

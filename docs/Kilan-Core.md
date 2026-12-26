@@ -632,7 +632,7 @@ pub foreign fn pop<T>(var self: Buffer<T>) -> T
 
 ## 9. Traits and generics
 
-**Decided:** the body of a generic function is checked once, against the traits that its signature states, a trait is a condition on types, never the type of a value, a function with a body in a trait can be replaced only if it is marked with `default`, and type arguments match exactly except in `Option` and `Result`. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions.
+The body of a generic function is checked once, against the traits that its signature states. A trait is a condition on types, never the type of a value. `Generics.md` gives the reasons.
 
 ```kl
 pub trait Comparable {
@@ -650,7 +650,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 }
 ```
 
-- Conformance is always declared with `impl`.
+- Conformance is declared with `impl`. Only the compiler adds traits by itself, and only those that follow from the structure of a type: `Equatable` and `Value`.
 - An `impl` must be in the module of the trait or of the type. At most one exists for each pair.
 - Several bounds are joined with `&`.
 - A trait can build on others: `trait Bidirectional<T>: Forward<T>`. A type that implements it must also implement those.
@@ -662,6 +662,10 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A function in a trait can have a body, which can use only what the trait and those it builds on promise. Without `default` it is fixed: no `impl` can replace it. With `default` it applies to every type whose `impl` does not define the function itself. Functions without a body must be implemented.
 - If two traits of a type have a function of the same name, a call with a dot is a compile error.
 - A function of a trait without `self` is called on the type: `C.from_items(items)` for a type parameter `C: FromItems<T>`.
+- A type parameter stands for a type or for a set of errors (§10.4), not for a generic type. **Later:** numbers, as in `Array<T, 7>`.
+- Generic code can depend on a type only through traits. It cannot ask which type a parameter stands for.
+- Whether the compiler copies generic code for each type or shares it cannot be observed.
+- **Candidate:** the compiler describes the structure of types through the traits `TypeInfo`, `RecordInfo`, `EnumInfo` and `UnionInfo`, for example for JSON (`Generics.md` §7.2).
 
 ## 10. Errors
 
@@ -1274,6 +1278,6 @@ Rules the grammar does not express:
 2. Precision and rounding of `Decimal` (§3)
 3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
-5. Listing all variants of an enum, for example to find a status by its code
+5. Listing all variants of an enum, for example to find a status by its code: `EnumInfo` in `Generics.md` §7.2 is a candidate
 6. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
 7. Failures inside of `cleanup` (§12.6)

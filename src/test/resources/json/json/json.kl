@@ -1,11 +1,11 @@
 import skl { Option }
 import skl.collections { Map, Vector }
-import inspect { Draft, Field, Record, draft }
+import inspect { Draft, EnumInfo, Field, Member, RecordInfo, UnionInfo, Variant, draft_of }
 
 pub type Json = Int | String | JsonObject | JsonNull
 pub record JsonObject { members: Map<String, Json> }
 pub record JsonNull
-pub enum JsonError { WrongType }
+pub enum JsonError { WrongType, MissingField, UnknownName }
 
 pub trait ToJson { fn to_json(self) -> Json }
 pub trait FromJson { fn from_json(json: Json) -> Self raises JsonError }
@@ -48,20 +48,102 @@ impl<T, V: ToJson> WritableField<T> for Field<T, V> {
 }
 impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
     fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError {
-        target.set(self, V.from_json(members.get(self.name()).or(JsonNull)))
+        if target.is_predefined(self) { return }
+        match members.get(self.name()) {
+            Some(json) => { target.set(self, V.from_json(json)) }
+            None => { if !target.is_set(self) { raise MissingField } }
+        }
     }
 }
 
-pub fn write_record<T: Record<F>, F: WritableField<T>>(object: T) -> Json {
+// { "id": 1, "name": "A" }
+pub fn write_record<T: RecordInfo<F>, F: WritableField<T>>(object: T) -> Json {
     var members: Map<String, Json> = []
     for field in T.fields() { field.write(object, var members) }
     return JsonObject(members)
 }
-pub fn read_record<T: Record<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
-    var target = draft<T>()
-    match json {
-        JsonObject(members) => { for field in T.fields() { field.read(members, var target) } }
+pub fn read_record<T: RecordInfo<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
+    var target = draft_of<T, F>()
+    const members = members_of(json)
+    for field in T.fields() { field.read(members, var target) }
+    return target.finish()
+}
+fn members_of(json: Json) -> Map<String, Json> raises JsonError {
+    return match json {
+        JsonObject(members) => members
         _ => raise WrongType
     }
-    return target.finish()
+}
+
+// "Active"
+pub fn write_name<T: EnumInfo<F>, F>(object: T) -> Json { return object.variant().name() }
+pub fn read_name<T: EnumInfo<F>, F>(json: Json) -> T raises JsonError {
+    for variant in T.variants() {
+        if json == variant.name() {
+            match variant.value() {
+                Some(value) => { return value }
+                None => { raise MissingField }
+            }
+        }
+    }
+    raise UnknownName
+}
+
+// { "variant": "NotFound", "status": 404, "path": "/a" }
+pub fn write_enum<T: EnumInfo<F>, F: WritableField<T>>(object: T) -> Json {
+    var members: Map<String, Json> = ["variant": object.variant().name()]
+    for field in T.fields() { field.write(object, var members) }
+    return JsonObject(members)
+}
+pub fn read_enum<T: EnumInfo<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
+    const members = members_of(json)
+    for variant in T.variants() {
+        if members.get("variant").or(JsonNull) == variant.name() {
+            var target = variant.draft()
+            for field in T.fields() { field.read(members, var target) }
+            return target.finish()
+        }
+    }
+    raise UnknownName
+}
+
+pub trait WritableMember<T> { fn write(self, object: T) -> Option<Json> }
+pub trait ReadableMember<T> { fn read(self, members: Map<String, Json>) -> Option<T> raises JsonError }
+
+impl<T, V: ToJson> WritableMember<T> for Member<T, V> {
+    fn write(self, object: T) -> Option<Json> {
+        return match self.get(object) {
+            Some(value) => Some(JsonObject([self.name(): value.to_json()]))
+            None => None
+        }
+    }
+}
+impl<T, V: FromJson> ReadableMember<T> for Member<T, V> {
+    fn read(self, members: Map<String, Json>) -> Option<T> raises JsonError {
+        return match members.get(self.name()) {
+            Some(json) => Some(self.wrap(V.from_json(json)))
+            None => None
+        }
+    }
+}
+
+// { "Circle": { "radius": 1 } }
+pub fn write_union<T: UnionInfo<M>, M: WritableMember<T>>(object: T) -> Json {
+    for member in T.members() {
+        match member.write(object) {
+            Some(json) => { return json }
+            None => { }
+        }
+    }
+    return JsonNull
+}
+pub fn read_union<T: UnionInfo<M>, M: ReadableMember<T>>(json: Json) -> T raises JsonError {
+    const members = members_of(json)
+    for member in T.members() {
+        match member.read(members) {
+            Some(value) => { return value }
+            None => { }
+        }
+    }
+    raise UnknownName
 }

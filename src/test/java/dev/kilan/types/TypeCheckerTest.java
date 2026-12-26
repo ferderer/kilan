@@ -208,6 +208,7 @@ class TypeCheckerTest {
             + "fn f(a: Shape, b: Shape) -> Bool { return a.same(b) }~ ``",
         "trait A { default fn same(self, other: Self) -> Bool { return true } } | impl A for Circle { } | impl A for Square { } | "
             + "fn need<T: A>(value: T) { } | fn f(a: Shape) { need(a) }~ 5:18: 'Shape' does not implement 'A' ('need' requires it)",
+        "trait A { fn a(self) } | fn need<T: A>(value: Vector<T>) { } | fn f(a: Vector<none>) { need(a) }~ ``",
         "fn f(a: Option<Circle>) -> Option<Shape> { return a }~ ``",
         "fn f(a: Option<Option<Circle>>) -> Option<Option<Shape>> { return a }~ ``",
         "fn f(a: Result<Int, Status>) -> Result<Int, Status|Code> { return a }~ ``",
@@ -249,16 +250,16 @@ class TypeCheckerTest {
             .stream().map(Object::toString).collect(Collectors.joining("\n")));
     }
 
-    /** Reads and writes JSON through descriptions of fields. The impls of 'Record' stand for what the compiler will generate. */
+    /** Reads and writes JSON through descriptions of fields. The impls of 'TypeInfo' and below stand for what the compiler will generate. */
     @Test
-    void acceptsInspectionOfRecords() throws IOException {
+    void acceptsInspectionOfTypes() throws IOException {
         Map<String, String> sources = new TreeMap<>();
         for (String file : List.of("module.toml", "main.kl", "inspect/inspect.kl", "json/json.kl")) {
             sources.put(file, Files.readString(Path.of("src/test/resources/json", file)));
         }
         assertEquals(List.of(), Program.check(sources));
         sources.put("json/json.kl", sources.get("json/json.kl").replace("impl<T, V: FromJson> ReadableField", "impl<T, V> ReadableField"));
-        assertEquals("json/json.kl:51:26: 'V' has no function 'from_json' without 'self'",
+        assertEquals("json/json.kl:53:46: 'V' has no function 'from_json' without 'self'",
             Program.check(sources).stream().map(Object::toString).collect(Collectors.joining("\n")));
     }
 
