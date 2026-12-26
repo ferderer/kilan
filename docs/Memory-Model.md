@@ -1,6 +1,6 @@
 # Kilan Memory Model
 
-**Working draft · 2026-12-24 · model decided and part of `Kilan-Core.md`; the prototype checks its syntax and names, not yet its types**
+**Working draft · 2026-12-24 · model decided and part of `Kilan-Core.md`; the prototype checks and runs it, except for lost changes (E-07), used-up iterators (§2.6) and tasks (§2.7)**
 
 Kilan has values, one reference type, one marker for functions that change something, and one rule for files and connections:
 
@@ -206,7 +206,8 @@ This is the rule for services from `Kilan-Core.md` §12.3, applied to everything
 
 - A resource passed to a function may be contained in its result or in the object it changes. Arguments that cannot contain a resource, such as a `String`, are not affected.
 - The type of a record shows exactly whether it can contain a resource. Behind the type of a trait or a function there can be one, so the compiler assumes it.
-- The trait `Value` removes this assumption. Every type without `Ref` and without a resource satisfies it automatically, as with `Equatable`. After `trait Event: Value`, no `Event` can hide a resource.
+- **Candidate:** a function in an `impl` cannot store such a parameter in an object that `self` refers to. The caller sees only the trait and could not know.
+- The trait `Value` removes this assumption. Every type without `Ref`, without a resource and without a function type satisfies it automatically, as with `Equatable`. After `trait Event: Value`, no `Event` can hide a resource.
 
 A `Ref` without a resource is not bound to a scope. It lives as long as something refers to it.
 

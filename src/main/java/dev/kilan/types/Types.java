@@ -715,7 +715,9 @@ public final class Types {
             return isEquatable(type, new HashSet<>());
         }
         if (trait.definition().isFromLibrary("skl", "Value")) {
-            return true;        // checked together with resources
+            if (isValue(type, new HashSet<>())) {
+                return true;
+            }
         }
         for (Named bound : bounds(type)) {
             if (bound.definition() == trait.definition() && unify(bound, trait)) {
@@ -850,6 +852,70 @@ public final class Types {
             case Parameter t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
             case Associated t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
             default -> true;
+        };
+    }
+
+    // Resources
+
+    boolean hasResources() {
+        return impls.stream().anyMatch(i -> i.trait().definition().isFromLibrary("skl", "Resource"));
+    }
+
+    public boolean isResource(Definition definition) {
+        return impls.stream().anyMatch(i -> i.trait().definition().isFromLibrary("skl", "Resource") && i.target() instanceof Named n && n.definition() == definition);
+    }
+
+    /** Whether the type contains neither a reference nor a resource, so that its values are independent of everything else. */
+    private boolean isValue(Type type, Set<Type> seen) {
+        return switch (resolve(type)) {
+            case Type.Function t -> false;
+            case Union t -> t.members().stream().allMatch(m -> isValue(m, seen));
+            case Named t when t.isRecord() -> !t.definition().isFromLibrary("skl", "Ref") && !isResource(t.definition()) && parts(t, seen).allMatch(p -> isValue(p, seen));
+            case Named t when t.isEnum() -> underlying(t.definition()) == null || isValue(underlying(t.definition()), seen);
+            case Type t when t instanceof Type.Basic || t == Special.UNKNOWN -> true;
+            case Type t -> isBoundTo(t, "Value");
+        };
+    }
+
+    private boolean isBoundTo(Type type, String trait) {
+        return bounds(type).stream().anyMatch(b -> b.definition().isFromLibrary("skl", trait));
+    }
+
+    /** The types of the fields, or none if the type is being examined already. */
+    private java.util.stream.Stream<Type> parts(Named record, Set<Type> seen) {
+        if (!seen.add(complete(record))) {
+            return java.util.stream.Stream.of();
+        }
+        return record.definition().isFromLibrary("skl.memory", "Buffer") ? record.arguments().stream() : fields(record).stream().map(Field::type);
+    }
+
+    /** Whether a value of the type can contain access to a resource. Behind a trait or a function there can be one. */
+    boolean canHoldResource(Type type) {
+        return canHold(type, new HashSet<>());
+    }
+
+    private boolean canHold(Type type, Set<Type> seen) {
+        return switch (resolve(type)) {
+            case Type.Function t -> true;
+            case Union t -> t.members().stream().anyMatch(m -> canHold(m, seen));
+            case Named t when t.isRecord() -> isResource(t.definition()) || parts(t, seen).anyMatch(p -> canHold(p, seen));
+            case Named t when t.isEnum() -> underlying(t.definition()) != null && canHold(underlying(t.definition()), seen);
+            case Type t when t instanceof Type.Basic || t instanceof Special -> false;
+            case Type t -> !isBoundTo(t, "Value");
+        };
+    }
+
+    /** Whether the type shows an object in which others can store access to a resource. */
+    boolean showsObject(Type type) {
+        return showsObject(type, new HashSet<>());
+    }
+
+    private boolean showsObject(Type type, Set<Type> seen) {
+        return switch (resolve(type)) {
+            case Union t -> t.members().stream().anyMatch(m -> showsObject(m, seen));
+            case Named t when t.definition().isFromLibrary("skl", "Ref") -> canHoldResource(t.arguments().getFirst());
+            case Named t when t.isRecord() -> parts(t, seen).anyMatch(p -> showsObject(p, seen));
+            default -> false;
         };
     }
 

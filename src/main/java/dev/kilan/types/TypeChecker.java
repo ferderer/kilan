@@ -34,7 +34,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Checks the types of one file. Not checked yet: what is bound to a scope.
+ * Checks the types of one file. {@link Lifetimes} follows with what is bound to a scope.
  * Whatever depends on them has the type {@link Special#UNKNOWN} and causes no messages.
  */
 public final class TypeChecker {
@@ -106,6 +106,10 @@ public final class TypeChecker {
                 checker.run();
                 found.addAll(checker.diagnostics);
             }
+        }
+        if (types.hasResources() && diagnostics.values().stream().allMatch(List::isEmpty)) {
+            Lifetimes lifetimes = new Lifetimes(types, facts);
+            files.forEach(f -> diagnostics.get(f.file().name()).addAll(lifetimes.check(f)));
         }
         return new Result(types, facts);
     }
@@ -225,6 +229,9 @@ public final class TypeChecker {
             written(declaration.target());
         });
         Definition trait = impl.trait().definition();
+        if (trait.isFromLibrary("skl", "Resource") && !(impl.target() instanceof Named n && n.isRecord())) {
+            error(declaration.at(), "only a record can be a resource", "");
+        }
         String target = types.complete(impl.target()).toString();
         for (Impl other : types.impls()) {
             int mark = types.mark();
@@ -732,7 +739,12 @@ public final class TypeChecker {
 
     private boolean behindRef(Expression expression) {
         Type type = types.resolve(typeOf(expression));
-        return type == Special.UNKNOWN || isRef(type);
+        return type == Special.UNKNOWN || isObject(type);
+    }
+
+    /** Something with an identity, whose content can change without its variable. */
+    private boolean isObject(Type type) {
+        return isRef(type) || type instanceof Named n && types.isResource(n.definition());
     }
 
     private static boolean isRef(Type type) {
@@ -1321,6 +1333,9 @@ public final class TypeChecker {
             error(member.at(), "'" + member.name() + "' is not visible here", function.visibility() != Visibility.EXPORTED ? "mark it 'pub' in '"
                 + function.names().file().name() + "'" : "it belongs to '" + function.names().moduleName() + "'");
         }
+        if (function == types.functions(types.library("skl", "Resource")).get("cleanup")) {
+            error(member.at(), "only the end of a scope calls 'cleanup'", "write another function for what the program does itself");
+        }
         List<Definition> traits = types.traitsWith(type, function);
         if (traits.size() > 1) {
             error(member.at(), "it is not clear which '" + member.name() + "' is meant", list(traits.stream().map(Definition::name).toList()) + " have such a function");
@@ -1330,7 +1345,7 @@ public final class TypeChecker {
         }
         if (function.receiver().mutable()) {
             if (member.target().root().isPresent()) {
-                if (!isRef(types.resolve(written))) {
+                if (!isObject(types.resolve(written))) {
                     checkChange(member.target());
                 }
                 for (Expression argument : call.arguments()) {
@@ -1338,7 +1353,7 @@ public final class TypeChecker {
                         error(c.at(), "this call changes the same place twice", "pass different variables or fields");
                     }
                 }
-            } else if (!isRef(types.resolve(written))) {
+            } else if (!isObject(types.resolve(written))) {
                 error(member.at(), "'" + member.name() + "' changes its object, but this value is not kept", "assign it to a 'var' first");
             }
         }

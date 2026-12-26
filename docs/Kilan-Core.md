@@ -1101,12 +1101,13 @@ impl Resource for Transaction {
 }
 ```
 
-- A resource has an identity like the object behind a `Ref`, but it belongs to a scope. Copying copies only the access to it.
-- The scope cleans up its resources in reverse order of their creation, each exactly once. Only the compiler calls `cleanup`, and it cannot raise errors. What can fail, such as `commit`, is called by the program before.
-- Functions are not scopes. A new resource belongs to the innermost scope that is active when it is created, or to the scope of the service that a `provide` function builds.
+- A resource has an identity like the object behind a `Ref`, but it belongs to a scope. Copying copies only the access to it, `==` compares the identity, and it can be changed through a `const`.
+- The scope cleans up its resources in reverse order of their creation, each exactly once, also when an error, `return`, `break` or `continue` leaves the block. Only the compiler calls `cleanup`, and it cannot raise errors. What can fail, such as `commit`, is called by the program before.
+- `main` and `with` blocks are scopes, functions are not. A new resource belongs to the innermost scope that is active when it is created, or to the scope of the service that a `provide` function builds.
 - What contains access to a resource is bound to its scope: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one. If there are several, the innermost scope counts. It can neither be returned from the block of that scope nor stored outside of it.
 - The compiler assumes that a resource passed to a function may be contained in the result or in the object that the function changes. Behind a trait or a function type there can be a resource, unless the trait builds on `Value`: `trait Event: Value`.
-- `Value` is satisfied automatically by every type without `Ref` and without a resource. It cannot be implemented.
+- `Value` is satisfied automatically by every type without `Ref`, without a resource and without a function type. It cannot be implemented.
+- **Candidate:** only records can be resources. After a defect nothing is cleaned up. A function in an `impl` cannot store a parameter that may contain a resource in an object that `self` refers to, because the caller sees only the trait.
 
 ```kl
 with (file = open_file(path)) {

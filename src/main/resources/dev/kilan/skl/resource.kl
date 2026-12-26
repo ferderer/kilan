@@ -3,5 +3,5 @@ pub trait Resource {
     fn cleanup(self)
 }
 
-// Satisfied by every type without 'Ref' and without a resource.
+// Satisfied by every type without 'Ref', without a resource and without a function type.
 pub trait Value {}

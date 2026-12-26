@@ -1,0 +1,69 @@
+import skl { Option, Ref, Resource, Value, capture, print }
+import skl.collections { Vector }
+import skl.iteration { InputIterator }
+
+record Transaction { id: Int, committed: Bool = false }
+impl Resource for Transaction {
+    fn cleanup(self) { print(self.committed ? "close {self.id}" : "rollback {self.id}") }
+}
+fn begin(id: Int) -> Transaction { print("begin {id}")
+    return Transaction { id: id } }
+fn commit(var self: Transaction) { self.committed = true }
+
+record File { path: String, lines: Vector<String>, position: Int = 0 }
+impl Resource for File { fn cleanup(self) { print("close {self.path} at {self.position}") } }
+fn open_file(path: String) -> File { return File { path: path, lines: ["a", "b", "c"] } }
+record Lines { file: File }
+impl InputIterator<String, none> for Lines {
+    fn next(var self) -> Option<String> {
+        if self.file.position == self.file.lines.size() { return None }
+        self.file.position = self.file.position + 1
+        return Some(self.file.lines[self.file.position - 1])
+    }
+}
+fn read_lines(file: File) -> Lines { return Lines(file) }
+
+enum Failure { Broken }
+fn work(fails: Bool) raises Failure {
+    with (tx = begin(1), other = begin(2)) {
+        tx.commit()
+        const copy = tx
+        print("same {copy == tx} {copy.committed} {other == tx}")
+        if fails { raise Broken }
+        print("done")
+    }
+}
+fn early() -> Int {
+    with (begin(3)) {
+        for i in 0..5 { if i == 2 { return i } }
+    }
+    return 0
+}
+record Pool { connection: Transaction }
+record Request { id: Int }
+record Session { request: Request, tx: Transaction }
+provide fn pool() -> Pool { return Pool(begin(100)) }
+provide fn session() -> Session using (request: Request, pool: Pool) { return Session { request: request, tx: begin(request.id) } }
+fn handle() using (session: Session) { print("handle {session.request.id}") }
+
+fn broken() -> Transaction raises Failure { raise Broken }
+fn halfway() raises Failure {
+    with (first = begin(4), second = broken()) { print("never") }
+}
+
+fn main() {
+    halfway() catch _ => print("caught")
+    work(false) catch _ => print("caught")
+    work(true) catch _ => print("caught")
+    print("early {early()}")
+    with (file = open_file("x.csv")) {
+        const lines = read_lines(file)
+        const upper: Vector<String> = lines.map(l => "<{l}>").collect()
+        print("{upper.size()} {upper[2]}")
+    }
+    for id in 7..9 {
+        with (Request(id)) { handle()
+            handle() }
+    }
+    print("end")
+}

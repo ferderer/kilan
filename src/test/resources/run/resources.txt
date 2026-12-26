@@ -1,0 +1,31 @@
+begin 4
+rollback 4
+caught
+begin 1
+begin 2
+same true true false
+done
+rollback 2
+close 1
+begin 1
+begin 2
+same true true false
+rollback 2
+close 1
+caught
+begin 3
+rollback 3
+early 2
+3 <c>
+close x.csv at 3
+begin 100
+begin 7
+handle 7
+handle 7
+rollback 7
+begin 8
+handle 8
+handle 8
+rollback 8
+end
+rollback 100
