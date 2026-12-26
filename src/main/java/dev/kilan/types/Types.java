@@ -581,6 +581,9 @@ final class Types {
         if (to instanceof Variable || from instanceof Variable) {
             return same(from, to);
         }
+        if (from instanceof Union && to instanceof Named trait && trait.isTrait()) {
+            return satisfies(from, trait);
+        }
         if (from instanceof Union union) {
             return unify(from, to) || union.members().stream().allMatch(m -> fits(m, to));
         }
@@ -639,7 +642,9 @@ final class Types {
             return underlying != null && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().allMatch(Types::worksOnEnums))
                 && fits(underlying, trait);
         }
-        return type instanceof Union union && !union.members().isEmpty() && union.members().stream().allMatch(m -> fits(m, trait));
+        return type instanceof Union union && !union.members().isEmpty()
+            && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().allMatch(Types::worksOnUnions))
+            && union.members().stream().allMatch(m -> fits(m, trait));
     }
 
     /** An enum has the functions of its underlying type, unless they change the value or need another one of the same type. */
@@ -647,6 +652,10 @@ final class Types {
         return !function.receiver().mutable() && !function.syntax().returnsPlace()
             && function.syntax().parameters().stream().noneMatch(p -> p.type().filter(Types::namesSelf).isPresent())
             && function.syntax().result().filter(Types::namesSelf).isEmpty();
+    }
+
+    private static boolean worksOnUnions(Function function) {
+        return function.receiver() != null && function.syntax().parameters().stream().noneMatch(p -> p.type().filter(Types::namesSelf).isPresent());
     }
 
     private static boolean namesSelf(Ast.Type type) {
@@ -660,11 +669,14 @@ final class Types {
 
     /** The first bound that a type argument does not satisfy, as 'Order' and 'Comparable', or null. */
     List<Type> missingBound(List<Parameter> parameters, Map<Parameter, Type> substitution) {
-        for (Parameter parameter : parameters) {
-            for (Type bound : parameter.bounds) {
-                Type argument = substitution.get(parameter);
-                if (!(resolve(argument) instanceof Variable) && !fits(argument, substitute(bound, substitution))) {
-                    return List.of(argument, substitute(bound, substitution));
+        // Twice, because a bound can determine the argument of an earlier parameter.
+        for (int round = 0; round < 2; round++) {
+            for (Parameter parameter : parameters) {
+                for (Type bound : parameter.bounds) {
+                    Type argument = substitution.get(parameter);
+                    if (!(resolve(argument) instanceof Variable) && !fits(argument, substitute(bound, substitution))) {
+                        return List.of(argument, substitute(bound, substitution));
+                    }
                 }
             }
         }

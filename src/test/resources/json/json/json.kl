@@ -1,0 +1,67 @@
+import skl { Option }
+import skl.collections { Map, Vector }
+import inspect { Draft, Field, Record, draft }
+
+pub type Json = Int | String | JsonObject | JsonNull
+pub record JsonObject { members: Map<String, Json> }
+pub record JsonNull
+pub enum JsonError { WrongType }
+
+pub trait ToJson { fn to_json(self) -> Json }
+pub trait FromJson { fn from_json(json: Json) -> Self raises JsonError }
+
+impl ToJson for Int { fn to_json(self) -> Json { return self } }
+impl ToJson for String { fn to_json(self) -> Json { return self } }
+impl<V: ToJson> ToJson for Some<V> { fn to_json(self) -> Json { return self.value.to_json() } }
+impl ToJson for None { fn to_json(self) -> Json { return JsonNull } }
+
+impl FromJson for Int {
+    fn from_json(json: Json) -> Int raises JsonError {
+        return match json {
+            number: Int => number
+            _ => raise WrongType
+        }
+    }
+}
+impl FromJson for String {
+    fn from_json(json: Json) -> String raises JsonError {
+        return match json {
+            text: String => text
+            _ => raise WrongType
+        }
+    }
+}
+impl<V: FromJson> FromJson for Option<V> {
+    fn from_json(json: Json) -> Option<V> raises JsonError {
+        return match json {
+            JsonNull => None
+            other => Some(V.from_json(other))
+        }
+    }
+}
+
+pub trait WritableField<T> { fn write(self, object: T, var members: Map<String, Json>) }
+pub trait ReadableField<T> { fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError }
+
+impl<T, V: ToJson> WritableField<T> for Field<T, V> {
+    fn write(self, object: T, var members: Map<String, Json>) { members.put(self.name(), self.get(object).to_json()) }
+}
+impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
+    fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError {
+        target.set(self, V.from_json(members.get(self.name()).or(JsonNull)))
+    }
+}
+
+pub fn write_record<T: Record<F>, F: WritableField<T>>(object: T) -> Json {
+    var members: Map<String, Json> = []
+    for field in T.fields() { field.write(object, var members) }
+    return JsonObject(members)
+}
+pub fn read_record<T: Record<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
+    var target = draft<T>()
+    match json {
+        JsonObject(members) => { for field in T.fields() { field.read(members, var target) } }
+        _ => raise WrongType
+    }
+    return target.finish()
+}

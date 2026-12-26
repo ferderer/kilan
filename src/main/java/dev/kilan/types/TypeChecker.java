@@ -1113,6 +1113,15 @@ public final class TypeChecker {
     }
 
     private Type methodCall(Call call, Member member, Type expected) {
+        if (member.target() instanceof TypeName t && scope.get(t.name()) instanceof Type.Parameter p) {
+            Method function = types.method(p, member.name(), call.at());
+            if (function == null || function.function().receiver() != null) {
+                unknown(call);
+                error(call.at(), "'" + t.name() + "' has no function '" + member.name() + "' without 'self'", "");
+                return Special.UNKNOWN;
+            }
+            return invoke(call, function.function(), function.substitution(), expected);
+        }
         Type written = value(member.target(), null);
         Type type = throughRef(written);
         if (type == Special.UNKNOWN) {
@@ -1447,6 +1456,8 @@ public final class TypeChecker {
                     error(p.at(), "a value of the trait '" + n.definition().name() + "' cannot be matched by its type", "any module can add a type; add a function to the trait");
                 } else if (!occurs(wanted, type)) {
                     error(p.at(), "'" + types.complete(type) + "' is never a '" + types.complete(wanted) + "'", "");
+                } else if (wanted instanceof Named n && membersOf(type, n.definition()).size() > 1) {
+                    error(p.at(), "a pattern cannot tell the '" + n.definition().name() + "' types of '" + types.complete(type) + "' apart", "their type arguments differ, but not their names");
                 }
                 declare(p.name(), wanted, false);
                 yield new Shape.OfType(wanted);
@@ -1470,8 +1481,8 @@ public final class TypeChecker {
             pattern.content().ifPresent(c -> pattern(c, Special.UNKNOWN, List.of()));
             return new Shape.Everything();
         }
-        Type member = (subject instanceof Union u ? List.copyOf(u.members()) : List.of(subject)).stream().map(types::resolve)
-            .filter(m -> m instanceof Named n && n.definition() == found.definition()).findFirst().orElse(null);
+        List<Type> members = membersOf(subject, found.definition());
+        Type member = members.isEmpty() ? null : members.getFirst();
         if (member == null && subject != Special.UNKNOWN) {
             error(pattern.at(), "'" + types.complete(subject) + "' is never '" + found.name() + "'", "");
         }
@@ -1490,8 +1501,15 @@ public final class TypeChecker {
             error(pattern.at(), "'" + found.name() + "' has " + (fields.isEmpty() ? "no fields" : Types.count(fields.size(), "field")),
                 fields.isEmpty() ? "write '" + found.name() + "'" : "write 'value: " + found.name() + "' and read the fields from it");
         }
-        Shape content = pattern(pattern.content().get(), fields.size() == 1 ? fields.getFirst().type() : Special.UNKNOWN, List.of());
+        Shape content = pattern(pattern.content().get(), fields.size() == 1
+            ? types.union(members.stream().map(m -> types.fields((Named) m).getFirst().type()).toList(), null) : Special.UNKNOWN, List.of());
         return new Shape.Content(found.definition(), content instanceof Shape.Everything ? null : content);
+    }
+
+    /** What a type contains of a declared record or enum. There can be several, as in {@code Some<Int> | Some<String>}. */
+    private List<Type> membersOf(Type subject, Definition definition) {
+        return (subject instanceof Union u ? List.copyOf(u.members()) : List.of(subject)).stream().map(types::resolve)
+            .filter(m -> m instanceof Named n && n.definition() == definition).toList();
     }
 
     /** Whether some values of the subject have the type. */

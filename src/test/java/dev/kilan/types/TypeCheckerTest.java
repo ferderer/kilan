@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -145,6 +146,10 @@ class TypeCheckerTest {
         "match shape { Circle(_) => print(s) | other: Square => print(\"{other.side}\") }~ ``",
         "match shape { Draft => print(s) | _ => print(s) }~ 'Shape' is never 'Draft'",
         "match shape { Circle => print(s) | Square => print(s) }~ ``",
+        "const x: Some<Int>|Some<String> = Some(n) | const y: Int|String = match x { Some(value) => value } | print(\"{y}\")~ ``",
+        "const x: Some<Int>|Some<String> = Some(n) | const y: Int = match x { Some(value) => value } | print(\"{y}\")~ expected 'Int', found 'Int | String'",
+        "const x: Some<Int>|Some<String> = Some(n) | match x { a: Some<Int> => print(\"{a.value}\") | _ => print(s) }~ "
+            + "a pattern cannot tell the 'Some' types of 'Some<Int> | Some<String>' apart (their type arguments differ, but not their names)",
         "const x = match n { 1 => { print(s) } | _ => 2 }~ a block has no value (write an expression after '=>', or put the statements into a function)",
     })
     void checksPatterns(String statements, String message) {
@@ -183,6 +188,17 @@ class TypeCheckerTest {
         "trait A { } | trait B: A { } | impl B for Circle { }~ 3:1: 'Circle' does not implement 'A' ('B' builds on it)",
         "trait A { } | impl A for Circle { } | impl A for Circle { }~ 3:1: 'A' is already implemented for 'Circle' (see 'a.kl')",
         "record A { a: Vector<Int, Int> }~ 1:15: 'Vector' needs 1 type argument (such as 'Vector<Int>')",
+        "fn max<T: Comparable>(a: T, b: T) -> T { return a } | fn f(a: Int, b: Int) -> Int { return max(a, b) }~ ``",
+        "fn max<T: Comparable>(a: T, b: T) -> T { return a } | fn f(a: Int|String) -> Int|String { return max(a, a) }~ "
+            + "2:44: 'Int | String' does not implement 'Comparable' ('max' requires it)",
+        "trait Named { fn name(self) -> String } | impl Named for Circle { fn name(self) -> String { return \"c\" } } | "
+            + "impl Named for Square { fn name(self) -> String { return \"s\" } } | fn show<T: Named>(value: T) -> String { return value.name() } | "
+            + "fn f(shape: Shape) -> String { return show(shape) }~ ``",
+        "trait Has<V> { fn get(self) -> V } | record Box | impl Has<Circle> for Box { fn get(self) -> Circle { return Circle(1) } } | "
+            + "fn first<V: Comparable, R: Has<V>>(value: R) -> V { return value.get() } | fn f() { const _x = first(Box) }~ "
+            + "5:21: 'Circle' does not implement 'Comparable' ('first' requires it)",
+        "trait Make { fn make(n: Int) -> Self } | fn build<T: Make>() -> T { return T.make(1) }~ ``",
+        "trait Make { fn make(n: Int) -> Self } | fn build<T: Make>() -> T { return T.other() }~ 2:35: 'T' has no function 'other' without 'self'",
         "fn f() raises Circle { }~ 1:15: 'Circle' is not an enum (errors are values of enums)",
     })
     void checksDeclarations(String source, String message) {
@@ -204,6 +220,19 @@ class TypeCheckerTest {
         assertEquals("a.kl:2:19: expected 'Vector', found 'Vector<Int>' (one is declared in 'a.kl', the other in 'skl/collections/vector.kl')\na.kl:4:16: expected 'Int', found 'Vector<Int>'", Program.check(Map.of("a.kl",
             "record Vector\nconst a: Vector = [1]\nconst b = [1, 2]\nconst c: Int = b"))
             .stream().map(Object::toString).collect(Collectors.joining("\n")));
+    }
+
+    /** Reads and writes JSON through descriptions of fields. The impls of 'Record' stand for what the compiler will generate. */
+    @Test
+    void acceptsInspectionOfRecords() throws IOException {
+        Map<String, String> sources = new TreeMap<>();
+        for (String file : List.of("module.toml", "main.kl", "inspect/inspect.kl", "json/json.kl")) {
+            sources.put(file, Files.readString(Path.of("src/test/resources/json", file)));
+        }
+        assertEquals(List.of(), Program.check(sources));
+        sources.put("json/json.kl", sources.get("json/json.kl").replace("impl<T, V: FromJson> ReadableField", "impl<T, V> ReadableField"));
+        assertEquals("json/json.kl:51:26: 'V' has no function 'from_json' without 'self'",
+            Program.check(sources).stream().map(Object::toString).collect(Collectors.joining("\n")));
     }
 
     @Test
