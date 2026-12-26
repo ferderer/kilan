@@ -75,7 +75,7 @@ It bears directly on questions 1 and 5:
 3. Decide the questions of §3 in order; the first and the fifth determine most of the others.
 4. Try the result in the type checker, then rewrite Core §9.
 
-Stage 3 of the type checker (sets of errors) waits for this, because it relies on type parameters for errors.
+Stage 3 of the type checker (sets of errors) waited for this, because it relies on type parameters for errors. It works now.
 
 Step 1 is done. The comparison of the models is a separate paper in the project, `Kilan-Generics-Models.md`.
 
@@ -246,7 +246,7 @@ pub trait Forward<T> {
 
 **When.** A function belongs into a trait only if it must be called with a dot in a chain, or if a type can do it better. Everything else remains a free function, as in Core §8.3.
 
-⚙ The library has `map`, `filter`, `fold` and `collect` as fixed functions and `distance` as a `default` one. `src/test/resources/traits.kl` uses them. Errors after `raises` are not checked yet.
+⚙ The library has `map`, `filter`, `fold` and `collect` as fixed functions and `distance` as a `default` one. `src/test/resources/traits.kl` uses them.
 
 **Price.**
 
