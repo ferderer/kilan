@@ -81,7 +81,7 @@ Step 1 is done. The comparison of the models is a separate paper in the project,
 
 ## 7. Traits as concepts
 
-An idea of the author, worked out here. ⚙ marks what the type checker accepts or rejects as described. It only checks types; programs cannot run yet.
+An idea of the author, worked out here. ⚙ marks what the type checker accepts or rejects as described. It only checks types.
 
 **Decided by the author on 2026-12-26:**
 

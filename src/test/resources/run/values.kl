@@ -1,0 +1,83 @@
+import skl { Comparable, Option, Ordering, Ref, Result, capture, print, snapshot }
+import skl.algorithms { find, lower_bound, reverse, swap }
+import skl.collections { Map, Set, Vector }
+import skl.iteration { Forward }
+
+record Line { product: String, quantity: Int }
+record Order { id: Int, lines: Vector<Line> = [] }
+record City { name: String, roads: Vector<Ref<City>> = [] }
+enum HttpStatus: Int { Fine(200), Missing(404) }
+record Info { status: HttpStatus, text: String, id: Int = 7 }
+enum Failure: Info { NotFound(Missing), Broken(Fine) }
+type Expression = Number | Variable | Sum
+record Number { value: Int }
+record Variable { name: String }
+record Sum { left: Expression, right: Expression }
+const limit = 10
+
+fn evaluate(self: Expression, variables: Map<String, Int>) -> Int {
+    return match self {
+        Number(value) => value
+        Variable(name) => variables.get(name).or(0)
+        sum: Sum => sum.left.evaluate(variables) + sum.right.evaluate(variables)
+    }
+}
+fn rename(var self: City, name: String) { self.name = name }
+fn first_line(var self: Order) -> var Line { return self.lines[0] }
+fn half<T, C: Forward<T>>(items: C) -> Int { return items.distance(items.begin(), items.end()) / 2 }
+fn fail(n: Int) -> Int raises Failure {
+    if n > limit { raise NotFound { text: "too big: {n}" } }
+    return n
+}
+
+fn main() {
+    const order = Order { id: 1, lines: [{ product: "A", quantity: 1 }, { product: "B", quantity: 2 }] }
+    var copy = order
+    copy.lines[0].quantity = 5
+    copy.first_line().product = "Z"
+    copy.lines.add(Line { product: "C", quantity: 9 })
+    print("{order}")
+    print("{copy}")
+    print("equal: {order == copy}, sizes {order.lines.size()} {copy.lines.size()}")
+
+    const wien = Ref(City { name: "Wien" })
+    const graz = Ref(City { name: "Graz" })
+    wien.roads.add(graz)
+    graz.roads.add(wien)
+    const before = snapshot(wien)
+    wien.rename("Vienna")
+    for city in graz.roads { print(city.name) }
+    print("{before.name}, same {wien == graz.roads[0]}, equal content {snapshot(wien) == before}")
+
+    var items = [3, 1, 2]
+    const kept = items
+    reverse(var items)
+    swap(var items[0], var copy.id)
+    print("{kept} {items} {copy.id}")
+    match find(items, 2) {
+        Some(position) => print("2 at {position}")
+        None => print("nothing")
+    }
+    print("{lower_bound([1, 3, 5, 7], 6)} {half([1, 2, 3, 4])}")
+
+    const ages: Map<String, Int> = ["a": 1, "b": 2, "a": 3]
+    const sum = Sum { left: Variable("a"), right: Sum { left: Number(4), right: Variable("x") } }
+    print("{ages.size()} {sum.evaluate(ages)}")
+
+    const big: Set<String> = [1, 5, 20, 5].iterator().filter(n => n > 1).map(n => "#{n}").collect()
+    print("{big.size()} {big.contains("#20")}")
+    print("{(0..5).iterator().fold(0, (a, b) => a + b)}")
+
+    print("{fail(3) catch _ => 0} {fail(30) catch error => error.status.value}")
+    match capture(() => fail(11)) {
+        Ok(value) => print("{value}")
+        Err(error) => print("{error.text} {error.id} {error}")
+    }
+    const all = capture(() => [1, 12, 3].iterator().map(n => fail(n)).fold(0, (a, b) => a + b))
+    print("{all}")
+    print("{1.10 * 3.0} {10.0 / 4.0} {"b".compare("a")}")
+    for n in 1..4 {
+        if n == 2 { continue }
+        print("n{n}")
+    }
+}

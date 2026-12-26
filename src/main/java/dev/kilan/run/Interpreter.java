@@ -1,0 +1,1027 @@
+package dev.kilan.run;
+
+import dev.kilan.names.Names;
+import dev.kilan.names.Symbol;
+import dev.kilan.syntax.Ast;
+import dev.kilan.syntax.Ast.*;
+import dev.kilan.syntax.Position;
+import dev.kilan.types.Definition;
+import dev.kilan.types.Facts;
+import dev.kilan.types.Facts.Case;
+import dev.kilan.types.Facts.Target;
+import dev.kilan.types.Function;
+import dev.kilan.types.Function.Argument;
+import dev.kilan.types.Type;
+import dev.kilan.types.Type.Named;
+import dev.kilan.types.TypeChecker;
+import dev.kilan.types.Types;
+import dev.kilan.types.Types.Impl;
+import java.io.PrintStream;
+import java.lang.reflect.RecordComponent;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Runs a checked program directly on its syntax tree.
+ *
+ * <p>Which function a call means depends on types, for example in {@code C.from_items(items)}. Every running function therefore knows its
+ * type arguments, and together with the findings of the type checker they give the exact type of every expression.
+ */
+public final class Interpreter {
+
+    /** How a statement ends. */
+    private enum Exit { NORMAL, BREAK, CONTINUE, RETURN }
+
+    /** An exit in the middle of an expression, as in {@code match x { None => return 1 }}. */
+    private static final class Leave extends RuntimeException {
+
+        final Exit exit;
+
+        Leave(Exit exit) {
+            super(null, null, false, false);
+            this.exit = exit;
+        }
+    }
+
+    /** A function with its body and its type arguments. */
+    private record Code(Function function, Optional<Block> body, Environment environment) {}
+
+    /** @param self the type for which a function of a trait is wanted, if it is one */
+    private record Resolved(Function function, Environment environment, Definition trait) {}
+
+    private static final class Frame {
+
+        final Names names;
+        final Environment environment;
+        final boolean returnsPlace;
+        final Map<String, Place> variables = new HashMap<>();
+        Object result;
+
+        Frame(Names names, Environment environment, boolean returnsPlace) {
+            this.names = names;
+            this.environment = environment;
+            this.returnsPlace = returnsPlace;
+        }
+    }
+
+    private static final String COLLECTIONS = "skl.collections";
+    private static final String ITERATION = "skl.iteration";
+    private static final int DEEPEST = 20_000;
+    private static final Environment EMPTY = new Environment(Map.of());
+
+    private final Types types;
+    private final Facts facts;
+    private final PrintStream output;
+    private final Map<Function, Definition> traits = new IdentityHashMap<>();
+    private final Map<Map<Type.Parameter, Type>, Environment> environments = new HashMap<>();
+    private final Map<Expression, Map<Environment, Resolved>> calls = new IdentityHashMap<>();
+    private final Map<Ast, Map<Environment, Type>> exact = new IdentityHashMap<>();
+    private final Map<Function, Map<Environment, Code>> implementations = new IdentityHashMap<>();
+    private final Map<ValueDeclaration, Object> constants = new IdentityHashMap<>();
+    private final Map<Lambda, Set<String>> captured = new IdentityHashMap<>();
+    private int depth = 0;
+
+    public Interpreter(TypeChecker.Result program, PrintStream output) {
+        this.types = program.types();
+        this.facts = program.facts();
+        this.output = output;
+        types.traits().forEach(t -> types.functions(t).values().forEach(f -> traits.put(f, t)));
+    }
+
+    /** Runs a function without parameters. */
+    public void run(FunctionDeclaration main) {
+        Function function = types.function(main);
+        call(new Code(function, main.body(), EMPTY), null, new Object[0]);
+    }
+
+    // Types
+
+    private Environment environment(Map<Type.Parameter, Type> arguments) {
+        return arguments.isEmpty() ? EMPTY : environments.computeIfAbsent(arguments, Environment::new);
+    }
+
+    /** The type without parameters and variables. */
+    private Type exact(Type type, Environment environment) {
+        return types.complete(types.substitute(types.complete(type), environment.arguments));
+    }
+
+    private Type exact(Expression expression, Frame frame) {
+        return exact.computeIfAbsent(expression, e -> new IdentityHashMap<>())
+            .computeIfAbsent(frame.environment, e -> exact(facts.type(expression), e));
+    }
+
+    private Resolved resolve(Expression at, Target target, Environment environment) {
+        return calls.computeIfAbsent(at, e -> new IdentityHashMap<>()).computeIfAbsent(environment, e -> {
+            Map<Type.Parameter, Type> arguments = new HashMap<>();
+            target.arguments().forEach((parameter, type) -> arguments.put(parameter, exact(type, e)));
+            return new Resolved(target.function(), environment(arguments), traits.get(target.function()));
+        });
+    }
+
+    private static Type typeOf(Object value) {
+        return switch (value) {
+            case Long v -> Type.INT;
+            case BigDecimal v -> Type.DECIMAL;
+            case Boolean v -> Type.BOOL;
+            case String v -> Type.STRING;
+            case Value.Record v -> v.type;
+            case Value.Variant v -> v.type;
+            case Value.Reference v -> v.type;
+            case Value.Buffer v -> v.type;
+            default -> throw new IllegalStateException("no type for " + value);
+        };
+    }
+
+    /** The member of a union to which a value belongs. */
+    private Type memberOf(Type.Union union, Object value) {
+        Type type = typeOf(value);
+        if (union.members().contains(type)) {
+            return type;
+        }
+        for (Type member : union.members()) {
+            int mark = types.mark();
+            boolean fits = types.fits(type, member);
+            types.undo(mark);
+            if (fits) {
+                return member;
+            }
+        }
+        throw new IllegalStateException(type + " is not in " + union);
+    }
+
+    // Functions
+
+    /** Calls a function, which can belong to a trait. */
+    private Object call(Resolved target, Object self, Object[] arguments) {
+        if (target.trait() == null) {
+            return call(new Code(target.function(), body(target.function()), target.environment()), self, arguments);
+        }
+        if (target.trait().isFromLibrary("skl", "Equatable")) {
+            return equal(self, arguments[0]);
+        }
+        return callTrait(target.trait(), target.function(), target.environment(), self, arguments);
+    }
+
+    private Optional<Block> body(Function function) {
+        return bodies.computeIfAbsent(function, f -> f.names().file().syntax().declarations().stream()
+            .filter(d -> d instanceof FunctionDeclaration g && g.signature() == f.syntax()).findFirst().flatMap(d -> ((FunctionDeclaration) d).body()));
+    }
+
+    private final Map<Function, Optional<Block>> bodies = new IdentityHashMap<>();
+
+    private Object callTrait(Definition trait, Function function, Environment environment, Object self, Object[] arguments) {
+        Code known = implementations.computeIfAbsent(function, f -> new IdentityHashMap<>()).get(environment);
+        if (known == null) {
+            known = implementation(trait, function, environment);
+            if (known != null) {
+                implementations.get(function).put(environment, known);
+            }
+        }
+        if (known != null) {
+            return call(known, self, arguments);
+        }
+        Object value = self instanceof Place p ? p.read() : self;
+        Type type = environment.get(trait.self());
+        if (type instanceof Type.Union union) {
+            return callTrait(trait, function, with(environment, trait.self(), memberOf(union, value)), self, arguments);
+        }
+        if (value instanceof Value.Variant variant && variant.content != null) {
+            return callTrait(trait, function, with(environment, trait.self(), typeOf(variant.content)), variant.content, arguments);
+        }
+        throw new Defect("'" + trait.name() + "' cannot be used with '" + type + "' yet");
+    }
+
+    private Environment with(Environment environment, Type.Parameter parameter, Type type) {
+        Map<Type.Parameter, Type> arguments = new HashMap<>(environment.arguments);
+        arguments.put(parameter, type);
+        return environment(arguments);
+    }
+
+    /** The body for a function of a trait, or null if it depends on the value. */
+    private Code implementation(Definition trait, Function function, Environment environment) {
+        TraitFunction inTrait = Types.body(trait, function.name());
+        Code fallback = inTrait == null ? null : new Code(function, Optional.of(inTrait.body()), environment);
+        if (inTrait != null && !inTrait.replaceable()) {
+            return fallback;
+        }
+        Type self = environment.get(trait.self());
+        Named wanted = new Named(trait, trait.parameters().stream().map(environment::get).toList());
+        for (Impl impl : types.impls()) {
+            if (impl.trait().definition() != trait) {
+                continue;
+            }
+            int mark = types.mark();
+            Map<Type.Parameter, Type> found = types.variables(impl.parameters(), impl.syntax().at());
+            if (types.unify(types.substitute(impl.target(), found), self) && types.missingBound(impl.parameters(), found) == null
+                && types.unify(types.substitute(impl.trait(), found), wanted)) {
+                Map<Type.Parameter, Type> arguments = new HashMap<>();
+                found.forEach((parameter, type) -> arguments.put(parameter, types.complete(type)));
+                types.undo(mark);
+                for (ImplItem item : impl.syntax().items()) {
+                    if (item instanceof FunctionDeclaration f && f.signature().name().equals(function.name())) {
+                        Function own = facts.function(f);
+                        for (int i = 0; i < function.typeParameters().size(); i++) {
+                            arguments.put(own.typeParameters().get(impl.parameters().size() + i), environment.get(function.typeParameters().get(i)));
+                        }
+                        return new Code(own, f.body(), environment(arguments));
+                    }
+                }
+                return fallback;
+            }
+            types.undo(mark);
+        }
+        return null;
+    }
+
+    private Object call(Code code, Object self, Object[] arguments) {
+        Function function = code.function();
+        if (code.body().isEmpty()) {
+            return callForeign(code, self, arguments);
+        }
+        Frame frame = new Frame(function.names(), code.environment(), function.syntax().returnsPlace());
+        if (function.receiver() != null) {
+            frame.variables.put("self", self instanceof Place p ? p : new Place.Variable(self, false));
+        }
+        for (int i = 0; i < arguments.length; i++) {
+            Argument parameter = function.parameters().get(i);
+            frame.variables.put(parameter.name(), parameter.mutable() ? (Place) arguments[i] : new Place.Variable(arguments[i], false));
+        }
+        if (++depth > DEEPEST) {
+            throw new Defect("more than " + DEEPEST + " nested calls");
+        }
+        try {
+            execute(code.body().get(), frame);
+        } catch (Leave e) {
+            // A 'return' in an expression; the result is already in the frame
+        } finally {
+            depth--;
+        }
+        return frame.result;
+    }
+
+    /** The functions that Kilan cannot express. */
+    private Object callForeign(Code code, Object self, Object[] arguments) {
+        Function function = code.function();
+        String name = function.names().moduleName() + "." + function.name();
+        return switch (name) {
+            case "skl.print" -> {
+                output.println(arguments[0]);
+                yield null;
+            }
+            case "skl.replace" -> {
+                Value.Reference reference = open(arguments[0]);
+                reference.content = Value.share(arguments[1]);
+                yield null;
+            }
+            case "skl.memory.buffer" -> {
+                long capacity = (Long) arguments[0];
+                if (capacity < 0 || capacity > Integer.MAX_VALUE - 8) {
+                    throw new Defect("a buffer cannot have the capacity " + capacity);
+                }
+                yield new Value.Buffer((Named) exact(function.result(), code.environment()), new Object[(int) capacity], 0);
+            }
+            case "skl.memory.capacity" -> (long) ((Value.Buffer) self).items.length;
+            case "skl.memory.length" -> (long) ((Value.Buffer) self).length;
+            case "skl.memory.at" -> {
+                Value.Buffer buffer = (Value.Buffer) self;
+                yield Value.share(buffer.items[buffer.check((Long) arguments[0])]);
+            }
+            case "skl.memory.place" -> {
+                Place place = (Place) self;
+                yield new Place.Element(place, ((Value.Buffer) place.read()).check((Long) arguments[0]));
+            }
+            case "skl.memory.push" -> {
+                Value.Buffer buffer = (Value.Buffer) ((Place) self).own();
+                if (buffer.length == buffer.items.length) {
+                    throw new Defect("the buffer is full");
+                }
+                buffer.items[buffer.length++] = Value.share(arguments[0]);
+                yield null;
+            }
+            case "skl.memory.pop" -> {
+                Value.Buffer buffer = (Value.Buffer) ((Place) self).own();
+                if (buffer.length == 0) {
+                    throw new Defect("the buffer is empty");
+                }
+                Object last = buffer.items[--buffer.length];
+                buffer.items[buffer.length] = null;
+                yield last;
+            }
+            case "skl.text.to_utf8" -> {
+                byte[] bytes = ((String) arguments[0]).getBytes(StandardCharsets.UTF_8);
+                Object[] items = new Object[bytes.length];
+                for (int i = 0; i < bytes.length; i++) {
+                    items[i] = (long) (bytes[i] & 0xff);
+                }
+                yield new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.INT)), items, items.length);
+            }
+            case "skl.text.from_utf8" -> fromUtf8((Value.Buffer) arguments[0]);
+            default -> throw new Defect("the foreign function '" + function.name() + "' has no implementation");
+        };
+    }
+
+    private Object fromUtf8(Value.Buffer buffer) {
+        byte[] bytes = new byte[buffer.length];
+        for (int i = 0; i < bytes.length; i++) {
+            long item = (Long) buffer.items[i];
+            if (item < 0 || item > 255) {
+                return none();
+            }
+            bytes[i] = (byte) item;
+        }
+        try {
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            return new Value.Record(new Named(types.library("skl", "Some"), List.of(Type.STRING)), new Object[] {text});
+        } catch (CharacterCodingException e) {
+            return none();
+        }
+    }
+
+    private Object none() {
+        return new Value.Record(new Named(types.library("skl", "None"), List.of()), new Object[0]);
+    }
+
+    /** Calls a function of a trait of the library, such as 'iterator'. */
+    private Object callLibrary(Definition trait, String name, Type self, Object receiver) {
+        Map<Type.Parameter, Type> arguments = argumentsOf(trait, self);
+        Function function = types.functions(trait).get(name);
+        return callTrait(trait, function, environment(arguments), receiver, new Object[0]);
+    }
+
+    /** What stands for the parameters of a trait that the type satisfies, or null if it does not. */
+    private Map<Type.Parameter, Type> argumentsOf(Definition trait, Type self) {
+        int mark = types.mark();
+        Map<Type.Parameter, Type> variables = types.variables(trait.parameters(), new Position(1, 1));
+        boolean fits = types.fits(self, new Named(trait, trait.parameters().stream().map(variables::get).toList()));
+        Map<Type.Parameter, Type> arguments = new HashMap<>();
+        variables.forEach((parameter, type) -> arguments.put(parameter, types.complete(type)));
+        types.undo(mark);
+        arguments.put(trait.self(), self);
+        return fits ? arguments : null;
+    }
+
+    // Statements
+
+    private Exit execute(Block block, Frame frame) {
+        for (Statement statement : block.statements()) {
+            Exit exit = execute(statement, frame);
+            if (exit != Exit.NORMAL) {
+                return exit;
+            }
+        }
+        return Exit.NORMAL;
+    }
+
+    private Exit execute(Statement statement, Frame frame) {
+        try {
+            return step(statement, frame);
+        } catch (Defect e) {
+            e.passes(frame, frame.names.file().name() + ":" + statement.at());
+            throw e;
+        }
+    }
+
+    private Exit step(Statement statement, Frame frame) {
+        switch (statement) {
+            case Block s -> {
+                return execute(s, frame);
+            }
+            case Binding s -> frame.variables.put(s.name(), new Place.Variable(kept(s.value(), frame), true));
+            case Assignment s -> {
+                Object value = kept(s.value(), frame);
+                place(s.target(), frame).write(value);
+            }
+            case If s -> {
+                if ((Boolean) evaluate(s.condition(), frame)) {
+                    return execute(s.then(), frame);
+                }
+                return s.otherwise().isPresent() ? execute(s.otherwise().get(), frame) : Exit.NORMAL;
+            }
+            case While s -> {
+                while ((Boolean) evaluate(s.condition(), frame)) {
+                    Exit exit = body(s.body(), frame);
+                    if (exit == Exit.RETURN) {
+                        return exit;
+                    }
+                    if (exit == Exit.BREAK) {
+                        break;
+                    }
+                }
+            }
+            case For s -> {
+                return loop(s, frame);
+            }
+            case With s -> throw new Defect("services cannot run yet");
+            case Return s -> {
+                if (s.value().isPresent()) {
+                    frame.result = frame.returnsPlace ? place(s.value().get(), frame) : returned(s.value().get(), frame);
+                }
+                return Exit.RETURN;
+            }
+            case Raise s -> throw new Raised(kept(s.error(), frame));
+            case Break s -> {
+                return Exit.BREAK;
+            }
+            case Continue s -> {
+                return Exit.CONTINUE;
+            }
+            case ExpressionStatement s -> {
+                if (s.expression() instanceof Match m) {
+                    return match(m, frame);
+                }
+                evaluate(s.expression(), frame);
+            }
+        }
+        return Exit.NORMAL;
+    }
+
+    private Exit body(Block block, Frame frame) {
+        try {
+            return execute(block, frame);
+        } catch (Leave e) {
+            return e.exit;
+        }
+    }
+
+    private Exit loop(For loop, Frame frame) {
+        Definition iterable = types.library(ITERATION, "Iterable");
+        Definition input = types.library(ITERATION, "InputIterator");
+        Type type = exact(loop.items(), frame);
+        Object items = read(loop.items(), frame);
+        if (isReference(type)) {
+            type = ((Named) type).arguments().getFirst();
+            items = Value.share(open(items).content);
+        }
+        Object source = items;
+        if (argumentsOf(iterable, type) != null) {
+            source = callLibrary(iterable, "iterator", type, items);
+            type = typeOf(source);
+        }
+        Place iterator = new Place.Variable(isFresh(loop.items(), frame) || source != items ? source : Value.share(source), true);
+        Function next = types.functions(input).get("next");
+        Environment environment = environment(argumentsOf(input, type));
+        while (true) {
+            Value.Record item = (Value.Record) callTrait(input, next, environment, iterator, new Object[0]);
+            if (item.fields.length == 0) {
+                return Exit.NORMAL;
+            }
+            frame.variables.put(loop.name(), new Place.Variable(Value.share(item.fields[0]), false));
+            Exit exit = body(loop.body(), frame);
+            if (exit == Exit.RETURN) {
+                return exit;
+            }
+            if (exit == Exit.BREAK) {
+                return Exit.NORMAL;
+            }
+        }
+    }
+
+    // Places
+
+    private Place place(Expression expression, Frame frame) {
+        return switch (expression) {
+            case Name e -> frame.variables.get(e.name());
+            case Member e -> new Place.Field(target(e.target(), frame), fieldIndex(e, frame));
+            case Index e -> {
+                Place object = target(e.target(), frame);
+                Object index = evaluate(e.index(), frame);
+                yield (Place) call(resolve(e, facts.place(e), frame), object, new Object[] {index});
+            }
+            case Call e -> (Place) invoke(e, facts.target(e), frame);
+            default -> new Place.Variable(evaluate(expression, frame), true);
+        };
+    }
+
+    private final Map<Index, Map<Environment, Resolved>> placeCalls = new IdentityHashMap<>();
+
+    private Resolved resolve(Index at, Target target, Frame frame) {
+        return placeCalls.computeIfAbsent(at, e -> new IdentityHashMap<>()).computeIfAbsent(frame.environment, e -> {
+            Map<Type.Parameter, Type> arguments = new HashMap<>();
+            target.arguments().forEach((parameter, type) -> arguments.put(parameter, exact(type, e)));
+            return new Resolved(target.function(), environment(arguments), traits.get(target.function()));
+        });
+    }
+
+    private int fieldIndex(Member member, Frame frame) {
+        Type type = exact(member.target(), frame);
+        return Value.indexOf(((Named) (isReference(type) ? ((Named) type).arguments().getFirst() : type)).definition(), member.name());
+    }
+
+    /** What stands before a dot or an index. The way leads through a reference to its content. */
+    private Place target(Expression expression, Frame frame) {
+        if (isReference(exact(expression, frame))) {
+            return new Place.Content(open(evaluate(expression, frame)));
+        }
+        return place(expression, frame);
+    }
+
+    private static boolean isReference(Type type) {
+        return type instanceof Named n && n.definition().isFromLibrary("skl", "Ref");
+    }
+
+    private static Value.Reference open(Object value) {
+        Value.Reference reference = (Value.Reference) value;
+        if (reference.busy) {
+            throw new Defect("this object is used while a function is changing it");
+        }
+        return reference;
+    }
+
+    // Expressions
+
+    /** Whether no variable, field or element holds the value. */
+    private boolean isFresh(Expression expression, Frame frame) {
+        return switch (expression) {
+            case Name e -> frame.variables.get(e.name()) == null;
+            case Member e -> facts.caseOf(e) != null;
+            case Index e -> false;
+            case Choice e -> isFresh(e.then(), frame) && isFresh(e.otherwise(), frame);
+            case Match e -> false;
+            case Catch e -> false;
+            default -> true;
+        };
+    }
+
+    /** A value that a variable, a field or an element will hold. */
+    private Object kept(Expression expression, Frame frame) {
+        Object value = evaluate(expression, frame);
+        return isFresh(expression, frame) ? value : Value.share(value);
+    }
+
+    /** The variables of a function end with it, so their values need no mark. */
+    private Object returned(Expression expression, Frame frame) {
+        return expression instanceof Name n && frame.variables.get(n.name()) instanceof Place.Variable v && v.owned ? v.read() : kept(expression, frame);
+    }
+
+    /** A value that is only read, unless something could change it before. */
+    private Object read(Expression expression, Frame frame) {
+        Object value = evaluate(expression, frame);
+        return passesReference(expression, frame) ? Value.share(value) : value;
+    }
+
+    private boolean passesReference(Expression expression, Frame frame) {
+        return switch (expression) {
+            case Member e when facts.caseOf(e) == null -> isReference(exact(e.target(), frame)) || passesReference(e.target(), frame);
+            case Index e -> isReference(exact(e.target(), frame)) || passesReference(e.target(), frame);
+            case Name e -> frame.variables.get(e.name()) != null && frame.variables.get(e.name()).reference() != null;
+            default -> false;
+        };
+    }
+
+    private Object evaluate(Expression expression, Frame frame) {
+        return switch (expression) {
+            case IntegerLiteral e -> e.value();
+            case DecimalLiteral e -> e.value();
+            case BooleanLiteral e -> e.value();
+            case StringLiteral e -> e.value();
+            case Interpolation e -> {
+                StringBuilder text = new StringBuilder();
+                e.parts().forEach(p -> text.append(Value.text(evaluate(p, frame))));
+                yield text.toString();
+            }
+            case Name e -> name(e, frame);
+            case TypeName e -> create(e, facts.caseOf(e), List.of(), frame);
+            case Member e -> member(e, frame);
+            case RecordLiteral e -> create(e, facts.caseOf(e), e.fields(), frame);
+            case ListLiteral e -> list(e, frame);
+            case Changed e -> place(e.place(), frame);
+            case Index e -> {
+                Object object = through(e.target(), read(e.target(), frame), frame);
+                yield call(resolve(e, facts.target(e), frame.environment), object, new Object[] {evaluate(e.index(), frame)});
+            }
+            case Call e -> call(e, frame);
+            case Unary e -> unary(e, frame);
+            case Binary e -> binary(e, frame);
+            case Choice e -> evaluate((Boolean) evaluate(e.condition(), frame) ? e.then() : e.otherwise(), frame);
+            case Lambda e -> lambda(e, frame);
+            case Match e -> {
+                Object subject = Value.share(evaluate(e.subject(), frame));
+                yield arm(e.arms().stream().filter(a -> matches(a.pattern(), subject, frame)).findFirst().orElseThrow(), frame);
+            }
+            case Catch e -> {
+                try {
+                    yield evaluate(e.expression(), frame);
+                } catch (Raised raised) {
+                    Arm arm = e.arms().stream().filter(a -> matches(a.pattern(), raised.error(), frame)).findFirst().orElseThrow(() -> raised);
+                    yield arm(arm, frame);
+                }
+            }
+        };
+    }
+
+    private Object name(Name name, Frame frame) {
+        Place variable = frame.variables.get(name.name());
+        if (variable != null) {
+            return variable.read();
+        }
+        Symbol symbol = frame.names.find(name.name());
+        if (symbol.declaration() instanceof ValueDeclaration d) {
+            if (!constants.containsKey(d)) {
+                Names names = types.namesOf(d);
+                constants.put(d, Value.share(evaluate(d.binding().value(), new Frame(names, EMPTY, false))));
+            }
+            return Value.share(constants.get(d));
+        }
+        Resolved function = resolve(name, facts.target(name), frame.environment);
+        return new Value.Function(arguments -> call(function, null, arguments));
+    }
+
+    private Object through(Expression expression, Object value, Frame frame) {
+        return isReference(exact(expression, frame)) ? open(value).content : value;
+    }
+
+    private Object member(Member member, Frame frame) {
+        Case found = facts.caseOf(member);
+        if (found != null) {
+            return create(member, found, List.of(), frame);
+        }
+        Object object = through(member.target(), evaluate(member.target(), frame), frame);
+        if (object instanceof Value.Variant variant) {
+            if (!(variant.content instanceof Value.Record record)) {
+                return variant.content;
+            }
+            object = record;
+        }
+        Value.Record record = (Value.Record) object;
+        return record.fields[Value.indexOf(record.type.definition(), member.name())];
+    }
+
+    /** Creates a record or a variant. Fields that are missing have a default value. */
+    private Object create(Expression at, Case target, List<FieldValue> given, Frame frame) {
+        Named type = (Named) memberFor(exact(at, frame), target.definition());
+        if (target.variant() == null) {
+            return new Value.Record(type, fields(type, List.of(), given, frame));
+        }
+        Type underlying = types.underlying(type.definition());
+        if (underlying == null) {
+            return new Value.Variant(type, target.variant(), null);
+        }
+        EnumDeclaration syntax = (EnumDeclaration) type.definition().syntax();
+        List<Expression> predefined = syntax.variants().stream().filter(v -> v.name().equals(target.variant())).findFirst().orElseThrow().values();
+        Frame outside = new Frame(type.definition().names(), EMPTY, false);
+        if (underlying instanceof Named n && n.definition().syntax() instanceof RecordDeclaration) {
+            List<Object> first = predefined.stream().map(e -> evaluate(e, outside)).toList();
+            return new Value.Variant(type, target.variant(), new Value.Record(n, fields(n, first, given, frame)));
+        }
+        return new Value.Variant(type, target.variant(), evaluate(predefined.getFirst(), outside));
+    }
+
+    private static Type memberFor(Type type, Definition definition) {
+        return type instanceof Type.Union u ? u.members().stream().filter(m -> m instanceof Named n && n.definition() == definition).findFirst().orElseThrow() : type;
+    }
+
+    private Object[] fields(Named type, List<Object> first, List<FieldValue> given, Frame frame) {
+        List<Ast.Field> declared = ((RecordDeclaration) type.definition().syntax()).fields();
+        Object[] fields = new Object[declared.size()];
+        for (int i = 0; i < first.size(); i++) {
+            fields[i] = first.get(i);
+        }
+        for (FieldValue value : given) {
+            fields[Value.indexOf(type.definition(), value.name())] = kept(value.value(), frame);
+        }
+        for (int i = first.size(); i < fields.length; i++) {
+            if (fields[i] == null) {
+                Frame outside = new Frame(type.definition().names(), environment(Types.arguments(type)), false);
+                fields[i] = evaluate(declared.get(i).defaultValue().orElseThrow(), outside);
+            }
+        }
+        return fields;
+    }
+
+    private Object list(ListLiteral list, Frame frame) {
+        Named type = (Named) exact(list, frame);
+        Type element = types.complete(types.elementOf(type, list.at()));
+        Object[] items = new Object[list.items().size()];
+        for (int i = 0; i < items.length; i++) {
+            Item item = list.items().get(i);
+            Object value = kept(item.value(), frame);
+            items[i] = item.key().isEmpty() ? value : new Value.Record((Named) element, new Object[] {kept(item.key().get(), frame), value});
+        }
+        Definition vector = types.library(COLLECTIONS, "Vector");
+        Named vectorType = new Named(vector, List.of(element));
+        Object all = new Value.Record(vectorType, new Object[] {new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(element)), items, items.length)});
+        if (type.definition() == vector) {
+            return all;
+        }
+        Object iterator = callLibrary(types.library(ITERATION, "Iterable"), "iterator", vectorType, all);
+        Definition trait = types.library(COLLECTIONS, "FromItems");
+        Function function = types.functions(trait).get("from_items");
+        Map<Type.Parameter, Type> arguments = argumentsOf(trait, type);
+        arguments.put(function.typeParameters().get(0), Type.NONE);
+        arguments.put(function.typeParameters().get(1), typeOf(iterator));
+        return callTrait(trait, function, environment(arguments), null, new Object[] {iterator});
+    }
+
+    private Object lambda(Lambda lambda, Frame frame) {
+        Map<String, Object> copies = new HashMap<>();
+        for (String name : captured.computeIfAbsent(lambda, l -> {
+            Set<String> names = new HashSet<>();
+            collectNames(l.body(), names);
+            return names;
+        })) {
+            Place variable = frame.variables.get(name);
+            if (variable != null) {
+                copies.put(name, Value.share(variable.read()));
+            }
+        }
+        return new Value.Function(arguments -> {
+            Frame inner = new Frame(frame.names, frame.environment, false);
+            copies.forEach((name, value) -> inner.variables.put(name, new Place.Variable(value, false)));
+            for (int i = 0; i < arguments.length; i++) {
+                inner.variables.put(lambda.parameters().get(i), new Place.Variable(arguments[i], false));
+            }
+            if (lambda.body() instanceof ExpressionStatement s) {
+                return kept(s.expression(), inner);
+            }
+            try {
+                execute(lambda.body(), inner);
+            } catch (Leave e) {
+                // A 'return' in an expression; the result is already in the frame
+            }
+            return inner.result;
+        });
+    }
+
+    private static void collectNames(Object syntax, Set<String> names) {
+        switch (syntax) {
+            case Name n -> names.add(n.name());
+            case Collection<?> all -> all.forEach(s -> collectNames(s, names));
+            case Optional<?> content -> content.ifPresent(s -> collectNames(s, names));
+            case Ast node -> {
+                for (RecordComponent part : node.getClass().getRecordComponents()) {
+                    try {
+                        collectNames(part.getAccessor().invoke(node), names);
+                    } catch (ReflectiveOperationException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            }
+            default -> { }
+        }
+    }
+
+    // Calls
+
+    private Object call(Call call, Frame frame) {
+        Target target = facts.target(call);
+        if (target != null) {
+            Object result = invoke(call, target, frame);
+            return target.function().syntax().returnsPlace() ? Value.share(((Place) result).read()) : result;
+        }
+        Case created = facts.caseOf(call);
+        if (created != null) {
+            Named type = (Named) memberFor(exact(call, frame), created.definition());
+            Object content = kept(call.arguments().getFirst(), frame);
+            return isReference(type) ? new Value.Reference(type, content) : new Value.Record(type, new Object[] {content});
+        }
+        Value.Function function = (Value.Function) evaluate(call.target(), frame);
+        return function.body.call(arguments(call, frame, false));
+    }
+
+    /** Calls a declared function. The result is a place if the function returns one. */
+    private Object invoke(Call call, Target target, Frame frame) {
+        Function function = target.function();
+        Argument receiver = function.receiver();
+        if (!call.using().isEmpty() || !function.using().isEmpty()) {
+            throw new Defect("services cannot run yet");
+        }
+        boolean changes = receiver != null && receiver.mutable() || function.parameters().stream().anyMatch(Argument::mutable);
+        Object self = null;
+        if (receiver != null) {
+            Expression object = ((Member) call.target()).target();
+            self = receiver.mutable() ? target(object, frame) : through(object, evaluate(object, frame), frame);
+            if (!receiver.mutable() && (changes || isReference(exact(object, frame)) || passesReference(object, frame) || !call.arguments().stream().allMatch(Interpreter::isSimple))) {
+                Value.share(self);
+            }
+        }
+        Object[] arguments = arguments(call, frame, changes);
+        Resolved resolved = resolve(call, target, frame.environment);
+        List<Value.Reference> busy = new ArrayList<>();
+        if (self instanceof Place p && p.reference() != null) {
+            busy.add(p.reference());
+        }
+        for (Object argument : arguments) {
+            if (argument instanceof Place p && p.reference() != null) {
+                busy.add(p.reference());
+            }
+        }
+        if (busy.isEmpty()) {
+            return call(resolved, self, arguments);
+        }
+        boolean[] before = new boolean[busy.size()];
+        for (int i = 0; i < before.length; i++) {
+            before[i] = busy.get(i).busy;
+            busy.get(i).busy = true;
+        }
+        try {
+            return call(resolved, self, arguments);
+        } finally {
+            for (int i = before.length - 1; i >= 0; i--) {
+                busy.get(i).busy = before[i];
+            }
+        }
+    }
+
+    /** @param changes whether the call changes a place, so that the other arguments must keep their content */
+    private Object[] arguments(Call call, Frame frame, boolean changes) {
+        List<Expression> expressions = call.arguments();
+        Object[] arguments = new Object[expressions.size()];
+        for (int i = 0; i < arguments.length; i++) {
+            Expression expression = expressions.get(i);
+            if (expression instanceof Changed c) {
+                arguments[i] = place(c.place(), frame);
+                continue;
+            }
+            arguments[i] = read(expression, frame);
+            if (!isFresh(expression, frame) && (changes || !expressions.subList(i + 1, arguments.length).stream().allMatch(Interpreter::isSimple))) {
+                Value.share(arguments[i]);
+            }
+        }
+        return arguments;
+    }
+
+    /** Whether the expression cannot change anything. */
+    private static boolean isSimple(Expression expression) {
+        return switch (expression) {
+            case Call e -> false;
+            case Interpolation e -> e.parts().stream().allMatch(Interpreter::isSimple);
+            case Member e -> isSimple(e.target());
+            case Index e -> isSimple(e.target()) && isSimple(e.index());
+            case Unary e -> isSimple(e.operand());
+            case Binary e -> isSimple(e.left()) && isSimple(e.right());
+            case Name e -> true;
+            case TypeName e -> true;
+            case IntegerLiteral e -> true;
+            case DecimalLiteral e -> true;
+            case BooleanLiteral e -> true;
+            case StringLiteral e -> true;
+            case Lambda e -> true;
+            default -> false;
+        };
+    }
+
+    // Operators
+
+    private Object unary(Unary unary, Frame frame) {
+        Object value = evaluate(unary.operand(), frame);
+        try {
+            return switch (value) {
+                case Boolean b -> !b;
+                case Long n -> Math.negateExact(n);
+                default -> ((BigDecimal) value).negate();
+            };
+        } catch (ArithmeticException e) {
+            throw new Defect("the result is too large for an 'Int'");
+        }
+    }
+
+    private Object binary(Binary binary, Frame frame) {
+        Object left = evaluate(binary.left(), frame);
+        switch (binary.operator()) {
+            case "&&" -> {
+                return (Boolean) left && (Boolean) evaluate(binary.right(), frame);
+            }
+            case "||" -> {
+                return (Boolean) left || (Boolean) evaluate(binary.right(), frame);
+            }
+            default -> { }
+        }
+        if (!isSimple(binary.right())) {
+            Value.share(left);
+        }
+        Object right = evaluate(binary.right(), frame);
+        return switch (binary.operator()) {
+            case "==" -> equal(left, right);
+            case "!=" -> !equal(left, right);
+            case ".." -> new Value.Record(new Named(types.library(ITERATION, "Range"), List.of()), new Object[] {left, right});
+            case "<" -> compare(left, right) < 0;
+            case "<=" -> compare(left, right) <= 0;
+            case ">" -> compare(left, right) > 0;
+            case ">=" -> compare(left, right) >= 0;
+            default -> left instanceof Long a ? calculate(binary.operator(), a, (Long) right) : calculate(binary.operator(), (BigDecimal) left, (BigDecimal) right);
+        };
+    }
+
+    private static int compare(Object left, Object right) {
+        return left instanceof Long a ? Long.compare(a, (Long) right) : ((BigDecimal) left).compareTo((BigDecimal) right);
+    }
+
+    private static Object calculate(String operator, long left, long right) {
+        if ((operator.equals("/") || operator.equals("%")) && right == 0) {
+            throw new Defect("division by zero");
+        }
+        try {
+            return switch (operator) {
+                case "+" -> Math.addExact(left, right);
+                case "-" -> Math.subtractExact(left, right);
+                case "*" -> Math.multiplyExact(left, right);
+                case "/" -> Math.divideExact(left, right);
+                default -> left % right;
+            };
+        } catch (ArithmeticException e) {
+            throw new Defect("the result is too large for an 'Int'");
+        }
+    }
+
+    /** Precision and rounding are still open in the specification. */
+    private static Object calculate(String operator, BigDecimal left, BigDecimal right) {
+        return switch (operator) {
+            case "+" -> left.add(right);
+            case "-" -> left.subtract(right);
+            case "*" -> left.multiply(right);
+            default -> {
+                if (right.signum() == 0) {
+                    throw new Defect("division by zero");
+                }
+                yield left.divide(right, MathContext.DECIMAL128);
+            }
+        };
+    }
+
+    /** Opaque records can define when they are equal. */
+    private boolean equal(Object left, Object right) {
+        return Value.same(left, right, this::equalByImpl);
+    }
+
+    private Boolean equalByImpl(Value.Record left, Value.Record right) {
+        if (left.type.definition() != right.type.definition() || !hasOwnEquality(left.type.definition())) {
+            return null;
+        }
+        Definition trait = types.library("skl", "Equatable");
+        Function function = types.functions(trait).get("equals");
+        return (Boolean) callTrait(trait, function, environment(Map.of(trait.self(), left.type)), left, new Object[] {right});
+    }
+
+    private final Map<Definition, Boolean> ownEquality = new IdentityHashMap<>();
+
+    private boolean hasOwnEquality(Definition definition) {
+        return ownEquality.computeIfAbsent(definition, d -> types.impls().stream()
+            .anyMatch(i -> i.trait().definition().isFromLibrary("skl", "Equatable") && i.target() instanceof Named n && n.definition() == d));
+    }
+
+    // Patterns
+
+    private Exit match(Match match, Frame frame) {
+        Object subject = Value.share(evaluate(match.subject(), frame));
+        for (Arm arm : match.arms()) {
+            if (matches(arm.pattern(), subject, frame)) {
+                return execute(arm.body(), frame);
+            }
+        }
+        throw new IllegalStateException("no arm for " + subject);
+    }
+
+    private Object arm(Arm arm, Frame frame) {
+        if (arm.body() instanceof ExpressionStatement s) {
+            return evaluate(s.expression(), frame);
+        }
+        Exit exit = execute(arm.body(), frame);
+        if (exit != Exit.NORMAL) {
+            throw new Leave(exit);
+        }
+        return null;
+    }
+
+    private boolean matches(Pattern pattern, Object value, Frame frame) {
+        return switch (pattern) {
+            case LiteralPattern p -> Value.same(evaluate(p.literal(), frame), value, (a, b) -> null);
+            case VariablePattern p -> {
+                if (p.type().isPresent() && !belongs(value, exact(facts.type(p), frame.environment))) {
+                    yield false;
+                }
+                frame.variables.put(p.name(), new Place.Variable(Value.share(value), false));
+                yield true;
+            }
+            case CasePattern p -> {
+                Case wanted = facts.caseOf(p);
+                yield switch (value) {
+                    case Value.Variant v -> v.type.definition() == wanted.definition() && v.name.equals(wanted.variant());
+                    case Value.Reference v -> wanted.definition() == v.type.definition() && (p.content().isEmpty() || matches(p.content().get(), open(v).content, frame));
+                    case Value.Record v -> wanted.definition() == v.type.definition() && (p.content().isEmpty() || matches(p.content().get(), v.fields[0], frame));
+                    default -> false;
+                };
+            }
+        };
+    }
+
+    private static boolean belongs(Object value, Type type) {
+        return switch (type) {
+            case Type.Union u -> u.members().stream().anyMatch(m -> belongs(value, m));
+            case Named n -> value instanceof Value && !(value instanceof Value.Function) && ((Named) typeOf(value)).definition() == n.definition();
+            case Type.Function f -> value instanceof Value.Function;
+            default -> !(value instanceof Value) && typeOf(value) == type;
+        };
+    }
+}

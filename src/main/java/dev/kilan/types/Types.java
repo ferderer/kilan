@@ -43,19 +43,19 @@ import java.util.Set;
  * All declared types of a program and the questions about them: which type is meant, which one fits where,
  * and what stands after a dot. Finds type arguments by binding {@link Variable}s, which {@link #undo} can take back.
  */
-final class Types {
+public final class Types {
 
-    interface Reporter {
+    public interface Reporter {
 
         Reporter SILENT = (at, message, hint) -> { };
 
         void error(Position at, String message, String hint);
     }
 
-    record Field(String name, Type type, boolean hasDefault) {}
+    public record Field(String name, Type type, boolean hasDefault) {}
 
     /** @param associated the types that the impl defines for the trait */
-    record Impl(Names names, ImplDeclaration syntax, List<Parameter> parameters, Named trait, Type target, Map<String, Type> scope,
+    public record Impl(Names names, ImplDeclaration syntax, List<Parameter> parameters, Named trait, Type target, Map<String, Type> scope,
         Map<String, Type> associated) {}
 
     /** What a variable was bound to before. */
@@ -78,9 +78,11 @@ final class Types {
     private final List<Step> bound = new ArrayList<>();
     /** Sets of errors that further arguments of the same call can still extend. */
     private final Set<Variable> growing = new HashSet<>();
+    private final List<Names> files;
     private int depth = 0;
 
     Types(List<Names> files) {
+        this.files = files;
         for (Names names : files) {
             for (Declaration declaration : names.file().syntax().declarations()) {
                 switch (declaration) {
@@ -159,15 +161,25 @@ final class Types {
     }
 
     /** A declaration of the library that the language itself uses. */
-    Definition library(String module, String name) {
+    public Definition library(String module, String name) {
         return definitions.values().stream().filter(d -> d.isFromLibrary(module, name)).findFirst().orElseThrow();
     }
 
-    Function function(FunctionDeclaration declaration) {
+    /** The names that are valid where a constant is declared. */
+    public Names namesOf(Declaration constant) {
+        return files.stream().filter(n -> n.file().syntax().declarations().stream().anyMatch(d -> d == constant)).findFirst().orElseThrow();
+    }
+
+    /** All traits of the program and the library. */
+    public List<Definition> traits() {
+        return definitions.values().stream().filter(d -> d.syntax() instanceof TraitDeclaration).toList();
+    }
+
+    public Function function(FunctionDeclaration declaration) {
         return functions.get(declaration);
     }
 
-    List<Impl> impls() {
+    public List<Impl> impls() {
         return impls;
     }
 
@@ -241,7 +253,7 @@ final class Types {
         }
     }
 
-    List<Field> fields(Named record) {
+    public List<Field> fields(Named record) {
         if (!(record.definition().syntax() instanceof RecordDeclaration syntax)) {
             return List.of();
         }
@@ -257,11 +269,11 @@ final class Types {
     }
 
     /** The type below an enum, or null if its values consist of their names only. */
-    Type underlying(Definition definition) {
+    public Type underlying(Definition definition) {
         return ((EnumDeclaration) definition.syntax()).underlying().map(t -> convert(t, definition.names(), Map.of(), Reporter.SILENT)).orElse(null);
     }
 
-    static Map<Parameter, Type> arguments(Named type) {
+    public static Map<Parameter, Type> arguments(Named type) {
         Map<Parameter, Type> result = new HashMap<>();
         for (int i = 0; i < Math.min(type.arguments().size(), type.definition().parameters.size()); i++) {
             result.put(type.definition().parameters.get(i), type.arguments().get(i));
@@ -270,7 +282,7 @@ final class Types {
     }
 
     /** The functions that a trait declares itself, without those of its bases. */
-    Map<String, Function> functions(Definition trait) {
+    public Map<String, Function> functions(Definition trait) {
         Map<String, Function> result = traitFunctions.get(trait);
         if (result == null) {
             result = new LinkedHashMap<>();
@@ -412,7 +424,7 @@ final class Types {
         return members.size() == 1 ? members.iterator().next() : members.isEmpty() ? Type.NONE : new Union(members, label);
     }
 
-    Type substitute(Type type, Map<Parameter, Type> substitution) {
+    public Type substitute(Type type, Map<Parameter, Type> substitution) {
         if (substitution.isEmpty()) {
             return type;
         }
@@ -433,12 +445,12 @@ final class Types {
 
     // Finding type arguments
 
-    int mark() {
+    public int mark() {
         return bound.size();
     }
 
     /** Takes back everything found since the mark. */
-    void undo(int mark) {
+    public void undo(int mark) {
         while (bound.size() > mark) {
             Step step = bound.removeLast();
             step.variable().bound = step.before();
@@ -469,7 +481,7 @@ final class Types {
     }
 
     /** Follows variables and associated types on the outside. */
-    Type resolve(Type type) {
+    public Type resolve(Type type) {
         if (type instanceof Variable variable) {
             return variable.bound == null ? variable : resolve(variable.bound);
         }
@@ -508,7 +520,7 @@ final class Types {
     }
 
     /** Follows variables everywhere, for messages and results. */
-    Type complete(Type type) {
+    public Type complete(Type type) {
         return switch (resolve(type)) {
             case Named t -> new Named(t.definition(), t.arguments().stream().map(this::complete).toList());
             case Union t -> {
@@ -521,14 +533,14 @@ final class Types {
         };
     }
 
-    Map<Parameter, Type> variables(List<Parameter> parameters, Position at) {
+    public Map<Parameter, Type> variables(List<Parameter> parameters, Position at) {
         Map<Parameter, Type> result = new LinkedHashMap<>();
         parameters.forEach(p -> result.put(p, new Variable(p.toString(), at)));
         return result;
     }
 
     /** Whether both types are the same. */
-    boolean unify(Type first, Type second) {
+    public boolean unify(Type first, Type second) {
         int mark = mark();
         boolean same = same(resolve(first), resolve(second));
         if (!same) {
@@ -574,7 +586,7 @@ final class Types {
     }
 
     /** Whether a value of the first type can stand where the second is expected. */
-    boolean fits(Type from, Type to) {
+    public boolean fits(Type from, Type to) {
         int mark = mark();
         boolean fits = isPart(resolve(from), resolve(to));
         if (!fits) {
@@ -730,12 +742,12 @@ final class Types {
     }
 
     /** The body that the trait contains for the function, or null. */
-    static TraitFunction body(Definition trait, String function) {
+    public static TraitFunction body(Definition trait, String function) {
         return ((TraitDeclaration) trait.syntax()).items().stream().filter(i -> i instanceof TraitFunction f && f.signature().name().equals(function))
             .map(i -> (TraitFunction) i).findFirst().orElse(null);
     }
 
-    static boolean isFixed(Definition trait, String function) {
+    public static boolean isFixed(Definition trait, String function) {
         return body(trait, function) != null && !body(trait, function).replaceable();
     }
 
@@ -756,7 +768,7 @@ final class Types {
     }
 
     /** The first bound that a type argument does not satisfy, as 'Order' and 'Comparable', or null. */
-    List<Type> missingBound(List<Parameter> parameters, Map<Parameter, Type> substitution) {
+    public List<Type> missingBound(List<Parameter> parameters, Map<Parameter, Type> substitution) {
         // Twice, because a bound can determine the argument of an earlier parameter.
         for (int round = 0; round < 2; round++) {
             for (Parameter parameter : parameters) {
@@ -921,7 +933,7 @@ final class Types {
     }
 
     /** What stands between '[' and ']' for a collection of this type, or null. */
-    Type elementOf(Type type, Position at) {
+    public Type elementOf(Type type, Position at) {
         Definition definition = library("skl.collections", "FromItems");
         Named wanted = new Named(definition, List.of(new Variable("T", at)));
         return fits(type, wanted) ? resolve(wanted.arguments().getFirst()) : null;

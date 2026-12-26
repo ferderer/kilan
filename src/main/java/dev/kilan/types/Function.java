@@ -13,12 +13,12 @@ import java.util.Map;
  * @param typeParameters all parameters that a call has to find, including those of a surrounding trait or impl
  * @param receiver the parameter 'self', or null
  */
-record Function(Names names, Signature syntax, Visibility visibility, Map<String, Type> scope, List<Type.Parameter> typeParameters, Argument receiver,
+public record Function(Names names, Signature syntax, Visibility visibility, Map<String, Type> scope, List<Type.Parameter> typeParameters, Argument receiver,
     List<Argument> parameters, List<Argument> using, Type result, Type raises) {
 
-    record Argument(String name, Type type, boolean mutable) {}
+    public record Argument(String name, Type type, boolean mutable) {}
 
-    String name() {
+    public String name() {
         return syntax.name();
     }
 }

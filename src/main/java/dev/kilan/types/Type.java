@@ -10,7 +10,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /** The type of a value. */
-sealed interface Type {
+public sealed interface Type {
 
     Type BOOL = new Basic("Bool");
     Type INT = new Basic("Int");
