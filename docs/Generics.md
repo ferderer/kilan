@@ -1,6 +1,6 @@
 # Kilan Generics — Open Questions
 
-**Working paper · 2026-12-26 · all questions are decided (§7); the traits for inspection are a candidate**
+**Working paper · 2026-12-26 · all questions are decided (§7)**
 
 Starting point for choosing a model of generics from the ground up. `Kilan-Core.md` §9 describes what the prototype does today. That was assumed on the way and never discussed, so it is no argument for keeping it.
 
@@ -95,6 +95,7 @@ An idea of the author, worked out here. ⚙ marks what the type checker accepts 
 8. A type parameter stands for a type or a set of errors, later perhaps for a number, never for a generic type.
 9. Code depends on a type only through traits.
 10. How generic code is translated cannot be observed.
+11. The compiler describes types through `TypeInfo`, `RecordInfo`, `EnumInfo` and `UnionInfo` (§7.2).
 
 Everything else in this section is a candidate.
 
@@ -117,7 +118,7 @@ What replaces values of a trait:
 
 ### 7.2 Inspection of types
 
-**Candidate.** The hierarchy is an idea of the author. The compiler implements these traits; no program can:
+**Decided:** the compiler describes the structure of types through four traits. The hierarchy is an idea of the author. No program can implement them:
 
 ```text
 TypeInfo                type_name()
@@ -191,11 +192,17 @@ impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { r
 
 ⚙ `src/test/resources/json` reads and writes records, nested and optional fields, enums and unions. Its descriptions are written by hand, until the compiler creates them.
 
+**Secrets and other names need nothing from the language.**
+
+- A password gets a type of its own without `ToJson`, `pub opaque record Password { hash: String }`. A record that contains it cannot use `write_record` ⚙. Its `impl` is written by hand, `JsonObject(["userId": self.id, "name": self.name])`, or a record of its own describes the output.
+- Other names are a parameter of the library: `write_record_as(self, name => name == "id" ? "userId" : name)` ⚙.
+- Private fields were considered and rejected. Visibility says who can see a field, not where it is written: the same password belongs into the database, but not into JSON. Fields that `fields()` leaves out silently would be missing without a message, and the record could not be read.
+- The price: whoever writes an `impl` by hand must think of new fields.
+
 Open:
 
-1. Other names in JSON, and fields that must not be written, such as a password.
-2. A field of type `Int | Shape` is the union `Int | Circle | Square`. The `impl` for `Shape` no longer applies to it.
-3. The text of `type_name()` for generic types and for types with the same name in different modules.
+1. A field of type `Int | Shape` is the union `Int | Circle | Square`. The `impl` for `Shape` no longer applies to it.
+2. The text of `type_name()` for generic types and for types with the same name in different modules.
 
 ### 7.3 Functions with a body in traits
 

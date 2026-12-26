@@ -147,3 +147,15 @@ pub fn read_union<T: UnionInfo<M>, M: ReadableMember<T>>(json: Json) -> T raises
     }
     raise UnknownName
 }
+
+pub trait NamedField<T> { fn write_as(self, object: T, name_of: fn(String) -> String, var members: Map<String, Json>) }
+impl<T, V: ToJson> NamedField<T> for Field<T, V> {
+    fn write_as(self, object: T, name_of: fn(String) -> String, var members: Map<String, Json>) {
+        members.put(name_of(self.name()), self.get(object).to_json())
+    }
+}
+pub fn write_record_as<T: RecordInfo<F>, F: NamedField<T>>(object: T, name_of: fn(String) -> String) -> Json {
+    var members: Map<String, Json> = []
+    for field in T.fields() { field.write_as(object, name_of, var members) }
+    return JsonObject(members)
+}
