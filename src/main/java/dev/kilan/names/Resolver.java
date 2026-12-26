@@ -254,6 +254,7 @@ final class Resolver {
                         switch (item) {
                             case AssociatedType a -> a.bounds().forEach(this::type);
                             case Signature s -> function(s, null);
+                            case TraitFunction f -> function(f.signature(), f.body());
                         }
                     }
                 });

@@ -1,0 +1,40 @@
+import skl { Option, print }
+import skl.collections { Set, Vector }
+import skl.iteration { Forward, InputIterator, Iterable }
+
+record Customer { name: String, is_active: Bool }
+
+fn names(customers: Vector<Customer>) -> Set<String> {
+    return customers.iterator().filter(c => c.is_active).map(c => c.name).collect()
+}
+fn total(numbers: Vector<Int>) -> Int { return numbers.iterator().fold(0, (a, b) => a + b) }
+fn lengths() -> Vector<Bool> {
+    var result: Vector<Bool> = []
+    for even in (0..10).iterator().map(n => n % 2 == 0) { result.add(even) }
+    return result
+}
+fn half<T, C: Forward<T>>(items: C) -> Int { return items.distance(items.begin(), items.end()) / 2 }
+
+pub opaque record Down { first: Int }
+impl Forward<Int> for Down {
+    type Position = Int
+    fn begin(self) -> Position { return self.first }
+    fn end(self) -> Position { return 0 }
+    fn after(self, position: Position) -> Position { return position - 1 }
+    fn at(self, position: Position) -> Int { return position }
+}
+fn f(all: Vector<Int>, down: Down) -> Int { return half(all) + half(down) }
+
+trait Named {
+    fn name(self) -> String
+    default fn greeting(self) -> String { return "I am {self.name()}" }
+    fn same_name(self, other: Self) -> Bool { return self.name() == other.name() }
+}
+record Dog
+record Cat
+impl Named for Dog { fn name(self) -> String { return "dog" } }
+impl Named for Cat {
+    fn name(self) -> String { return "cat" }
+    fn greeting(self) -> String { return "meow" }
+}
+fn g(a: Dog | Cat, b: Dog | Cat) -> Bool { return a.greeting() == b.greeting() || a.same_name(b) }

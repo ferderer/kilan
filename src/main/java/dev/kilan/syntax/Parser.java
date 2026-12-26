@@ -193,7 +193,15 @@ public final class Parser {
 
     private TraitItem traitItem() {
         Position at = here();
-        return accept("type") ? new AssociatedType(at, typeName(), bounds()) : signature();
+        if (accept("type")) {
+            return new AssociatedType(at, typeName(), bounds());
+        }
+        boolean replaceable = acceptName("default");
+        Signature signature = signature();
+        if (replaceable && !at("{")) {
+            throw error("a function with 'default' needs a body", "without 'default' every 'impl' must implement it");
+        }
+        return replaceable || at("{") ? new TraitFunction(at, replaceable, signature, block()) : signature;
     }
 
     private ImplItem implItem() {

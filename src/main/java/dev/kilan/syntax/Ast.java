@@ -36,6 +36,9 @@ public sealed interface Ast {
 
     sealed interface TraitItem extends Ast {}
 
+    /** A function with a body in a trait. Only one with 'default' can be replaced by an impl. */
+    record TraitFunction(Position at, boolean replaceable, Signature signature, Block body) implements TraitItem {}
+
     record AssociatedType(Position at, String name, List<Type> bounds) implements TraitItem {}
 
     record ImplDeclaration(Position at, List<TypeParameter> typeParameters, Type trait, Type target, List<ImplItem> items) implements Declaration {}

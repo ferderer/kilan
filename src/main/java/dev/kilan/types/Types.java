@@ -14,6 +14,7 @@ import dev.kilan.syntax.Ast.NamedType;
 import dev.kilan.syntax.Ast.RecordDeclaration;
 import dev.kilan.syntax.Ast.Signature;
 import dev.kilan.syntax.Ast.TraitDeclaration;
+import dev.kilan.syntax.Ast.TraitFunction;
 import dev.kilan.syntax.Ast.TypeDeclaration;
 import dev.kilan.syntax.Ast.TypeDefinition;
 import dev.kilan.syntax.Ast.TypeParameter;
@@ -105,6 +106,9 @@ final class Types {
     private void define(String name, Names names, Declaration declaration, List<TypeParameter> parameters) {
         Definition definition = new Definition(name, names, declaration);
         definition.parameters = parameters.stream().map(p -> new Parameter(p.name())).toList();
+        if (declaration instanceof TraitDeclaration) {
+            definition.self.bounds = List.of(new Named(definition, List.copyOf(definition.parameters)));
+        }
         definitions.put(declaration, definition);
     }
 
@@ -266,8 +270,9 @@ final class Types {
         if (result == null) {
             result = new LinkedHashMap<>();
             for (Ast.TraitItem item : ((TraitDeclaration) trait.syntax()).items()) {
-                if (item instanceof Signature s) {
-                    result.put(s.name(), function(trait.names(), s, Visibility.EXPORTED, scope(trait), List.of()));
+                Signature signature = item instanceof Signature s ? s : item instanceof TraitFunction f ? f.signature() : null;
+                if (signature != null) {
+                    result.put(signature.name(), function(trait.names(), signature, Visibility.EXPORTED, scope(trait), List.of()));
                 }
             }
             traitFunctions.put(trait, result);
@@ -643,7 +648,8 @@ final class Types {
                 && fits(underlying, trait);
         }
         return type instanceof Union union && !union.members().isEmpty()
-            && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().allMatch(Types::worksOnUnions))
+            && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().noneMatch(f -> !isFixed(t.definition(), f.name()) && !worksOnUnions(f)))
+            && closure(trait).stream().noneMatch(t -> ((TraitDeclaration) t.definition().syntax()).items().stream().anyMatch(i -> i instanceof AssociatedType))
             && union.members().stream().allMatch(m -> fits(m, trait));
     }
 
@@ -654,8 +660,21 @@ final class Types {
             && function.syntax().result().filter(Types::namesSelf).isEmpty();
     }
 
+    /** The body that the trait contains for the function, or null. */
+    static TraitFunction body(Definition trait, String function) {
+        return ((TraitDeclaration) trait.syntax()).items().stream().filter(i -> i instanceof TraitFunction f && f.signature().name().equals(function))
+            .map(i -> (TraitFunction) i).findFirst().orElse(null);
+    }
+
+    static boolean isFixed(Definition trait, String function) {
+        return body(trait, function) != null && !body(trait, function).replaceable();
+    }
+
+    /** Each member of a union can answer for itself. */
+
     private static boolean worksOnUnions(Function function) {
-        return function.receiver() != null && function.syntax().parameters().stream().noneMatch(p -> p.type().filter(Types::namesSelf).isPresent());
+        return function.receiver() != null && function.syntax().parameters().stream().noneMatch(p -> p.type().filter(Types::namesSelf).isPresent())
+            && function.syntax().result().filter(r -> !(r instanceof NamedType t && t.name().equals("Self")) && namesSelf(r)).isEmpty();
     }
 
     private static boolean namesSelf(Ast.Type type) {
@@ -770,6 +789,18 @@ final class Types {
             Method method = method(underlying(n.definition()), name, at);
             return method != null && worksOnEnums(method.function()) ? method : null;
         }
+        if (type instanceof Union) {
+            for (Definition trait : definitions.values()) {
+                if (trait.syntax() instanceof TraitDeclaration && functions(trait).containsKey(name)) {
+                    int mark = mark();
+                    Named wanted = new Named(trait, List.copyOf(variables(trait.parameters, at).values()));
+                    if (fits(type, wanted)) {
+                        return ofTrait(wanted, name, type, at);
+                    }
+                    undo(mark);
+                }
+            }
+        }
         if (type instanceof Union union && !union.members().isEmpty()) {
             Method first = null;
             for (Type member : union.members()) {
@@ -782,6 +813,21 @@ final class Types {
             return first;
         }
         return null;
+    }
+
+    /** The traits that offer the function to a value of the type. More than one leaves open which is meant. */
+    List<Definition> traitsWith(Type receiver, Function function) {
+        List<Definition> offering = definitions.values().stream()
+            .filter(d -> d.syntax() instanceof TraitDeclaration && functions(d).containsKey(function.name())).toList();
+        if (offering.stream().noneMatch(d -> functions(d).get(function.name()) == function)) {
+            return List.of();
+        }
+        return offering.stream().filter(d -> {
+            int mark = mark();
+            boolean fits = fits(resolve(receiver), new Named(d, List.copyOf(variables(d.parameters, function.syntax().at()).values())));
+            undo(mark);
+            return fits;
+        }).sorted(java.util.Comparator.comparing(Definition::name)).toList();
     }
 
     private Method ofTrait(Named trait, String name, Type self, Position at) {

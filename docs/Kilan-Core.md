@@ -12,7 +12,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); built-in `test` blocks |
-| **Later** | Language blocks, `spec`, concurrency, compound assignment, default trait methods, `catch` for blocks |
+| **Later** | Language blocks, `spec`, concurrency, compound assignment, `catch` for blocks |
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
 
@@ -195,7 +195,7 @@ fn evaluate(self: Expression, variables: Map<String, Int>) -> Int {
 - Members can be records, enums, basic types such as `Int`, and other unions, whose members are then included. Traits cannot be members, because a value could then belong to several members.
 - Members can be the same generic type with different arguments, as in `Some<Int> | Some<String>`. A pattern cannot tell them apart: `Some(value)` matches both, and `value` is an `Int | String`.
 - `type` names a type but does not create a new one. A named union may contain itself only through a field of a record.
-- A union satisfies a trait if all its members do and every function of the trait has `self` and uses `Self` in no other parameter. `Int | String` is therefore not `Comparable`: an `Int` cannot be compared with a `String`. Functions with `self` can be declared for a named union and are then available on its members.
+- A union satisfies a trait if all its members do and each member can answer for itself: the trait has no associated type, and every function that an `impl` can define has `self` and uses `Self` nowhere else, except as the result. Fixed functions do not matter, since they run for the union as a whole. `Int | String` is therefore not `Comparable`: an `Int` cannot be compared with a `String`. Functions with `self` can be declared for a named union and are then available on its members.
 - The compiler forms unions by itself only from error sets. `[1, "a"]` needs an expected type such as `Vector<Int | String>`, and `var found = Some(1)` has the type `Some<Int>`, not `Option<Int>`.
 
 ### 4.3 Enums
@@ -422,6 +422,14 @@ There are two loops: `while` and `for`. `for` is defined entirely by single-pass
 ```kl
 pub trait InputIterator<T, E> {
     fn next(var self) -> Option<T> raises E
+
+    fn map<U, F>(self, f: fn(T) -> U raises F) -> MapIterator<Self, T, U, E, F> {
+        return MapIterator { source: self, f: f }
+    }
+
+    fn collect<C: FromItems<T>>(self) -> C raises E { return C.from_items(self) }
+
+    // also filter and fold
 }
 
 pub trait Iterable<T, E> {
@@ -453,7 +461,7 @@ while true {
 - **Whoever passes on an `InputIterator` cannot use it afterwards.** It may read from a file, where a second pass is impossible. Assigning it, storing it, passing it as an argument, calling `map` or `collect` on it and using it in `for` count as passing on; calling `next` does not. An algorithm takes it as an ordinary parameter and advances its own copy.
 - Errors of `next` propagate like those of any call.
 - `0..10` creates a library value that yields 0 to 9.
-- `map`, `filter` and similar functions are lazy library functions. `collect()` builds the expected collection through `FromItems`.
+- `map` and `filter` are lazy: they return an iterator that does the work in `next`. `collect()` builds the expected collection through `FromItems`.
 
 ```kl
 const names: Set<String> = customers.iterator()
@@ -481,6 +489,17 @@ pub trait Forward<T> {
     fn end(self) -> Position
     fn after(self, position: Position) -> Position
     fn at(self, position: Position) -> T
+
+    // Counts the steps from 'first' to 'last'
+    default fn distance(self, first: Position, last: Position) -> Int {
+        var steps = 0
+        var position = first
+        while position != last {
+            position = self.after(position)
+            steps = steps + 1
+        }
+        return steps
+    }
 }
 
 pub trait Bidirectional<T>: Forward<T> {
@@ -489,7 +508,6 @@ pub trait Bidirectional<T>: Forward<T> {
 
 pub trait RandomAccess<T>: Bidirectional<T> {
     fn advance(self, position: Position, steps: Int) -> Position
-    fn distance(self, first: Position, last: Position) -> Int
 }
 
 pub trait Writable<T>: Forward<T> {
@@ -511,7 +529,7 @@ pub trait Writable<T>: Forward<T> {
 
 Contract:
 
-- Each operation takes constant time, amortised for `after` and `before`.
+- Each operation takes constant time, amortised for `after` and `before`. Only `distance` may count steps; a type with `RandomAccess` replaces it.
 - Changing an element through `place` keeps all positions valid.
 - After insertion or removal, older positions are stale unless the container promises more. Using a stale position, or one from another container, yields some element or stops the program as a defect. It never accesses foreign memory.
 - `at(end)` and moving beyond either end are defects.
@@ -613,7 +631,7 @@ pub foreign fn pop<T>(var self: Buffer<T>) -> T
 
 ## 9. Traits and generics
 
-**Decided:** the body of a generic function is checked once, against the traits that its signature states, and a trait is a condition on types, never the type of a value. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions. `map` in §10.4 still uses a trait as a type, until it is decided whether traits have default functions.
+**Decided:** the body of a generic function is checked once, against the traits that its signature states, a trait is a condition on types, never the type of a value, and a function with a body in a trait can be replaced only if it is marked with `default`. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions.
 
 ```kl
 pub trait Comparable {
@@ -640,6 +658,8 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`.
 - **Candidate:** type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. The same holds for `Option<Circle>` and `Option<Shape>`; `Some(circle)` has the type that is expected.
 - A trait stands only after the colon of a type parameter, in an `impl`, and in `using` and `provide`, where the compiler knows the one type that is meant. It cannot be the type of a field, a variable or a type argument: a record that contains a service has a type parameter for it, `record PolicyService<R> { repo: R }`. Several types that are chosen at run time are a union.
+- A function in a trait can have a body, which can use only what the trait and those it builds on promise. Without `default` it is fixed: no `impl` can replace it. With `default` it applies to every type whose `impl` does not define the function itself. Functions without a body must be implemented.
+- If two traits of a type have a function of the same name, a call with a dot is a compile error.
 - A function of a trait without `self` is called on the type: `C.from_items(items)` for a type parameter `C: FromItems<T>`.
 
 ## 10. Errors
@@ -701,9 +721,13 @@ const outcomes = paths.iterator().map(p => capture(() => read_file(p)))
 The type of a callback names its errors like any signature. A type parameter stands for errors that the function does not know:
 
 ```kl
-pub fn map<T, U, E, F>(self: InputIterator<T, E>, f: fn(T) -> U raises F)
-    -> InputIterator<U, E | F> {
-    return MapIterator { source: self, f: f }
+impl<T, U, E, F, I: InputIterator<T, E>> InputIterator<U, E | F> for MapIterator<I, T, U, E, F> {
+    fn next(var self) -> Option<U> raises E | F {
+        return match self.source.next() {
+            Some(value) => Some(self.f(value))
+            None => None
+        }
+    }
 }
 
 pub fn retry<T, E>(attempts: Int, action: fn() -> T raises E) -> T raises E {
@@ -1104,7 +1128,7 @@ union       = "type" uname [ type_params ] "=" type ;
 enum        = "enum" uname [ ":" type ] "{" list(variant) "}" ;
 variant     = uname [ "(" list(expr) ")" ] ;
 trait       = "trait" uname [ type_params ] [ ":" bounds ] "{" { trait_item NL } "}" ;
-trait_item  = signature | "type" uname [ ":" bounds ] ;
+trait_item  = signature | [ "default" ] function | "type" uname [ ":" bounds ] ;
 impl        = "impl" [ type_params ] simple_type "for" simple_type "{" { impl_item NL } "}" ;
 impl_item   = function | "type" uname "=" type ;
 bounds      = simple_type { "&" simple_type } ;
@@ -1238,6 +1262,9 @@ Rules the grammar does not express:
 | C-62 | `provide fn logging_router() -> Router using (router: Router)` and one `default provide` for `Router` | It receives the default; everyone else receives `logging_router` |
 | C-63 | An element of `all Route` needs the `Request`, the router is needed in `main` | Compile error naming the function that provides the element |
 | C-64 | `with (FakeRoute)` around a call that needs `all Route` | Contains only the `FakeRoute` |
+| C-65 | `impl` that defines a function with a body in the trait | Accepted with `default`, otherwise a compile error |
+| C-66 | Trait as the type of a parameter or a field | Compile error showing the type parameter |
+| C-67 | `maximum` with two values of type <code>Int &#124; String</code> | Compile error naming `Comparable` |
 
 ## 15. Open points
 

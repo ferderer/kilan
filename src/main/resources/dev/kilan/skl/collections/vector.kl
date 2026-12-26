@@ -35,6 +35,7 @@ impl<T> Forward<T> for Vector<T> {
     fn end(self) -> Position { return self.items.length() }
     fn after(self, position: Position) -> Position { return position + 1 }
     fn at(self, position: Position) -> T { return self.items[position] }
+    fn distance(self, first: Position, last: Position) -> Int { return last - first }
 }
 
 impl<T> Bidirectional<T> for Vector<T> {
@@ -43,7 +44,6 @@ impl<T> Bidirectional<T> for Vector<T> {
 
 impl<T> RandomAccess<T> for Vector<T> {
     fn advance(self, position: Position, steps: Int) -> Position { return position + steps }
-    fn distance(self, first: Position, last: Position) -> Int { return last - first }
 }
 
 impl<T> Writable<T> for Vector<T> {

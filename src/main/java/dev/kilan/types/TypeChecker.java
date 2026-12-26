@@ -117,6 +117,11 @@ public final class TypeChecker {
                     switch (item) {
                         case AssociatedType a -> a.bounds().forEach(this::trait);
                         case Signature s -> signature(types.functions(types.definition(d)).get(s.name()));
+                        case TraitFunction f -> {
+                            Function function = types.functions(types.definition(d)).get(f.signature().name());
+                            signature(function);
+                            body(function, f.body());
+                        }
                     }
                 }
             });
@@ -222,6 +227,8 @@ public final class TypeChecker {
                     Function declared = wanted.remove(f.signature().name());
                     if (declared == null) {
                         error(f.at(), "'" + trait.name() + "' has no function '" + f.signature().name() + "'", "declare it outside of the 'impl'");
+                    } else if (Types.isFixed(trait, f.signature().name())) {
+                        error(f.at(), "'" + trait.name() + "' does not allow to replace '" + f.signature().name() + "'", "only functions with 'default' can be replaced");
                     } else {
                         compare(impl, declared, function);
                     }
@@ -231,7 +238,7 @@ public final class TypeChecker {
             }
         }
         List<String> missing = new ArrayList<>(associated.stream().map(n -> "type " + n).toList());
-        missing.addAll(wanted.keySet().stream().map(n -> "fn " + n).toList());
+        missing.addAll(wanted.keySet().stream().filter(n -> Types.body(trait, n) == null).map(n -> "fn " + n).toList());
         if (!missing.isEmpty()) {
             error(declaration.at(), "'" + target + "' does not implement all of '" + trait.name() + "'", "missing: " + String.join(", ", missing));
         }
@@ -1171,6 +1178,10 @@ public final class TypeChecker {
         if (function.visibility() != Visibility.EXPORTED && function.names() != names || !function.names().isVisibleIn(names)) {
             error(member.at(), "'" + member.name() + "' is not visible here", function.visibility() != Visibility.EXPORTED ? "mark it 'pub' in '"
                 + function.names().file().name() + "'" : "it belongs to '" + function.names().moduleName() + "'");
+        }
+        List<Definition> traits = types.traitsWith(type, function);
+        if (traits.size() > 1) {
+            error(member.at(), "it is not clear which '" + member.name() + "' is meant", list(traits.stream().map(Definition::name).toList()) + " have such a function");
         }
         if (function.syntax().returnsPlace()) {
             places.add(call);

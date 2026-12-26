@@ -7,15 +7,25 @@ pub trait Forward<T> {
     fn end(self) -> Position
     fn after(self, position: Position) -> Position
     fn at(self, position: Position) -> T
+
+    default fn distance(self, first: Position, last: Position) -> Int {
+        var steps = 0
+        var position = first
+        while position != last {
+            position = self.after(position)
+            steps = steps + 1
+        }
+        return steps
+    }
 }
 
 pub trait Bidirectional<T>: Forward<T> {
     fn before(self, position: Position) -> Position
 }
 
+// Replaces 'distance', so that it takes constant time.
 pub trait RandomAccess<T>: Bidirectional<T> {
     fn advance(self, position: Position, steps: Int) -> Position
-    fn distance(self, first: Position, last: Position) -> Int
 }
 
 pub trait Writable<T>: Forward<T> {
