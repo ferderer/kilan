@@ -40,8 +40,7 @@ public final class Main {
         FunctionDeclaration main = program.files().stream().filter(n -> n.file().name().equals(file)).flatMap(n -> n.file().syntax().declarations().stream())
             .filter(d -> d instanceof FunctionDeclaration f && f.signature().name().equals("main")).map(d -> (FunctionDeclaration) d).findFirst().orElse(null);
         String problem = main == null ? "there is no function 'main' in '" + file + "'"
-            : !main.signature().parameters().isEmpty() ? "'main' has no parameters"
-            : !main.signature().using().isEmpty() ? "services cannot run yet, so 'main' must do without 'using'" : null;
+            : !main.signature().parameters().isEmpty() ? "'main' has no parameters" : null;
         if (problem != null) {
             System.err.println(problem);
             System.exit(2);

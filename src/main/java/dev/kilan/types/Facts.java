@@ -2,6 +2,7 @@ package dev.kilan.types;
 
 import dev.kilan.syntax.Ast;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** What the type checker has found out about each part of a program. Types can still contain variables, which are bound by now. */
@@ -24,6 +25,19 @@ public final class Facts {
     final Map<Ast, Case> cases = new IdentityHashMap<>();
     final Map<Ast.Pattern, Type> patterns = new IdentityHashMap<>();
     final Map<Ast.FunctionDeclaration, Function> functions = new IdentityHashMap<>();
+
+    final Map<Ast, List<Service>> services = new IdentityHashMap<>();
+    final Map<Ast.Parameter, Type.Parameter> anonymous = new IdentityHashMap<>();
+
+    /** What a call, a function that is passed on, a 'with' or 'main' receives, in the order of its 'using'. Null where the call states the value. */
+    public List<Service> services(Ast syntax) {
+        return services.getOrDefault(syntax, List.of());
+    }
+
+    /** The unknown type of a service that is required by a trait, or null. */
+    public Type.Parameter anonymous(Ast.Parameter service) {
+        return anonymous.get(service);
+    }
 
     public Type type(Ast.Expression expression) {
         return types.get(expression);

@@ -1,0 +1,12 @@
+log(ok)
+log(policies)
+log(404 /x)
+2 routes
+replaced /h
+replaced /policies
+only 1 /fake
+disk
+memory 7
+log(v2 policies)
+log(fake)
+log(404 /health)

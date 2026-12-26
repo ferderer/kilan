@@ -47,7 +47,7 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks"})
     void runs(String name) throws IOException {
         Path directory = Path.of("src/test/resources/run");
         assertEquals(Files.readString(directory.resolve(name + ".txt")), run(Files.readString(directory.resolve(name + ".kl"))));

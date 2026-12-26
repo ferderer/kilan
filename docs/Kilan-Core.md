@@ -972,6 +972,7 @@ fn main() using (system: System) raises DatabaseError | AuthError {
 - A cycle is a compile-time error.
 - Several values can have the type that is needed. **First the rank decides:** a given value goes before a `provide` function, and this before a `default provide` function. What has a lower rank is not called. Only among several of the same rank the name decides (§12.1). If it does not, the compile error names all of them.
 - A `provide` function never receives its own result. It can therefore choose between others or extend what it replaces.
+- Nobody calls `main`, so `provide` functions supply what it requires, too. The SKL supplies `System` with `default provide`: it is there whenever something needs it, even if `main` does not name it, and a program can replace it like any other service. So far it offers only `env`.
 
 **Defaults.** With `default provide`, a library supplies a service that a program can replace. It is used only if nothing else provides the type:
 

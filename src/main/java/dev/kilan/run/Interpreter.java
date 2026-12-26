@@ -11,6 +11,7 @@ import dev.kilan.types.Facts.Case;
 import dev.kilan.types.Facts.Target;
 import dev.kilan.types.Function;
 import dev.kilan.types.Function.Argument;
+import dev.kilan.types.Service;
 import dev.kilan.types.Type;
 import dev.kilan.types.Type.Named;
 import dev.kilan.types.TypeChecker;
@@ -64,7 +65,10 @@ public final class Interpreter {
     private static final class Frame {
 
         final Names names;
-        final Environment environment;
+        /** Changes when a 'with' block introduces a service whose type is known only by its trait. */
+        Environment environment;
+        /** What the function has received and what the 'with' blocks around the current statement give. */
+        List<Scope> scopes = List.of();
         final boolean returnsPlace;
         final Map<String, Place> variables = new HashMap<>();
         Object result;
@@ -74,6 +78,27 @@ public final class Interpreter {
             this.environment = environment;
             this.returnsPlace = returnsPlace;
         }
+    }
+
+    /** The values of a 'using' or 'with' and the services that belong to it. */
+    private static final class Scope {
+
+        final List<Object> values;
+        final Map<Function, List<Instance>> services;
+
+        Scope(List<Object> values, Map<Function, List<Instance>> services) {
+            this.values = values;
+            this.services = services;
+        }
+    }
+
+    /** @param inputs what the service was built from */
+    private record Instance(List<Object> inputs, Object value) {}
+
+    /** What the caller of a callback supplies, and the scope that owns it. */
+    record Supplied(List<Object> values, Scope owner) {
+
+        static final Supplied NOTHING = new Supplied(List.of(), new Scope(List.of(), new IdentityHashMap<>()));
     }
 
     private static final String COLLECTIONS = "skl.collections";
@@ -103,7 +128,11 @@ public final class Interpreter {
     /** Runs a function without parameters. */
     public void run(FunctionDeclaration main) {
         Function function = types.function(main);
-        call(new Code(function, main.body(), EMPTY), null, new Object[0]);
+        Scope application = new Scope(new ArrayList<>(), new IdentityHashMap<>());
+        List<Scope> scopes = List.of(application);
+        List<Object> services = facts.services(function.syntax()).stream().map(s -> supply(s, scopes)).toList();
+        application.values.addAll(services);
+        call(new Code(function, main.body(), EMPTY), null, new Object[0], services, application);
     }
 
     // Types
@@ -165,13 +194,17 @@ public final class Interpreter {
 
     /** Calls a function, which can belong to a trait. */
     private Object call(Resolved target, Object self, Object[] arguments) {
+        return call(target, self, arguments, List.of());
+    }
+
+    private Object call(Resolved target, Object self, Object[] arguments, List<Object> services) {
         if (target.trait() == null) {
-            return call(new Code(target.function(), body(target.function()), target.environment()), self, arguments);
+            return call(new Code(target.function(), body(target.function()), target.environment()), self, arguments, services, null);
         }
         if (target.trait().isFromLibrary("skl", "Equatable")) {
             return equal(self, arguments[0]);
         }
-        return callTrait(target.trait(), target.function(), target.environment(), self, arguments);
+        return callTrait(target.trait(), target.function(), target.environment(), self, arguments, services);
     }
 
     private Optional<Block> body(Function function) {
@@ -182,6 +215,10 @@ public final class Interpreter {
     private final Map<Function, Optional<Block>> bodies = new IdentityHashMap<>();
 
     private Object callTrait(Definition trait, Function function, Environment environment, Object self, Object[] arguments) {
+        return callTrait(trait, function, environment, self, arguments, List.of());
+    }
+
+    private Object callTrait(Definition trait, Function function, Environment environment, Object self, Object[] arguments, List<Object> services) {
         Code known = implementations.computeIfAbsent(function, f -> new IdentityHashMap<>()).get(environment);
         if (known == null) {
             known = implementation(trait, function, environment);
@@ -190,15 +227,15 @@ public final class Interpreter {
             }
         }
         if (known != null) {
-            return call(known, self, arguments);
+            return call(known, self, arguments, services, null);
         }
         Object value = self instanceof Place p ? p.read() : self;
         Type type = environment.get(trait.self());
         if (type instanceof Type.Union union) {
-            return callTrait(trait, function, with(environment, trait.self(), memberOf(union, value)), self, arguments);
+            return callTrait(trait, function, with(environment, trait.self(), memberOf(union, value)), self, arguments, services);
         }
         if (value instanceof Value.Variant variant && variant.content != null) {
-            return callTrait(trait, function, with(environment, trait.self(), typeOf(variant.content)), variant.content, arguments);
+            return callTrait(trait, function, with(environment, trait.self(), typeOf(variant.content)), variant.content, arguments, services);
         }
         throw new Defect("'" + trait.name() + "' cannot be used with '" + type + "' yet");
     }
@@ -245,7 +282,8 @@ public final class Interpreter {
         return null;
     }
 
-    private Object call(Code code, Object self, Object[] arguments) {
+    /** @param own the scope of the function if it exists already, or null */
+    private Object call(Code code, Object self, Object[] arguments, List<Object> services, Scope own) {
         Function function = code.function();
         if (code.body().isEmpty()) {
             return callForeign(code, self, arguments);
@@ -258,6 +296,10 @@ public final class Interpreter {
             Argument parameter = function.parameters().get(i);
             frame.variables.put(parameter.name(), parameter.mutable() ? (Place) arguments[i] : new Place.Variable(arguments[i], false));
         }
+        for (int i = 0; i < services.size(); i++) {
+            receive(function.syntax().using().get(i), services.get(i), frame);
+        }
+        frame.scopes = List.of(own != null ? own : new Scope(services, new IdentityHashMap<>()));
         if (++depth > DEEPEST) {
             throw new Defect("more than " + DEEPEST + " nested calls");
         }
@@ -271,6 +313,136 @@ public final class Interpreter {
         return frame.result;
     }
 
+    // Services
+
+    private void receive(Ast.Parameter service, Object value, Frame frame) {
+        frame.variables.put(service.name(), new Place.Variable(value, false));
+        Type.Parameter anonymous = facts.anonymous(service);
+        if (anonymous != null) {
+            Type type = typeOf(value);
+            frame.environment = with(frame.environment, anonymous, service.type().orElseThrow() instanceof AllType ? ((Named) type).arguments().getFirst() : type);
+        }
+    }
+
+    private Object supply(Service service, List<Scope> scopes) {
+        return switch (service) {
+            case Service.Given s -> scopes.get(s.level()).values.get(s.index());
+            case Service.Spread s -> without(scopes.get(s.level()).values.get(s.index()), s.hidden());
+            case Service.Built s -> {
+                List<Object> inputs = s.inputs().stream().map(i -> supply(i, scopes)).toList();
+                List<Instance> instances = scopes.get(s.level()).services.computeIfAbsent(s.provider(), p -> new ArrayList<>());
+                for (Instance instance : instances) {
+                    if (sameObjects(instance.inputs(), inputs)) {
+                        yield instance.value();
+                    }
+                }
+                Object value = Value.share(call(new Code(s.provider(), body(s.provider()), EMPTY), null, new Object[0], inputs, null));
+                instances.add(new Instance(inputs, value));
+                yield value;
+            }
+            case Service.Collected s -> {
+                List<Object> elements = new ArrayList<>();
+                List<String> names = new ArrayList<>();
+                for (Service element : s.elements()) {
+                    Object value = supply(element, scopes);
+                    if (element instanceof Service.Spread) {
+                        Value.Buffer all = (Value.Buffer) ((Value.Record) value).fields[0];
+                        for (int i = 0; i < all.length; i++) {
+                            elements.add(all.items[i]);
+                            names.add(serviceNames.getOrDefault(value, List.of()).get(i));
+                        }
+                    } else {
+                        elements.add(value);
+                        names.add(element instanceof Service.Built b ? b.provider().name() : "");
+                    }
+                }
+                yield collection(s.element(), elements, names);
+            }
+        };
+    }
+
+    /** The names of the 'provide' functions behind the elements of a collection of services. */
+    private final Map<Object, List<String>> serviceNames = new IdentityHashMap<>();
+
+    private Object collection(Type element, List<Object> elements, List<String> names) {
+        Type exact = element instanceof Named n && n.definition().syntax() instanceof TraitDeclaration
+            ? types.union(elements.stream().map(Interpreter::typeOf).toList(), null) : element;
+        Object result = vector(exact, elements.stream().map(Value::share).toArray());
+        serviceNames.put(result, names);
+        return result;
+    }
+
+    private Object without(Object collection, List<String> hidden) {
+        if (hidden.isEmpty()) {
+            return collection;
+        }
+        Value.Record all = (Value.Record) collection;
+        Value.Buffer buffer = (Value.Buffer) all.fields[0];
+        List<Object> elements = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < buffer.length; i++) {
+            String name = serviceNames.getOrDefault(collection, List.of()).get(i);
+            if (!hidden.contains(name)) {
+                elements.add(buffer.items[i]);
+                names.add(name);
+            }
+        }
+        return collection(all.type.arguments().getFirst(), elements, names);
+    }
+
+    private static boolean sameObjects(List<Object> first, List<Object> second) {
+        for (int i = 0; i < first.size(); i++) {
+            if (first.get(i) != second.get(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private Exit with(With with, Frame frame) {
+        List<Scope> outerScopes = frame.scopes;
+        Environment outerEnvironment = frame.environment;
+        Scope scope = new Scope(new ArrayList<>(), new IdentityHashMap<>());
+        frame.scopes = new ArrayList<>(outerScopes);
+        frame.scopes.add(scope);
+        try {
+            for (WithItem item : with.items()) {
+                switch (item) {
+                    case Provision given -> {
+                        Object value = Value.share(kept(given.value(), frame));
+                        given.name().ifPresent(name -> frame.variables.put(name, new Place.Variable(value, false)));
+                        scope.values.add(value);
+                    }
+                    case Ast.Parameter required -> receive(required, supply(facts.services(required).getFirst(), frame.scopes), frame);
+                }
+            }
+            return execute(with.body(), frame);
+        } finally {
+            frame.scopes = outerScopes;
+            frame.environment = outerEnvironment;
+        }
+    }
+
+    /** What a callback receives from its caller. The scope that owns these values contains what is built from them. */
+    private Supplied supplied(List<Service> services, List<Scope> scopes) {
+        int owner = services.stream().mapToInt(s -> switch (s) {
+            case Service.Given g -> g.level();
+            case Service.Spread g -> g.level();
+            case Service.Built g -> g.level();
+            case Service.Collected g -> g.level();
+        }).max().orElse(0);
+        return new Supplied(services.stream().map(s -> supply(s, scopes)).toList(), scopes.isEmpty() ? null : scopes.get(owner));
+    }
+
+    private static List<Scope> with(List<Scope> scopes, Supplied supplied) {
+        if (supplied.values().isEmpty()) {
+            return scopes;
+        }
+        List<Scope> result = new ArrayList<>(scopes);
+        result.add(new Scope(supplied.values(), supplied.owner().services));
+        return result;
+    }
+
     /** The functions that Kilan cannot express. */
     private Object callForeign(Code code, Object self, Object[] arguments) {
         Function function = code.function();
@@ -279,6 +451,10 @@ public final class Interpreter {
             case "skl.print" -> {
                 output.println(arguments[0]);
                 yield null;
+            }
+            case "skl.environment_variable" -> {
+                String value = System.getenv((String) arguments[0]);
+                yield value == null ? none() : some(value);
             }
             case "skl.replace" -> {
                 Value.Reference reference = open(arguments[0]);
@@ -343,10 +519,14 @@ public final class Interpreter {
         }
         try {
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            return new Value.Record(new Named(types.library("skl", "Some"), List.of(Type.STRING)), new Object[] {text});
+            return some(text);
         } catch (CharacterCodingException e) {
             return none();
         }
+    }
+
+    private Object some(String text) {
+        return new Value.Record(new Named(types.library("skl", "Some"), List.of(Type.STRING)), new Object[] {text});
     }
 
     private Object none() {
@@ -423,7 +603,9 @@ public final class Interpreter {
             case For s -> {
                 return loop(s, frame);
             }
-            case With s -> throw new Defect("services cannot run yet");
+            case With s -> {
+                return with(s, frame);
+            }
             case Return s -> {
                 if (s.value().isPresent()) {
                     frame.result = frame.returnsPlace ? place(s.value().get(), frame) : returned(s.value().get(), frame);
@@ -635,7 +817,12 @@ public final class Interpreter {
             return Value.share(constants.get(d));
         }
         Resolved function = resolve(name, facts.target(name), frame.environment);
-        return new Value.Function(arguments -> call(function, null, arguments));
+        List<Service> services = facts.services(name);
+        List<Scope> scopes = frame.scopes;
+        return new Value.Function((arguments, supplied) -> {
+            List<Scope> all = services.isEmpty() ? scopes : with(scopes, supplied);
+            return call(function, null, arguments, services.stream().map(s -> supply(s, all)).toList());
+        });
     }
 
     private Object through(Expression expression, Object value, Frame frame) {
@@ -661,6 +848,7 @@ public final class Interpreter {
     /** Creates a record or a variant. Fields that are missing have a default value. */
     private Object create(Expression at, Case target, List<FieldValue> given, Frame frame) {
         Named type = (Named) memberFor(exact(at, frame), target.definition());
+        requireNoResource(type);
         if (target.variant() == null) {
             return new Value.Record(type, fields(type, List.of(), given, frame));
         }
@@ -677,6 +865,16 @@ public final class Interpreter {
         }
         return new Value.Variant(type, target.variant(), evaluate(predefined.getFirst(), outside));
     }
+
+    /** Nobody would close it. */
+    private void requireNoResource(Named type) {
+        if (resources.computeIfAbsent(type.definition(), d -> types.impls().stream()
+            .anyMatch(i -> i.trait().definition().isFromLibrary("skl", "Resource") && i.target() instanceof Named n && n.definition() == d))) {
+            throw new Defect("resources such as '" + type.definition().name() + "' cannot run yet");
+        }
+    }
+
+    private final Map<Definition, Boolean> resources = new IdentityHashMap<>();
 
     private static Type memberFor(Type type, Definition definition) {
         return type instanceof Type.Union u ? u.members().stream().filter(m -> m instanceof Named n && n.definition() == definition).findFirst().orElseThrow() : type;
@@ -709,10 +907,9 @@ public final class Interpreter {
             Object value = kept(item.value(), frame);
             items[i] = item.key().isEmpty() ? value : new Value.Record((Named) element, new Object[] {kept(item.key().get(), frame), value});
         }
-        Definition vector = types.library(COLLECTIONS, "Vector");
-        Named vectorType = new Named(vector, List.of(element));
-        Object all = new Value.Record(vectorType, new Object[] {new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(element)), items, items.length)});
-        if (type.definition() == vector) {
+        Value.Record all = vector(element, items);
+        Named vectorType = all.type;
+        if (type.definition() == vectorType.definition()) {
             return all;
         }
         Object iterator = callLibrary(types.library(ITERATION, "Iterable"), "iterator", vectorType, all);
@@ -722,6 +919,11 @@ public final class Interpreter {
         arguments.put(function.typeParameters().get(0), Type.NONE);
         arguments.put(function.typeParameters().get(1), typeOf(iterator));
         return callTrait(trait, function, environment(arguments), null, new Object[] {iterator});
+    }
+
+    private Value.Record vector(Type element, Object[] items) {
+        return new Value.Record(new Named(types.library(COLLECTIONS, "Vector"), List.of(element)),
+            new Object[] {new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(element)), items, items.length)});
     }
 
     private Object lambda(Lambda lambda, Frame frame) {
@@ -736,8 +938,11 @@ public final class Interpreter {
                 copies.put(name, Value.share(variable.read()));
             }
         }
-        return new Value.Function(arguments -> {
-            Frame inner = new Frame(frame.names, frame.environment, false);
+        List<Scope> scopes = frame.scopes;
+        Environment environment = frame.environment;
+        return new Value.Function((arguments, supplied) -> {
+            Frame inner = new Frame(frame.names, environment, false);
+            inner.scopes = with(scopes, supplied);
             copies.forEach((name, value) -> inner.variables.put(name, new Place.Variable(value, false)));
             for (int i = 0; i < arguments.length; i++) {
                 inner.variables.put(lambda.parameters().get(i), new Place.Variable(arguments[i], false));
@@ -783,20 +988,18 @@ public final class Interpreter {
         Case created = facts.caseOf(call);
         if (created != null) {
             Named type = (Named) memberFor(exact(call, frame), created.definition());
+            requireNoResource(type);
             Object content = kept(call.arguments().getFirst(), frame);
             return isReference(type) ? new Value.Reference(type, content) : new Value.Record(type, new Object[] {content});
         }
         Value.Function function = (Value.Function) evaluate(call.target(), frame);
-        return function.body.call(arguments(call, frame, false));
+        return function.body.call(arguments(call, frame, false, null), supplied(facts.services(call), frame.scopes));
     }
 
     /** Calls a declared function. The result is a place if the function returns one. */
     private Object invoke(Call call, Target target, Frame frame) {
         Function function = target.function();
         Argument receiver = function.receiver();
-        if (!call.using().isEmpty() || !function.using().isEmpty()) {
-            throw new Defect("services cannot run yet");
-        }
         boolean changes = receiver != null && receiver.mutable() || function.parameters().stream().anyMatch(Argument::mutable);
         Object self = null;
         if (receiver != null) {
@@ -806,8 +1009,14 @@ public final class Interpreter {
                 Value.share(self);
             }
         }
-        Object[] arguments = arguments(call, frame, changes);
         Resolved resolved = resolve(call, target, frame.environment);
+        Object[] arguments = arguments(call, frame, changes, resolved);
+        List<Object> services = new ArrayList<>();
+        for (int i = 0; i < function.using().size(); i++) {
+            String name = function.using().get(i).name();
+            Optional<Provision> stated = call.using().stream().filter(p -> p.name().orElseThrow().equals(name)).findFirst();
+            services.add(stated.isPresent() ? Value.share(evaluate(stated.get().value(), frame)) : supply(facts.services(call).get(i), frame.scopes));
+        }
         List<Value.Reference> busy = new ArrayList<>();
         if (self instanceof Place p && p.reference() != null) {
             busy.add(p.reference());
@@ -818,7 +1027,7 @@ public final class Interpreter {
             }
         }
         if (busy.isEmpty()) {
-            return call(resolved, self, arguments);
+            return call(resolved, self, arguments, services);
         }
         boolean[] before = new boolean[busy.size()];
         for (int i = 0; i < before.length; i++) {
@@ -826,7 +1035,7 @@ public final class Interpreter {
             busy.get(i).busy = true;
         }
         try {
-            return call(resolved, self, arguments);
+            return call(resolved, self, arguments, services);
         } finally {
             for (int i = before.length - 1; i >= 0; i--) {
                 busy.get(i).busy = before[i];
@@ -835,13 +1044,15 @@ public final class Interpreter {
     }
 
     /** @param changes whether the call changes a place, so that the other arguments must keep their content */
-    private Object[] arguments(Call call, Frame frame, boolean changes) {
+    private Object[] arguments(Call call, Frame frame, boolean changes, Resolved target) {
         List<Expression> expressions = call.arguments();
         Object[] arguments = new Object[expressions.size()];
         for (int i = 0; i < arguments.length; i++) {
             Expression expression = expressions.get(i);
             if (expression instanceof Changed c) {
-                arguments[i] = place(c.place(), frame);
+                // A 'Ref<T>' stands for its content where a 'T' is changed
+                boolean content = isReference(exact(c.place(), frame)) && !isReference(exact(target.function().parameters().get(i).type(), target.environment()));
+                arguments[i] = content ? target(c.place(), frame) : place(c.place(), frame);
                 continue;
             }
             arguments[i] = read(expression, frame);

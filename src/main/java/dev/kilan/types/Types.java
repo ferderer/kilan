@@ -175,6 +175,10 @@ public final class Types {
         return definitions.values().stream().filter(d -> d.syntax() instanceof TraitDeclaration).toList();
     }
 
+    List<Function> functions() {
+        return List.copyOf(functions.values());
+    }
+
     public Function function(FunctionDeclaration declaration) {
         return functions.get(declaration);
     }
@@ -408,7 +412,7 @@ public final class Types {
     }
 
     /** The smallest type that contains all these. */
-    Type union(List<Type> types, Named label) {
+    public Type union(List<Type> types, Named label) {
         Set<Type> members = new LinkedHashSet<>();
         for (Type type : types) {
             Type member = resolve(type);
@@ -585,6 +589,14 @@ public final class Types {
         return true;
     }
 
+    /** Whether both types are the same, without finding type arguments. */
+    boolean unifyOnce(Type first, Type second) {
+        int mark = mark();
+        boolean same = unify(first, second);
+        undo(mark);
+        return same;
+    }
+
     /** Whether a value of the first type can stand where the second is expected. */
     public boolean fits(Type from, Type to) {
         int mark = mark();
@@ -627,6 +639,10 @@ public final class Types {
         }
         if (from instanceof Type.Function f && to instanceof Type.Function t) {
             if (f.parameters().size() != t.parameters().size()) {
+                return false;
+            }
+            // A function without 'using' can ignore what the caller supplies
+            if (!f.using().isEmpty() && !allSame(f.using(), t.using())) {
                 return false;
             }
             for (int i = 0; i < f.parameters().size(); i++) {

@@ -228,7 +228,7 @@ class TypeCheckerTest {
         "type A = Comparable|Int~ 1:10: the trait 'Comparable' cannot be part of a union (a value could belong to several members)",
         "fn f() using (all: all Circle) { for c in all { print(\"{c.radius}\") } }~ ``",
         "fn f() using (all: all Circle) { const _c: Circle = all }~ 1:53: expected 'Circle', found 'Vector<Circle>'",
-        "fn f() { with (all: all Circle) { print(all) } }~ 1:41: expected 'String', found 'Vector<Circle>'",
+        "fn main() { with (all: all Circle) { print(all) } }~ 1:44: expected 'String', found 'Vector<Circle>'",
         "fn f() using (all: all Circle) { } | fn g() { f() using (all = [Circle(1)]) }~ ``",
         "fn f() using (all: all Unknown) { }~ 1:24: unknown type 'Unknown'",
         "default provide fn f() -> Circle using (all: all Square) { return all[0] }~ 1:67: expected 'Circle', found 'Square'",

@@ -1,7 +1,6 @@
 import claims { Claims }
-import common { System }
 import policy { Policies }
-import skl { print }
+import skl { System, print }
 
 fn main() using (system: System) {
     run()

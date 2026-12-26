@@ -1,9 +1,3 @@
-import skl { Option }
-
-pub trait System {
-    fn env(self, name: String) -> Option<String>
-}
-
 pub trait Database {
     fn execute(self, statement: String) raises DatabaseFailure
 }
