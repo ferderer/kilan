@@ -1,0 +1,16 @@
+add_all 6
+old 1 new 99
+2 77
+args 6 7
+6 7
+loop 8
+ref 1 2
+snapshot 2 0
+deep 2 1
+capture 2
+match 8 9
+I am dog, I am dog / pet
+meow, meow / pet
+plain pet none
+deep 5
+Vector([0, 1, 2])

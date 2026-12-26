@@ -1,0 +1,79 @@
+import skl { Option, Ref, print, replace, snapshot }
+import skl.collections { Vector }
+import skl.iteration { Forward, InputIterator }
+
+record Box { items: Vector<Int> }
+record Deep { box: Box }
+fn add_all(var target: Vector<Int>, items: Vector<Int>) { for item in items { target.add(item) } }
+fn grow(var self: Box, n: Int) -> Int { self.items.add(n)
+    return self.items.size() }
+fn same(items: Vector<Int>) -> Vector<Int> { return items }
+fn pair(a: Vector<Int>, b: Int) -> String { return "{a.size()} {b}" }
+fn through(items: Vector<Int>, object: Ref<Box>) -> Int { object.items.add(1)
+    return items.size() }
+fn build(n: Int) -> Vector<Int> { var result: Vector<Int> = []
+    for i in 0..n { result.add(i) }
+    return result }
+
+trait Named {
+    fn name(self) -> String
+    default fn greeting(self) -> String { return "I am {self.name()}" }
+    fn twice(self) -> String { return "{self.greeting()}, {self.greeting()}" }
+}
+record Dog
+record Cat
+type Pet = Dog | Cat
+impl Named for Dog { fn name(self) -> String { return "dog" } }
+impl Named for Cat { fn name(self) -> String { return "cat" }
+    fn greeting(self) -> String { return "meow" } }
+trait Tagged { fn tag(self) -> String }
+impl Tagged for Dog { fn tag(self) -> String { return "plain" } }
+impl Tagged for Cat { fn tag(self) -> String { return "plain" } }
+impl Tagged for Pet { fn tag(self) -> String { return "pet" } }
+impl<T: Tagged> Tagged for Some<T> { fn tag(self) -> String { return self.value.tag() } }
+impl Tagged for None { fn tag(self) -> String { return "none" } }
+fn show<T: Tagged>(value: T) -> String { return value.tag() }
+fn widen(value: Option<Dog>) -> Option<Pet> { return value }
+record Pair<T> { a: T, b: T }
+fn deep<T>(value: T, n: Int) -> Int { return n == 0 ? 0 : 1 + deep(Pair { a: value, b: value }, n - 1) }
+
+fn main() {
+    var items = [1, 2, 3]
+    add_all(var items, items)
+    print("add_all {items.size()}")
+    const old = items
+    items[0] = 99
+    print("old {old[0]} new {items[0]}")
+    var box = Box(items)
+    box.items[1] = 77
+    print("{items[1]} {box.items[1]}")
+    print("args {pair(box.items, box.grow(5))}")
+    var other = same(items)
+    other.add(4)
+    print("{items.size()} {other.size()}")
+    for item in items { if item == 3 { items.add(item) } }
+    print("loop {items.size()}")
+    const ref = Ref(Box([1]))
+    print("ref {through(ref.items, ref)} {ref.items.size()}")
+    const view = snapshot(ref)
+    ref.items.add(2)
+    replace(ref, Box([]))
+    print("snapshot {view.items.size()} {ref.items.size()}")
+    var deep_one = Deep(Box([1]))
+    const deep_two = deep_one
+    deep_one.box.items.add(2)
+    print("deep {deep_one.box.items.size()} {deep_two.box.items.size()}")
+    var n = 1
+    const f = [1].iterator().map(x => x + n)
+    n = 100
+    print("capture {f.fold(0, (a, b) => a + b)}")
+    var text = Some(items)
+    match text { Some(inner) => { items.add(1)
+        print("match {inner.size()} {items.size()}") } }
+
+    const pets: Vector<Pet> = [Dog, Cat]
+    for pet in pets { print("{pet.twice()} / {show(pet)}") }
+    print("{show(Dog)} {show(widen(Some(Dog)))} {show(widen(None))}")
+    print("deep {deep(1, 5)}")
+    print("{build(3)}")
+}

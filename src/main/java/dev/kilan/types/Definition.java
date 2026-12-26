@@ -5,7 +5,7 @@ import dev.kilan.syntax.Ast.Declaration;
 import java.util.List;
 
 /** A declared type and the names that are valid where it stands. There is one object for each declaration. */
-final class Definition {
+public final class Definition {
 
     private final String name;
     private final Names names;
@@ -21,19 +21,27 @@ final class Definition {
         this.syntax = syntax;
     }
 
-    String name() {
+    public String name() {
         return name;
     }
 
-    Names names() {
+    public Names names() {
         return names;
     }
 
-    Declaration syntax() {
+    public Declaration syntax() {
         return syntax;
     }
 
-    boolean isFromLibrary(String module, String declaration) {
+    public List<Type.Parameter> parameters() {
+        return parameters;
+    }
+
+    public Type.Parameter self() {
+        return self;
+    }
+
+    public boolean isFromLibrary(String module, String declaration) {
         return name.equals(declaration) && names.moduleName().equals(module);
     }
 

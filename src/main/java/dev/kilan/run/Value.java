@@ -1,0 +1,210 @@
+package dev.kilan.run;
+
+import dev.kilan.syntax.Ast.RecordDeclaration;
+import dev.kilan.types.Definition;
+import dev.kilan.types.Type;
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.Objects;
+
+/**
+ * Values that consist of parts. The others are {@link Long}, {@link BigDecimal}, {@link Boolean} and {@link String}.
+ *
+ * <p>Several variables can hold the same object, as long as nobody changes it. Whoever stores a value marks it with {@link #share},
+ * and whoever changes one takes his own copy first if it is marked.
+ */
+abstract sealed class Value {
+
+    private boolean shared;
+
+    /** A copy of the outermost object. */
+    abstract Value copy();
+
+    static Object share(Object value) {
+        if (value instanceof Value v) {
+            v.shared = true;
+        }
+        return value;
+    }
+
+    static boolean isShared(Object value) {
+        return value instanceof Value v && v.shared;
+    }
+
+    static final class Record extends Value {
+
+        final Type.Named type;
+        final Object[] fields;
+
+        Record(Type.Named type, Object[] fields) {
+            this.type = type;
+            this.fields = fields;
+        }
+
+        @Override
+        Value copy() {
+            Arrays.stream(fields).forEach(Value::share);
+            return new Record(type, fields.clone());
+        }
+    }
+
+    /** @see dev.kilan.syntax.Ast.EnumDeclaration */
+    static final class Variant extends Value {
+
+        final Type.Named type;
+        final String name;
+        /** The value of the underlying type, or null if there is none. */
+        final Object content;
+
+        Variant(Type.Named type, String name, Object content) {
+            this.type = type;
+            this.name = name;
+            this.content = content;
+        }
+
+        @Override
+        Value copy() {
+            return this;
+        }
+    }
+
+    /** Only the object behind it can change, so that it is never copied. */
+    static final class Reference extends Value {
+
+        final Type.Named type;
+        Object content;
+        /** Whether a function is changing the object. */
+        boolean busy;
+
+        Reference(Type.Named type, Object content) {
+            this.type = type;
+            this.content = content;
+        }
+
+        @Override
+        Value copy() {
+            return this;
+        }
+    }
+
+    static final class Buffer extends Value {
+
+        final Type.Named type;
+        final Object[] items;
+        int length;
+
+        Buffer(Type.Named type, Object[] items, int length) {
+            this.type = type;
+            this.items = items;
+            this.length = length;
+        }
+
+        @Override
+        Value copy() {
+            for (int i = 0; i < length; i++) {
+                share(items[i]);
+            }
+            return new Buffer(type, items.clone(), length);
+        }
+
+        int check(long index) {
+            if (index < 0 || index >= length) {
+                throw new Defect("index " + index + " is outside of a buffer with " + length + " elements");
+            }
+            return (int) index;
+        }
+    }
+
+    static final class Function extends Value {
+
+        interface Body {
+
+            Object call(Object[] arguments);
+        }
+
+        final Body body;
+
+        Function(Body body) {
+            this.body = body;
+        }
+
+        @Override
+        Value copy() {
+            return this;
+        }
+    }
+
+    /** Compares two records in a way of their own, or returns null. */
+    interface Equality {
+
+        Boolean equal(Record a, Record b);
+    }
+
+    /** Compares contents. Two references are equal only if they are the same object. */
+    static boolean same(Object a, Object b, Equality own) {
+        if (a == b) {
+            return true;
+        }
+        return switch (a) {
+            case Record x -> {
+                if (!(b instanceof Record y) || x.type.definition() != y.type.definition()) {
+                    yield false;
+                }
+                Boolean equal = own.equal(x, y);
+                yield equal != null ? equal : allSame(x.fields, y.fields, x.fields.length, own);
+            }
+            case Variant x -> b instanceof Variant y && x.type.definition() == y.type.definition() && x.name.equals(y.name)
+                && (x.content == null || same(x.content, y.content, own));
+            case Buffer x -> b instanceof Buffer y && x.length == y.length && allSame(x.items, y.items, x.length, own);
+            case BigDecimal x -> b instanceof BigDecimal y && x.compareTo(y) == 0;
+            case Reference x -> false;
+            default -> Objects.equals(a, b);
+        };
+    }
+
+    private static boolean allSame(Object[] a, Object[] b, int length, Equality own) {
+        for (int i = 0; i < length; i++) {
+            if (!same(a[i], b[i], own)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** What an interpolation shows. */
+    static String text(Object value) {
+        return switch (value) {
+            case BigDecimal v -> v.toPlainString();
+            case Record v -> v.type.definition().name() + (v.fields.length == 0 ? "" : v.fields.length == 1 ? "(" + text(v.fields[0]) + ")" : fields(v));
+            case Variant v -> v.content == null ? v.name : v.content instanceof Record r ? v.name + fields(r) : v.name + "(" + text(v.content) + ")";
+            case Reference v -> "Ref<" + v.type.arguments().getFirst() + ">";
+            case Buffer v -> {
+                StringBuilder text = new StringBuilder("[");
+                for (int i = 0; i < v.length; i++) {
+                    text.append(i == 0 ? "" : ", ").append(text(v.items[i]));
+                }
+                yield text.append("]").toString();
+            }
+            default -> String.valueOf(value);
+        };
+    }
+
+    private static String fields(Record value) {
+        StringBuilder text = new StringBuilder(" { ");
+        var names = ((RecordDeclaration) value.type.definition().syntax()).fields();
+        for (int i = 0; i < value.fields.length; i++) {
+            text.append(i == 0 ? "" : ", ").append(names.get(i).name()).append(": ").append(text(value.fields[i]));
+        }
+        return text.append(" }").toString();
+    }
+
+    static int indexOf(Definition record, String field) {
+        var fields = ((RecordDeclaration) record.syntax()).fields();
+        for (int i = 0; i < fields.size(); i++) {
+            if (fields.get(i).name().equals(field)) {
+                return i;
+            }
+        }
+        throw new IllegalStateException(record + "." + field);
+    }
+}

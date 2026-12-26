@@ -8,6 +8,7 @@ import dev.kilan.syntax.Ast.*;
 import dev.kilan.syntax.Diagnostic;
 import dev.kilan.syntax.Position;
 import dev.kilan.types.Coverage.Shape;
+import dev.kilan.types.Facts.Case;
 import dev.kilan.types.Function.Argument;
 import dev.kilan.types.Type.Named;
 import dev.kilan.types.Type.Special;
@@ -48,7 +49,11 @@ public final class TypeChecker {
      */
     private record Escape(Position at, String cause, Type errors, String uncaught) {}
 
+    /** All types of a program and what was found out about its parts. */
+    public record Result(Types types, Facts facts) {}
+
     private final Types types;
+    private final Facts facts;
     private final Coverage coverage;
     private final Names names;
     private final Map<Names, TypeChecker> checkers;
@@ -68,8 +73,9 @@ public final class TypeChecker {
     private int lambda = 0;
     private boolean leavesLoop = false;
 
-    private TypeChecker(Types types, Names names, Map<Names, TypeChecker> checkers, List<Diagnostic> diagnostics) {
+    private TypeChecker(Types types, Facts facts, Names names, Map<Names, TypeChecker> checkers, List<Diagnostic> diagnostics) {
         this.types = types;
+        this.facts = facts;
         this.coverage = new Coverage(types);
         this.names = names;
         this.checkers = checkers;
@@ -77,10 +83,11 @@ public final class TypeChecker {
     }
 
     /** Checks every file that has no other problems. */
-    public static void check(List<Names> files, Map<String, List<Diagnostic>> diagnostics) {
+    public static Result check(List<Names> files, Map<String, List<Diagnostic>> diagnostics) {
         Types types = new Types(files);
+        Facts facts = new Facts();
         Map<Names, TypeChecker> checkers = new HashMap<>();
-        files.forEach(f -> checkers.put(f, new TypeChecker(types, f, checkers, new ArrayList<>())));
+        files.forEach(f -> checkers.put(f, new TypeChecker(types, facts, f, checkers, new ArrayList<>())));
         for (Names file : files) {
             List<Diagnostic> found = diagnostics.get(file.file().name());
             if (found.isEmpty()) {
@@ -89,6 +96,7 @@ public final class TypeChecker {
                 found.addAll(checker.diagnostics);
             }
         }
+        return new Result(types, facts);
     }
 
     private void run() {
@@ -233,6 +241,7 @@ public final class TypeChecker {
                 }
                 case FunctionDeclaration f -> {
                     Function function = types.function(names, f.signature(), f.visibility(), impl.scope(), impl.parameters());
+                    facts.functions.put(f, function);
                     Function declared = wanted.remove(f.signature().name());
                     if (declared == null) {
                         error(f.at(), "'" + trait.name() + "' has no function '" + f.signature().name() + "'", "declare it outside of the 'impl'");
@@ -640,10 +649,9 @@ public final class TypeChecker {
 
     /** Calls that return a place. */
     private final Set<Expression> places = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
-    private final Map<Expression, Type> found = new IdentityHashMap<>();
 
     private Type typeOf(Expression expression) {
-        return found.getOrDefault(expression, Special.UNKNOWN);
+        return facts.types.getOrDefault(expression, Special.UNKNOWN);
     }
 
     private boolean behindRef(Expression expression) {
@@ -709,7 +717,7 @@ public final class TypeChecker {
 
     private Type expression(Expression expression, Type expected) {
         Type type = find(expression, expected == null ? null : types.resolve(expected));
-        found.put(expression, type);
+        facts.types.put(expression, type);
         return type;
     }
 
@@ -737,6 +745,7 @@ public final class TypeChecker {
                 if (found == null) {
                     error(e.at(), "'" + e.name() + "' is a type, not a value", "");
                 }
+                facts.cases.put(e, found);
                 yield caseWithout(e.at(), found, e.arguments(), expected);
             }
             case Member e -> member(e, expected);
@@ -816,6 +825,7 @@ public final class TypeChecker {
                 return Special.UNKNOWN;
             }
             Map<Type.Parameter, Type> substitution = instantiate(function, name.at());
+            facts.targets.put(name, new Facts.Target(function, substitution));
             return types.substitute(new Type.Function(function.parameters().stream().map(Argument::type).toList(),
                 function.using().stream().map(Argument::type).toList(), function.result(), function.raises()), substitution);
         }
@@ -864,14 +874,6 @@ public final class TypeChecker {
     }
 
     // Records and variants
-
-    /** What an uppercase name stands for: a record, or a variant of an enum. */
-    private record Case(Definition definition, String variant) {
-
-        String name() {
-            return variant != null ? variant : definition.name();
-        }
-    }
 
     private Case caseOf(String name, String owner) {
         if (owner == null) {
@@ -982,6 +984,7 @@ public final class TypeChecker {
             type = records.getFirst();
             target = new Case(type.definition(), null);
         }
+        facts.cases.put(literal, target);
         List<Field> fields = freeFields(type, target.variant());
         Set<String> given = new HashSet<>();
         for (FieldValue value : literal.fields()) {
@@ -1064,7 +1067,9 @@ public final class TypeChecker {
 
     private Type member(Member member, Type expected) {
         if (member.target() instanceof TypeName t && Character.isUpperCase(member.name().charAt(0))) {
-            return caseWithout(member.at(), caseOf(member.name(), t.name()), t.arguments(), expected);
+            Case found = caseOf(member.name(), t.name());
+            facts.cases.put(member, found);
+            return caseWithout(member.at(), found, t.arguments(), expected);
         }
         Type type = throughRef(value(member.target(), null));
         Type field = field(type, member.name(), member.at());
@@ -1123,6 +1128,11 @@ public final class TypeChecker {
             error(index.at(), "'" + types.complete(type) + "' has no elements to access with '[...]'", "it would need a function 'at'");
             return Special.UNKNOWN;
         }
+        facts.targets.put(index, new Facts.Target(method.function(), method.substitution()));
+        Method place = types.method(type, "place", index.at());
+        if (place != null) {
+            facts.places.put(index, new Facts.Target(place.function(), place.substitution()));
+        }
         require(index.index(), types.substitute(method.function().parameters().getFirst().type(), method.substitution()));
         return types.substitute(method.function().result(), method.substitution());
     }
@@ -1164,6 +1174,7 @@ public final class TypeChecker {
                 target.variant() != null ? "write free fields as '" + target.name() + " { field: value }'" : "");
             return Special.UNKNOWN;
         }
+        facts.cases.put(call, target);
         Named type = created(call.at(), target.definition(), arguments, expected);
         List<Field> fields = types.fields(type);
         if (fields.size() != 1) {
@@ -1250,6 +1261,7 @@ public final class TypeChecker {
     }
 
     private Type invoke(Call call, Function function, Map<Type.Parameter, Type> substitution, Type expected) {
+        facts.targets.put(call, new Facts.Target(function, substitution));
         watch(substitution, function);
         List<Type.Parameter> own = function.syntax().typeParameters().stream()
             .map(p -> function.typeParameters().stream().filter(t -> t.toString().equals(p.name())).findFirst().orElseThrow()).toList();
@@ -1565,6 +1577,7 @@ public final class TypeChecker {
                 } else if (wanted instanceof Named n && membersOf(type, n.definition()).size() > 1) {
                     error(p.at(), "a pattern cannot tell the '" + n.definition().name() + "' types of '" + types.complete(type) + "' apart", "their type arguments differ, but not their names");
                 }
+                facts.patterns.put(p, wanted);
                 declare(p.name(), wanted, false);
                 yield new Shape.OfType(wanted);
             }
@@ -1587,6 +1600,7 @@ public final class TypeChecker {
             pattern.content().ifPresent(c -> pattern(c, Special.UNKNOWN, List.of()));
             return new Shape.Everything();
         }
+        facts.cases.put(pattern, found);
         List<Type> members = membersOf(subject, found.definition());
         Type member = members.isEmpty() ? null : members.getFirst();
         if (member == null && subject != Special.UNKNOWN) {

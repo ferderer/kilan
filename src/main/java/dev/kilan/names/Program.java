@@ -42,7 +42,18 @@ public final class Program {
         return check(sources, true);
     }
 
+    /** The findings and, if there are none, what is needed to run the program. */
+    public record Analysis(List<Finding> findings, List<Names> files, TypeChecker.Result types) {}
+
     static List<Finding> check(Map<String, String> sources, boolean withTypes) {
+        return analyse(sources, withTypes).findings();
+    }
+
+    public static Analysis analyse(Map<String, String> sources) {
+        return analyse(sources, true);
+    }
+
+    private static Analysis analyse(Map<String, String> sources, boolean withTypes) {
         Map<String, List<Diagnostic>> diagnostics = new TreeMap<>();
         Map<List<String>, List<SourceFile>> directories = new LinkedHashMap<>();
         Map<List<String>, ModuleSettings> settings = new HashMap<>();
@@ -79,14 +90,12 @@ public final class Program {
                 names.add(resolver.names());
             }
         }
-        if (withTypes) {
-            TypeChecker.check(names, diagnostics);
-        }
+        TypeChecker.Result types = withTypes ? TypeChecker.check(names, diagnostics) : null;
         List<Finding> findings = new ArrayList<>();
         diagnostics.forEach((file, list) -> list.stream()
             .sorted(Comparator.comparingInt((Diagnostic d) -> d.at().line()).thenComparingInt(d -> d.at().column()))
             .forEach(d -> findings.add(new Finding(file, d))));
-        return findings;
+        return new Analysis(findings, names, types);
     }
 
     private static Module module(List<String> path, List<SourceFile> files, Map<List<String>, ModuleSettings> settings) {

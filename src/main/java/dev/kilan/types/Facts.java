@@ -1,0 +1,56 @@
+package dev.kilan.types;
+
+import dev.kilan.syntax.Ast;
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+/** What the type checker has found out about each part of a program. Types can still contain variables, which are bound by now. */
+public final class Facts {
+
+    /** A function and the arguments for its type parameters. */
+    public record Target(Function function, Map<Type.Parameter, Type> arguments) {}
+
+    /** What an uppercase name stands for: a record, or a variant of an enum. */
+    public record Case(Definition definition, String variant) {
+
+        public String name() {
+            return variant != null ? variant : definition.name();
+        }
+    }
+
+    final Map<Ast.Expression, Type> types = new IdentityHashMap<>();
+    final Map<Ast.Expression, Target> targets = new IdentityHashMap<>();
+    final Map<Ast.Expression, Target> places = new IdentityHashMap<>();
+    final Map<Ast, Case> cases = new IdentityHashMap<>();
+    final Map<Ast.Pattern, Type> patterns = new IdentityHashMap<>();
+    final Map<Ast.FunctionDeclaration, Function> functions = new IdentityHashMap<>();
+
+    public Type type(Ast.Expression expression) {
+        return types.get(expression);
+    }
+
+    /** The function that a call, an index or the name of a function means, or null if a value is called. */
+    public Target target(Ast.Expression expression) {
+        return targets.get(expression);
+    }
+
+    /** The function that yields the place of an element. */
+    public Target place(Ast.Index index) {
+        return places.get(index);
+    }
+
+    /** The record or variant that an expression creates or a pattern looks for. */
+    public Case caseOf(Ast syntax) {
+        return cases.get(syntax);
+    }
+
+    /** The type that a pattern looks for. */
+    public Type type(Ast.Pattern pattern) {
+        return patterns.get(pattern);
+    }
+
+    /** The function of an impl. */
+    public Function function(Ast.FunctionDeclaration declaration) {
+        return functions.get(declaration);
+    }
+}
