@@ -193,9 +193,9 @@ fn evaluate(self: Expression, variables: Map<String, Int>) -> Int {
 
 - A union is a set: order and repetition do not matter. A value of a smaller union fits wherever a larger one is expected, and a value of a member fits wherever the union is expected.
 - Members can be records, enums, basic types such as `Int`, and other unions, whose members are then included. Traits cannot be members, because a value could then belong to several members.
-- **Candidate:** two members must not be the same generic type with different arguments, as in `Some<Int> | Some<String>`.
+- Members can be the same generic type with different arguments, as in `Some<Int> | Some<String>`. A pattern cannot tell them apart: `Some(value)` matches both, and `value` is an `Int | String`.
 - `type` names a type but does not create a new one. A named union may contain itself only through a field of a record.
-- A union satisfies a trait if all its members do. Functions with `self` can be declared for a named union and are then available on its members.
+- A union satisfies a trait if all its members do and every function of the trait has `self` and uses `Self` in no other parameter. `Int | String` is therefore not `Comparable`: an `Int` cannot be compared with a `String`. Functions with `self` can be declared for a named union and are then available on its members.
 - The compiler forms unions by itself only from error sets. `[1, "a"]` needs an expected type such as `Vector<Int | String>`, and `var found = Some(1)` has the type `Some<Int>`, not `Option<Int>`.
 
 ### 4.3 Enums
@@ -611,7 +611,7 @@ pub foreign fn pop<T>(var self: Buffer<T>) -> T
 
 ## 9. Traits and generics
 
-**Candidate:** this chapter as a whole. It describes what the prototype does; the model of generics has not been chosen yet. `Generics.md` collects the questions.
+**Decided:** the body of a generic function is checked once, against the traits that its signature states, and a trait is a condition on types, never the type of a value. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions. Examples in §8, §10 and §12 still use traits as types and follow later.
 
 ```kl
 pub trait Comparable {
@@ -637,7 +637,8 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A type argument is used where the caller or context chooses a type, an associated type where the implementing type determines it. `T` in `Forward<T>` stays an argument so that signatures can name the element type directly.
 - Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`.
 - **Candidate:** type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. The same holds for `Option<Circle>` and `Option<Shape>`; `Some(circle)` has the type that is expected.
-- **Candidate:** a trait used as a parameter or return type means "some type that implements it". Whether this is dispatched statically or dynamically is not observable.
+- A trait stands only after the colon of a type parameter, in an `impl`, and in `using` and `provide`, where the compiler knows the one type that is meant. It cannot be the type of a field, a variable or a type argument: a record that contains a service has a type parameter for it, `record PolicyService<R> { repo: R }`. Several types that are chosen at run time are a union.
+- A function of a trait without `self` is called on the type: `C.from_items(items)` for a type parameter `C: FromItems<T>`.
 
 ## 10. Errors
 

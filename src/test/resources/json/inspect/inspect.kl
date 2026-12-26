@@ -1,0 +1,18 @@
+import skl.collections { Vector }
+
+// Implemented by the compiler for every record. F is the union of its field descriptions.
+pub trait Record<F> { fn fields() -> Vector<F> }
+
+pub opaque record Field<T, V> { name: String }
+pub fn name<T, V>(self: Field<T, V>) -> String { return self.name }
+pub foreign fn get<T, V>(self: Field<T, V>, object: T) -> V
+
+// An object under construction.
+pub opaque record Draft<T>
+pub foreign fn draft<T>() -> Draft<T>
+pub foreign fn set<T, V>(var self: Draft<T>, field: Field<T, V>, value: V)
+// A field that was never set and has no default value is a defect.
+pub foreign fn finish<T>(self: Draft<T>) -> T
+
+// Only for this test: stands for generated code
+pub foreign fn field<T, V>(name: String) -> Field<T, V>
