@@ -1,6 +1,6 @@
 # Kilan Generics — Open Questions
 
-**Working paper · 2026-12-26 · questions 1 and 6 are decided (§7), the others are open**
+**Working paper · 2026-12-26 · questions 1, 4 and 6 are decided (§7), the others are open**
 
 Starting point for choosing a model of generics from the ground up. `Kilan-Core.md` §9 describes what the prototype does today. That was assumed on the way and never discussed, so it is no argument for keeping it.
 
@@ -41,7 +41,7 @@ What is decided elsewhere and has to work with any model:
 | 6 | What does a trait mean as a type? | Any implementation, chosen at run time · only a bound |
 | 7 | How is it translated? | One copy per type · shared code · mixed. Must a program be able to notice? |
 
-Question 4 has an intermediate result, not a decision: exact for opaque records, field by field for all others. `Option<Circle>` then fits `Option<Shape>` and `Result<Int, IoError>` fits `Result<Int, IoError | ParseError>`, but `Vector<Circle>` does not fit `Vector<Shape>`, because this could copy a million elements unnoticed. Function fields and `Ref` fields come out right without special rules.
+Question 4 is decided, see §7.4.
 
 ## 4. Inspection of types
 
@@ -90,6 +90,7 @@ An idea of the author, worked out here. ⚙ marks what the type checker accepts 
 3. A function without `self` can be called on a type parameter: `C.from_items(items)`.
 4. A union can contain a generic type several times. A pattern cannot tell these members apart.
 5. A function in a trait can have a body. Only one marked with `default` can be replaced by an `impl` (§7.3).
+6. Type arguments match exactly. Only `Option` and `Result` fit if their content does (§7.4).
 
 Everything else in this section is a candidate.
 
@@ -202,3 +203,20 @@ pub trait Forward<T> {
 - Other modules cannot add a function with a dot to a trait. They write `chunks(items, 3)` instead of `items.chunks(3)`.
 - Types become long: `items.filter(...).map(...)` is a `MapIterator<FilterIterator<...>, ...>`. It is inferred, but it appears in messages and must be written in signatures and fields.
 - A type with `RandomAccess` can forget to replace `distance`. Nobody is told that it still counts steps.
+
+### 7.4 Type arguments
+
+**Decided:** `X<A>` fits `X<B>` only if `A` and `B` are the same type. `Option` and `Result` are the exception: they fit if their content does.
+
+| From | To | |
+|---|---|---|
+| `Option<Circle>` | `Option<Shape>` | fits ⚙ |
+| `Result<Int, IoError>` | `Result<Int, IoError | ParseError>` | fits ⚙ |
+| `Option<Ref<Circle>>` | `Option<Ref<Shape>>` | error, since a `Square` could be stored through the second one ⚙ |
+| `Vector<Circle>` | `Vector<Shape>` | error ⚙ |
+| `Loaded<Circle>`, a union of the program | `Loaded<Shape>` | error ⚙ |
+
+- Both stay ordinary declarations of the library. The compiler knows `Some`, `Ok` and `Err` by name, as it knows `Equatable`.
+- `raises` is not affected: it contains a set of errors, and a smaller set fits a larger one.
+- An earlier idea compared all records field by field. It needed exceptions for opaque records and for types that contain themselves, because converting a whole tree would copy it unnoticed in native code. With the exact rule, at most the one value inside of `Option` or `Result` is converted.
+- The price: a union of the program does not have this privilege and is converted with `match` ⚙. The rule can be relaxed later without breaking a program.

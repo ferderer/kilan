@@ -208,6 +208,15 @@ class TypeCheckerTest {
             + "fn f(a: Shape, b: Shape) -> Bool { return a.same(b) }~ ``",
         "trait A { default fn same(self, other: Self) -> Bool { return true } } | impl A for Circle { } | impl A for Square { } | "
             + "fn need<T: A>(value: T) { } | fn f(a: Shape) { need(a) }~ 5:18: 'Shape' does not implement 'A' ('need' requires it)",
+        "fn f(a: Option<Circle>) -> Option<Shape> { return a }~ ``",
+        "fn f(a: Option<Option<Circle>>) -> Option<Option<Shape>> { return a }~ ``",
+        "fn f(a: Result<Int, Status>) -> Result<Int, Status|Code> { return a }~ ``",
+        "fn f(a: Option<Shape>) -> Option<Circle> { return a }~ 1:51: expected 'Option<Circle>', found 'Option<Shape>'",
+        "fn f(a: Option<Ref<Circle>>) -> Option<Ref<Shape>> { return a }~ 1:61: expected 'Option<Ref<Shape>>', found 'Option<Ref<Circle>>'",
+        "fn f(a: Option<Vector<Circle>>) -> Option<Vector<Shape>> { return a }~ "
+            + "1:67: expected 'Option<Vector<Shape>>', found 'Option<Vector<Circle>>'",
+        "record Ready<T> { value: T } | record Loading | type Loaded<T> = Ready<T>|Loading | "
+            + "fn f(a: Loaded<Circle>) -> Loaded<Shape> { return a }~ 4:51: expected 'Loaded<Shape>', found 'Loaded<Circle>'",
         "fn f(a: Comparable) { }~ 1:9: the trait 'Comparable' is not the type of a value (use a type parameter, as in 'fn f<T: Comparable>(value: T)')",
         "record A { all: Vector<Comparable> }~ "
             + "1:24: the trait 'Comparable' is not the type of a value (use a type parameter, as in 'fn f<T: Comparable>(value: T)')",
