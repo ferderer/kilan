@@ -205,7 +205,7 @@ final class Lifetimes {
         if (variable == null) {
             return;
         }
-        if (object || behindObject(place)) {
+        if (object || types.behindObject(place, facts)) {
             if (value.level() > variable.bound.level()) {
                 error(at, "'" + root.name() + "' can live longer than a resource in this value",
                     levels.get(value.level()) + " closes it");
@@ -218,20 +218,6 @@ final class Lifetimes {
         } else {
             variable.bound = variable.bound.and(value);
         }
-    }
-
-    /** Whether the way to a place leads through an object that others can know. */
-    private boolean behindObject(Expression place) {
-        return switch (place) {
-            case Member e -> isObject(type(e.target())) || behindObject(e.target());
-            case Index e -> isObject(type(e.target())) || behindObject(e.target());
-            case Call e when e.target() instanceof Member m -> isObject(type(m.target())) || behindObject(m.target());
-            default -> false;
-        };
-    }
-
-    private boolean isObject(Type type) {
-        return type instanceof Named n && (n.definition().isFromLibrary("skl", "Ref") || types.isResource(n.definition()));
     }
 
     // Expressions
@@ -409,13 +395,13 @@ final class Lifetimes {
         Bound fresh = services.and(creates(function) ? new Bound(current(), false) : Bound.FREE);
         // What a function receives can be kept in every object that it changes
         if (object != null && (function.receiver().mutable() || types.showsObject(type(object)))) {
-            store(object, others(arguments, -1).and(fresh), call.at(), !function.receiver().mutable() || isObject(type(object)));
+            store(object, others(arguments, -1).and(fresh), call.at(), !function.receiver().mutable() || types.isObject(type(object)));
         }
         for (int i = 0; i < arguments.size(); i++) {
             Expression argument = call.arguments().get(i);
             Bound others = others(arguments, i).and(receiver).and(fresh);
             if (argument instanceof Changed c) {
-                store(c.place(), others, call.at(), isObject(type(c.place())));
+                store(c.place(), others, call.at(), types.isObject(type(c.place())));
             } else if (types.showsObject(type(argument))) {
                 store(argument, others, call.at(), true);
             }

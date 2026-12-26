@@ -7,7 +7,7 @@ loop 8
 ref 1 2
 snapshot 2 0
 deep 2 1
-capture 2
+capture 2 100
 match 8 9
 I am dog, I am dog / pet
 meow, meow / pet

@@ -866,6 +866,10 @@ public final class Types {
     }
 
     /** Whether the type contains neither a reference nor a resource, so that its values are independent of everything else. */
+    boolean isValue(Type type) {
+        return isValue(type, new HashSet<>());
+    }
+
     private boolean isValue(Type type, Set<Type> seen) {
         return switch (resolve(type)) {
             case Type.Function t -> false;
@@ -902,6 +906,32 @@ public final class Types {
             case Named t when t.isEnum() -> underlying(t.definition()) != null && canHold(underlying(t.definition()), seen);
             case Type t when t instanceof Type.Basic || t instanceof Special -> false;
             case Type t -> !isBoundTo(t, "Value");
+        };
+    }
+
+    /** Something with an identity, whose content can change without its variable. */
+    boolean isObject(Type type) {
+        return resolve(type) instanceof Named n && (n.definition().isFromLibrary("skl", "Ref") || isResource(n.definition()));
+    }
+
+    /** Whether the way to a place leads through an object that others can know. */
+    boolean behindObject(Ast.Expression place, Facts facts) {
+        Ast.Expression target = switch (place) {
+            case Ast.Member e -> e.target();
+            case Ast.Index e -> e.target();
+            case Ast.Call e when e.target() instanceof Ast.Member m -> m.target();
+            default -> null;
+        };
+        return target != null && (facts.type(target) != null && isObject(facts.type(target)) || behindObject(target, facts));
+    }
+
+    /** Whether values of the type are iterators, which allow only one pass. */
+    boolean isIterator(Type type) {
+        return switch (resolve(type)) {
+            case Union t -> t.members().stream().anyMatch(this::isIterator);
+            case Named t when !t.isTrait() -> impls.stream().anyMatch(i -> i.trait().definition().isFromLibrary("skl.iteration", "InputIterator")
+                && i.target() instanceof Named n && n.definition() == t.definition());
+            case Type t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl.iteration", "InputIterator"));
         };
     }
 

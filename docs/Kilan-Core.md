@@ -1107,7 +1107,7 @@ impl Resource for Transaction {
 - What contains access to a resource is bound to its scope: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one. If there are several, the innermost scope counts. It can neither be returned from the block of that scope nor stored outside of it.
 - The compiler assumes that a resource passed to a function may be contained in the result or in the object that the function changes. Behind a trait or a function type there can be a resource, unless the trait builds on `Value`: `trait Event: Value`.
 - `Value` is satisfied automatically by every type without `Ref`, without a resource and without a function type. It cannot be implemented.
-- **Candidate:** only records can be resources. After a defect nothing is cleaned up. A function in an `impl` cannot store a parameter that may contain a resource in an object that `self` refers to, because the caller sees only the trait.
+- Only records can be resources. After a defect nothing is cleaned up. A function in an `impl` cannot store a parameter that may contain a resource in an object that `self` refers to, because the caller sees only the trait.
 
 ```kl
 with (file = open_file(path)) {
@@ -1252,7 +1252,7 @@ Rules the grammar does not express:
 | C-44 | `with (writer: TransactionalWriter)` without a transaction | Compile error naming the missing `DbTx` |
 | C-45 | Change a field through a `const` of type `Ref` | Accepted; visible through every other `Ref` to the object |
 | C-46 | Compare two `Ref` to different objects with equal content | Not equal; their snapshots are |
-| C-47 | Change a copy that is never read | Compile error with the direct form |
+| C-47 | Change a copy that is never read | Compile error naming the original |
 | C-48 | `-> var T` without `var self`, or with a result that is not part of `self` | Compile error |
 | C-49 | Return an iterator over a file from the block of the file | Compile error naming the resource |
 | C-50 | Block with two resources ends with an error | Both cleaned up once, the later one first |

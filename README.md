@@ -2,7 +2,7 @@
 
 A general-purpose programming language for human and AI-assisted software engineering. Nothing left to remove.
 
-**Status:** design and first prototype. Parser, name resolution, the type checker and an interpreter work. Still missing: iterators that are used twice and changes that are never read are not reported, and the compiler does not create `TypeInfo` and its relatives.
+**Status:** design and first prototype. Parser, name resolution, the type checker and an interpreter work. The compiler does not yet create `TypeInfo` and its relatives.
 
 - [Kilan Core](docs/Kilan-Core.md) — the minimal specification that the prototype implements
 - [Generics](docs/Generics.md) — open questions for choosing a model of generics
@@ -29,7 +29,7 @@ java -jar target/kilan.jar run example
 | `syntax`: `Parser` | Recursive descent, binding strengths for operators, recovery after errors |
 | `syntax`: `Ast` | Syntax tree |
 | `names`: `Program`, `Module`, `Package`, `ModuleSettings`, `Resolver` | Modules, `module.toml`, visibility and the meaning of names |
-| `types`: `Types`, `TypeChecker`, `Coverage`, `Services`, `Lifetimes` | Which type fits where, the types of all expressions, cases that a `match` leaves out, where services come from, what would outlive a resource |
+| `types`: `Types`, `TypeChecker`, `Coverage`, `Services`, `Flow`, `Lifetimes` | Which type fits where, the types of all expressions, cases that a `match` leaves out, where services come from, which changes are lost, which iterators are used up, what would outlive a resource |
 | `run`: `Interpreter`, `Value`, `Place` | Runs the syntax tree; copies a value only when somebody changes it while others still hold it |
 | `skl` (resources) | Standard Kilan Library, written in Kilan |
 

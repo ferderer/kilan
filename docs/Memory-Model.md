@@ -1,6 +1,6 @@
 # Kilan Memory Model
 
-**Working draft · 2026-12-24 · model decided and part of `Kilan-Core.md`; the prototype checks and runs it, except for lost changes (E-07), used-up iterators (§2.6) and tasks (§2.7)**
+**Working draft · 2026-12-24 · model decided and part of `Kilan-Core.md`; the prototype checks and runs it, except for tasks (§2.7)**
 
 Kilan has values, one reference type, one marker for functions that change something, and one rule for files and connections:
 
@@ -206,7 +206,7 @@ This is the rule for services from `Kilan-Core.md` §12.3, applied to everything
 
 - A resource passed to a function may be contained in its result or in the object it changes. Arguments that cannot contain a resource, such as a `String`, are not affected.
 - The type of a record shows exactly whether it can contain a resource. Behind the type of a trait or a function there can be one, so the compiler assumes it.
-- **Candidate:** a function in an `impl` cannot store such a parameter in an object that `self` refers to. The caller sees only the trait and could not know.
+- A function in an `impl` cannot store such a parameter in an object that `self` refers to. The caller sees only the trait and could not know.
 - The trait `Value` removes this assumption. Every type without `Ref`, without a resource and without a function type satisfies it automatically, as with `Equatable`. After `trait Event: Value`, no `Event` can hide a resource.
 
 A `Ref` without a resource is not bound to a scope. It lives as long as something refers to it.
@@ -223,6 +223,7 @@ const names = rows.map(c => c.name).collect()
 const ids = rows.map(c => c.id).collect()       // compile error: rows is used up
 ```
 
+- **Candidate:** the rule covers iterators in variables and in their fields. It does not follow an iterator inside of another record, or a lambda that is called several times. A `var` parameter must not be passed on, because it belongs to the caller; it can be given a new iterator afterwards.
 - An algorithm takes the iterator as an ordinary parameter and advances its own copy. It needs no changing parameter.
 - Several passes need a collection or a `Forward`.
 
@@ -374,7 +375,7 @@ Of the 14 uses of `mut` in the standard library at the time of this decision, 11
 
 These are intended properties, not proven ones.
 
-**E-07.** After `var line = order.lines[0]`, a change to `line` leaves `order` unchanged, which a Java programmer does not expect. A change to a variable that is not read afterwards is therefore a compile error. The message shows the direct form, `order.lines[0].quantity = 3`.
+**E-07.** After `var line = order.lines[0]`, a change to `line` leaves `order` unchanged, which a Java programmer does not expect. A change to a variable that is not read afterwards is therefore a compile error. The message names the original, `order.lines[0]`. **Candidate:** a call counts as such a change only if nothing else can come of it: it has no used result, no `raises`, no `using`, and no argument through which it could reach an object that others know.
 
 **E-10.** A function that needs all or nothing checks first, or works on its own copy and assigns it at the end.
 
