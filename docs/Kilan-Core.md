@@ -665,7 +665,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A type parameter stands for a type or for a set of errors (§10.4), not for a generic type. **Later:** numbers, as in `Array<T, 7>`.
 - Generic code can depend on a type only through traits. It cannot ask which type a parameter stands for.
 - Whether the compiler copies generic code for each type or shares it cannot be observed.
-- **Candidate:** the compiler describes the structure of types through the traits `TypeInfo`, `RecordInfo`, `EnumInfo` and `UnionInfo`, for example for JSON (`Generics.md` §7.2).
+- The compiler describes the structure of types through the traits `TypeInfo`, `RecordInfo`, `EnumInfo` and `UnionInfo`, for example for JSON (`Generics.md` §7.2). No program can implement them.
 
 ## 10. Errors
 
@@ -1278,6 +1278,6 @@ Rules the grammar does not express:
 2. Precision and rounding of `Decimal` (§3)
 3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
-5. Listing all variants of an enum, for example to find a status by its code: `EnumInfo` in `Generics.md` §7.2 is a candidate
+5. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
 6. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
 7. Failures inside of `cleanup` (§12.6)

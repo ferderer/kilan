@@ -1,7 +1,7 @@
 import skl { Option, print }
 import skl.collections { Vector }
 import inspect { EnumInfo, Field, Member, RecordInfo, TypeInfo, UnionInfo, Variant, all_variants, field, member, variant_of }
-import json { FromJson, Json, JsonError, ToJson, read_enum, read_name, read_record, read_union, write_enum, write_name, write_record, write_union }
+import json { FromJson, JsonObject, write_record_as, Json, JsonError, ToJson, read_enum, read_name, read_record, read_union, write_enum, write_name, write_record, write_union }
 
 record Address { zip: Int }
 record Customer { id: Int, name: String, address: Address, phone: Option<String>, age: Option<Int>, shape: Shape, state: State }
@@ -79,3 +79,15 @@ impl EnumInfo<Field<Failure, Int> | Field<Failure, String>> for Failure {
     fn variant(self) -> Variant<Failure> { return variant_of(self) }
     fn fields() -> Vector<Field<Failure, Int> | Field<Failure, String>> { return [field<Failure, Int>("status"), field<Failure, String>("path")] }
 }
+
+pub opaque record Password { hash: String }
+record User { id: Int, name: String, password: Password }
+record UserView { id: Int, name: String }
+impl TypeInfo for User { fn type_name() -> String { return "User" } }
+impl TypeInfo for UserView { fn type_name() -> String { return "UserView" } }
+type UserField = Field<User, Int> | Field<User, String> | Field<User, Password>
+impl RecordInfo<UserField> for User { fn fields() -> Vector<UserField> { return [field<User, Int>("id"), field<User, String>("name"), field<User, Password>("password")] } }
+type ViewField = Field<UserView, Int> | Field<UserView, String>
+impl RecordInfo<ViewField> for UserView { fn fields() -> Vector<ViewField> { return [field<UserView, Int>("id"), field<UserView, String>("name")] } }
+impl ToJson for UserView { fn to_json(self) -> Json { return write_record_as(self, name => name == "id" ? "userId" : name) } }
+impl ToJson for User { fn to_json(self) -> Json { return JsonObject(["userId": self.id, "name": self.name]) } }
