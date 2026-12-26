@@ -81,7 +81,7 @@ Step 1 is done. The comparison of the models is a separate paper in the project,
 
 ## 7. Traits as concepts
 
-An idea of the author, worked out here. ⚙ marks what the type checker accepts or rejects as described. It only checks types.
+An idea of the author, worked out here. ⚙ marks what the prototype checks or runs as described.
 
 **Decided by the author on 2026-12-26:**
 
@@ -122,7 +122,7 @@ What replaces values of a trait:
 
 ```text
 TypeInfo                type_name()
-├── RecordInfo<F>       fields()
+├── RecordInfo<F>       fields(), draft()
 ├── EnumInfo<F>         variants(), variant(), fields()
 └── UnionInfo<M>        members()
 ```
@@ -130,7 +130,10 @@ TypeInfo                type_name()
 ```kl
 pub trait TypeInfo { fn type_name() -> String }
 
-pub trait RecordInfo<F>: TypeInfo { fn fields() -> Vector<F> }
+pub trait RecordInfo<F>: TypeInfo {
+    fn fields() -> Vector<F>
+    fn draft() -> Draft<Self>           // contains the default values
+}
 
 pub trait EnumInfo<F>: TypeInfo {
     fn variants() -> Vector<Variant<Self>>
@@ -164,7 +167,7 @@ impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
 }
 
 pub fn read_record<T: RecordInfo<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
-    var target = draft_of<T, F>()
+    var target = T.draft()
     const members = members_of(json)
     for field in T.fields() { field.read(members, var target) }
     return target.finish()
@@ -187,10 +190,14 @@ impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { r
 - **Predefined fields** of an enum are written but not read.
 - **All variants of an enum** can be listed, for example to find a status by its code (Core §15) ⚙.
 - **A union has no name of its own.** `type Shape = Circle | Square` is the same type as `Circle | Square`, so `type_name()` can only list the members.
-- An opaque record satisfies only `TypeInfo` outside of its module, like `Int` and `String`.
+- An opaque record satisfies only `TypeInfo` outside of its module, like `Int` and `String` ⚙.
+- **Candidate:** `Ref` and resources satisfy only `TypeInfo`, too. They are objects with an identity, not data that can be read from a text.
+- **Candidate:** `type_name()` is the text of the type with its arguments, `Page<Int>`, and without its module. The members of a union are sorted by name, in the text as in `members()`, because `A | B` and `B | A` are the same type.
+- **Candidate:** a function that the program declares goes before one of these traits, so an enum can have its own `variant()`.
+- An unset field at `finish()` and a predefined one at `set()` are defects ⚙.
 - An `impl` for a union goes before the rule that a union has the traits of its members ⚙. Otherwise `Shape` would be written without the name of its member and could not be read again.
 
-⚙ `src/test/resources/json` reads and writes records, nested and optional fields, enums and unions. Its descriptions are written by hand, until the compiler creates them.
+⚙ The traits and descriptions are in `skl.inspection`. `src/test/resources/json` uses them to read and write records, nested and optional fields, enums and unions.
 
 **Secrets and other names need nothing from the language.**
 
@@ -202,7 +209,7 @@ impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { r
 Open:
 
 1. A field of type `Int | Shape` is the union `Int | Circle | Square`. The `impl` for `Shape` no longer applies to it.
-2. The text of `type_name()` for generic types and for types with the same name in different modules.
+2. Two types with the same name from different modules have the same `type_name()`. As members of one union, a reader cannot tell them apart.
 
 ### 7.3 Functions with a body in traits
 

@@ -1,6 +1,6 @@
 import skl { Option }
 import skl.collections { Map, Vector }
-import inspect { Draft, EnumInfo, Field, Member, RecordInfo, UnionInfo, Variant, draft_of }
+import skl.inspection { Draft, EnumInfo, Field, Member, RecordInfo, UnionInfo }
 
 pub type Json = Int | String | JsonObject | JsonNull
 pub record JsonObject { members: Map<String, Json> }
@@ -63,7 +63,7 @@ pub fn write_record<T: RecordInfo<F>, F: WritableField<T>>(object: T) -> Json {
     return JsonObject(members)
 }
 pub fn read_record<T: RecordInfo<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
-    var target = draft_of<T, F>()
+    var target = T.draft()
     const members = members_of(json)
     for field in T.fields() { field.read(members, var target) }
     return target.finish()

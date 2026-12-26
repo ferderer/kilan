@@ -79,6 +79,8 @@ public final class Types {
     /** Sets of errors that further arguments of the same call can still extend. */
     private final Set<Variable> growing = new HashSet<>();
     private final List<Names> files;
+    /** The file that is being checked, or null if nothing is hidden. */
+    private Names viewer;
     private int depth = 0;
 
     Types(List<Names> files) {
@@ -727,6 +729,10 @@ public final class Types {
         if (type instanceof Parameter || type instanceof Associated || type instanceof Named n && n.isTrait()) {
             return false;
         }
+        if (isDescription(trait.definition())) {
+            Named description = describe(type, trait.definition());
+            return description != null && unify(description, trait);
+        }
         for (Impl impl : impls) {
             if (impl.trait().definition() != trait.definition()) {
                 continue;
@@ -754,7 +760,7 @@ public final class Types {
 
     /** An enum has the functions of its underlying type, unless they change the value or need another one of the same type. */
     private static boolean worksOnEnums(Function function) {
-        return !function.receiver().mutable() && !function.syntax().returnsPlace()
+        return function.receiver() != null && !function.receiver().mutable() && !function.syntax().returnsPlace()
             && function.syntax().parameters().stream().noneMatch(p -> p.type().filter(Types::namesSelf).isPresent())
             && function.syntax().result().filter(Types::namesSelf).isEmpty();
     }
@@ -770,7 +776,6 @@ public final class Types {
     }
 
     /** Each member of a union can answer for itself. */
-
     private static boolean worksOnUnions(Function function) {
         return function.receiver() != null && function.syntax().parameters().stream().noneMatch(p -> p.type().filter(Types::namesSelf).isPresent())
             && function.syntax().result().filter(r -> !(r instanceof NamedType t && t.name().equals("Self")) && namesSelf(r)).isEmpty();
@@ -853,6 +858,69 @@ public final class Types {
             case Associated t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
             default -> true;
         };
+    }
+
+    // Descriptions of types
+
+    private static final String INSPECTION = "skl.inspection";
+
+    /** Whether the compiler implements the trait by describing the structure of a type. */
+    public static boolean isDescription(Definition trait) {
+        return trait.syntax() instanceof TraitDeclaration && trait.names().moduleName().equals(INSPECTION);
+    }
+
+    /** From now on, opaque records of other modules hide their fields. */
+    void viewFrom(Names file) {
+        viewer = file;
+    }
+
+    /** The trait with the arguments that describe the type, such as {@code RecordInfo<Field<Address, Int>>}, or null if it does not apply. */
+    private Named describe(Type type, Definition trait) {
+        return switch (trait.name()) {
+            case "TypeInfo" -> type instanceof Special ? null : new Named(trait, List.of());
+            case "RecordInfo" -> type instanceof Named n && n.isRecord() && isOpen(n) ? new Named(trait, List.of(union(fieldsOf(n), null))) : null;
+            case "EnumInfo" -> type instanceof Named n && n.isEnum() && isOpen(underlying(n.definition())) ? new Named(trait, List.of(union(fieldsOf(n), null))) : null;
+            case "UnionInfo" -> type instanceof Union u && !u.members().isEmpty() ? new Named(trait, List.of(union(membersOf(u), null))) : null;
+            default -> throw new IllegalStateException(trait.name());
+        };
+    }
+
+    /** Whether values can be taken apart and created here. An object with an identity is more than its content. */
+    private boolean isOpen(Type type) {
+        return !(type instanceof Named n && n.definition().syntax() instanceof RecordDeclaration r)
+            || !isObject(n) && (!r.opaque() || viewer == null || n.definition().names().isSameModule(viewer));
+    }
+
+    /** The descriptions of the fields of a record, or of those of the type below an enum, in their order. */
+    public List<Type> fieldsOf(Named type) {
+        Type content = type.isEnum() ? underlying(type.definition()) : type;
+        List<Type> values = content == null ? List.of() : content instanceof Named n && n.isRecord() ? fields(n).stream().map(Field::type).toList() : List.of(content);
+        return values.stream().<Type>map(v -> new Named(library(INSPECTION, "Field"), List.of(type, v))).toList();
+    }
+
+    /** The descriptions of the members of a union. The order depends only on the type, not on how it was written. */
+    public List<Type> membersOf(Union type) {
+        return sorted(type).stream().<Type>map(m -> new Named(library(INSPECTION, "Member"), List.of(type, m))).toList();
+    }
+
+    private static List<Type> sorted(Union type) {
+        return type.members().stream().sorted(java.util.Comparator.comparing(Types::nameOf)
+            .thenComparing(m -> m instanceof Named n ? n.definition().names().moduleName() : "")).toList();
+    }
+
+    /** The text of a type for programs. Two ways to write the same type have the same text. */
+    public static String nameOf(Type type) {
+        return switch (type) {
+            case Named t -> t.definition().name() + (t.arguments().isEmpty() ? "" : "<" + namesOf(t.arguments()) + ">");
+            case Union t -> t.members().isEmpty() ? "none" : String.join(" | ", sorted(t).stream().map(Types::nameOf).toList());
+            case Type.Function t -> "fn(" + namesOf(t.parameters()) + ")" + (t.result() == Special.NOTHING ? "" : " -> " + nameOf(t.result()))
+                + (t.using().isEmpty() ? "" : " using (" + namesOf(t.using()) + ")") + (t.raises().equals(Type.NONE) ? "" : " raises " + nameOf(t.raises()));
+            default -> type.toString();
+        };
+    }
+
+    private static String namesOf(List<Type> types) {
+        return String.join(", ", types.stream().map(Types::nameOf).toList());
     }
 
     // Resources
@@ -953,6 +1021,24 @@ public final class Types {
 
     /** The function that a value of the type offers under the name, or null. */
     Method method(Type receiver, String name, Position at) {
+        Method declared = declared(receiver, name, at);
+        Type type = resolve(receiver);
+        if (declared != null || type instanceof Parameter || type instanceof Associated || type instanceof Variable) {
+            return declared;
+        }
+        for (Definition trait : traits()) {
+            if (isDescription(trait) && functions(trait).containsKey(name)) {
+                Named description = describe(type, trait);
+                if (description != null) {
+                    return ofTrait(description, name, type, at);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** What the program declares goes before the descriptions of the compiler. */
+    private Method declared(Type receiver, String name, Position at) {
         Type type = resolve(receiver);
         for (Function function : methods.getOrDefault(name, List.of())) {
             int mark = mark();
@@ -979,12 +1065,12 @@ public final class Types {
             undo(mark);
         }
         if (type instanceof Named n && n.isEnum() && underlying(n.definition()) != null) {
-            Method method = method(underlying(n.definition()), name, at);
+            Method method = declared(underlying(n.definition()), name, at);
             return method != null && worksOnEnums(method.function()) ? method : null;
         }
         if (type instanceof Union) {
             for (Definition trait : definitions.values()) {
-                if (trait.syntax() instanceof TraitDeclaration && functions(trait).containsKey(name)) {
+                if (trait.syntax() instanceof TraitDeclaration && !isDescription(trait) && functions(trait).containsKey(name)) {
                     int mark = mark();
                     Named wanted = new Named(trait, List.copyOf(variables(trait.parameters, at).values()));
                     if (fits(type, wanted)) {
@@ -997,7 +1083,7 @@ public final class Types {
         if (type instanceof Union union && !union.members().isEmpty()) {
             Method first = null;
             for (Type member : union.members()) {
-                Method method = method(member, name, at);
+                Method method = declared(member, name, at);
                 if (method == null || first != null && method.function() != first.function()) {
                     return null;
                 }
@@ -1011,7 +1097,8 @@ public final class Types {
     /** The traits that offer the function to a value of the type. More than one leaves open which is meant. */
     List<Definition> traitsWith(Type receiver, Function function) {
         List<Definition> offering = definitions.values().stream()
-            .filter(d -> d.syntax() instanceof TraitDeclaration && functions(d).containsKey(function.name())).toList();
+            .filter(d -> d.syntax() instanceof TraitDeclaration && functions(d).containsKey(function.name()))
+            .filter(d -> receiver instanceof Parameter || !isDescription(d) || functions(d).get(function.name()) == function).toList();
         if (offering.stream().noneMatch(d -> functions(d).get(function.name()) == function)) {
             return List.of();
         }

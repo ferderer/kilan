@@ -303,7 +303,10 @@ final class Resolver {
         if (!(d.trait() instanceof NamedType trait)) {
             return;
         }
-        if (isLibraryName(trait.name(), "Value")) {
+        Symbol symbol = lookup(file, trait.name());
+        if (symbol != null && symbol.file().directory().equals(List.of("skl", "inspection"))) {
+            error(d.at(), "'" + trait.name() + "' cannot be implemented", "the compiler describes the types");
+        } else if (isLibraryName(trait.name(), "Value")) {
             error(d.at(), "'Value' cannot be implemented", "every type without 'Ref' and without a resource satisfies it");
         } else if (isLibraryName(trait.name(), "Equatable")) {
             Symbol target = d.target() instanceof NamedType t ? lookup(file, t.name()) : null;
@@ -619,7 +622,8 @@ final class Resolver {
                 checkOpaque(e.at(), Optional.empty(), e.name());
             }
             case Member e -> {
-                if (e.target() instanceof TypeName t) {
+                // 'Red' in 'Red.name()' is a value, 'Color' in 'Color.variants()' a type
+                if (e.target() instanceof TypeName t && (symbols.containsKey(t.name()) || typeParameters.contains(t.name()) || !variants.containsKey(t.name()))) {
                     boolean variant = Character.isUpperCase(e.name().charAt(0));
                     type(new NamedType(t.at(), t.name(), t.arguments(), variant ? Optional.of(e.name()) : Optional.empty()));
                     if (variant) {

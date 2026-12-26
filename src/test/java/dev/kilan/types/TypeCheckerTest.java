@@ -297,11 +297,11 @@ class TypeCheckerTest {
             .stream().map(Object::toString).collect(Collectors.joining("\n")));
     }
 
-    /** Reads and writes JSON through descriptions of fields. The impls of 'TypeInfo' and below stand for what the compiler will generate. */
+    /** Reads and writes JSON through descriptions of fields. The compiler creates the descriptions. */
     @Test
     void acceptsInspectionOfTypes() throws IOException {
         Map<String, String> sources = new TreeMap<>();
-        for (String file : List.of("module.toml", "main.kl", "inspect/inspect.kl", "json/json.kl")) {
+        for (String file : List.of("main.kl", "json/json.kl")) {
             sources.put(file, Files.readString(Path.of("src/test/resources/json", file)));
         }
         assertEquals(List.of(), Program.check(sources));

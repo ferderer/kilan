@@ -25,6 +25,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
 /**
@@ -115,6 +117,7 @@ public final class Interpreter {
     }
 
     private static final String COLLECTIONS = "skl.collections";
+    private static final String INSPECTION = "skl.inspection";
     private static final String ITERATION = "skl.iteration";
     private static final int DEEPEST = 20_000;
     private static final Environment EMPTY = new Environment(Map.of());
@@ -220,6 +223,9 @@ public final class Interpreter {
         }
         if (target.trait().isFromLibrary("skl", "Equatable")) {
             return equal(self, arguments[0]);
+        }
+        if (Types.isDescription(target.trait())) {
+            return describe(target.function().name(), target.environment().get(target.trait().self()), self);
         }
         return callTrait(target.trait(), target.function(), target.environment(), self, arguments, services);
     }
@@ -556,9 +562,147 @@ public final class Interpreter {
                 }
                 yield new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.INT)), items, items.length);
             }
+            case "skl.inspection.get" -> {
+                Type value = code.environment().get(function.typeParameters().get(1));
+                String field = (String) ((Value.Record) self).fields[0];
+                if (((Value.Record) self).type.definition().name().equals("Field")) {
+                    yield Value.share(fieldOf(arguments[0], field));
+                }
+                Type.Union union = (Type.Union) code.environment().get(function.typeParameters().get(0));
+                yield memberOf(union, arguments[0]).equals(value) ? some(value, Value.share(arguments[0])) : none();
+            }
+            case "skl.inspection.wrap" -> arguments[0];
+            case "skl.inspection.value" -> {
+                Value.Record draft = draft(((Value.Record) self).type.arguments().getFirst(), (String) ((Value.Record) self).fields[0]);
+                yield predefined(draft) == contentOf(draft).length ? some(draft.type.arguments().getFirst(), finish(draft)) : none();
+            }
+            case "skl.inspection.draft" -> draft(((Value.Record) self).type.arguments().getFirst(), (String) ((Value.Record) self).fields[0]);
+            case "skl.inspection.is_set" -> contentOf((Value.Record) self).items[slot((Value.Record) self, arguments[0])] != null;
+            case "skl.inspection.is_predefined" -> slot((Value.Record) self, arguments[0]) < predefined((Value.Record) self);
+            case "skl.inspection.set" -> {
+                Place content = new Place.Field((Place) self, 1);
+                Value.Record draft = (Value.Record) ((Place) self).read();
+                int slot = slot(draft, arguments[0]);
+                if (slot < predefined(draft)) {
+                    throw new Defect("the variant '" + draft.fields[0] + "' predefines the field '" + ((Value.Record) arguments[0]).fields[0] + "'");
+                }
+                ((Value.Buffer) content.own()).items[slot] = Value.share(arguments[1]);
+                yield null;
+            }
+            case "skl.inspection.finish" -> finish((Value.Record) self);
             case "skl.text.from_utf8" -> fromUtf8((Value.Buffer) arguments[0]);
             default -> throw new Defect("the foreign function '" + function.name() + "' has no implementation");
         };
+    }
+
+    // Descriptions of types
+
+    /** What the compiler implements for every type. */
+    private Object describe(String function, Type type, Object self) {
+        return switch (function) {
+            case "type_name" -> Types.nameOf(type);
+            case "fields" -> {
+                List<Type> fields = types.fieldsOf((Named) type);
+                Type content = contentType((Named) type);
+                yield descriptions(fields, i -> content instanceof Named n && isRecord(n) ? types.fields(n).get(i).name() : "value");
+            }
+            case "members" -> {
+                List<Type> members = types.membersOf((Type.Union) type);
+                yield descriptions(members, i -> Types.nameOf(((Named) members.get(i)).arguments().getLast()));
+            }
+            case "variants" -> {
+                List<Variant> variants = ((EnumDeclaration) ((Named) type).definition().syntax()).variants();
+                yield vector(variantType(type), variants.stream().map(v -> description(variantType(type), v.name())).toArray());
+            }
+            case "variant" -> description(variantType(type), ((Value.Variant) self).name);
+            case "draft" -> draft(type, "");
+            default -> throw new IllegalStateException(function);
+        };
+    }
+
+    private Object descriptions(List<Type> all, IntFunction<String> name) {
+        Object[] items = new Object[all.size()];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = description((Named) all.get(i), name.apply(i));
+        }
+        return vector(types.union(all, null), items);
+    }
+
+    private static Object description(Named type, String name) {
+        return Value.share(new Value.Record(type, new Object[] {name}));
+    }
+
+    private Named variantType(Type type) {
+        return new Named(types.library(INSPECTION, "Variant"), List.of(type));
+    }
+
+    private static boolean isRecord(Named type) {
+        return type.definition().syntax() instanceof RecordDeclaration;
+    }
+
+    /** The type that has the fields: the record itself, or what is below the enum, which can be null. */
+    private Type contentType(Named type) {
+        return isRecord(type) ? type : types.underlying(type.definition());
+    }
+
+    /** For an enum the field belongs to the underlying type. */
+    private Object fieldOf(Object object, String name) {
+        Object content = object instanceof Value.Variant v ? v.content : object;
+        return contentType((Named) typeOf(object)) instanceof Named n && isRecord(n) ? ((Value.Record) content).fields[Value.indexOf(n.definition(), name)] : content;
+    }
+
+    /** An object of the type with everything that is known before anyone sets a field. Unknown fields are null. */
+    private Value.Record draft(Type type, String variant) {
+        Named named = (Named) type;
+        Type content = contentType(named);
+        Object[] slots = new Object[0];
+        if (content != null) {
+            List<Object> first = variant.isEmpty() ? List.of() : predefined(named.definition(), variant);
+            slots = first.toArray();
+            if (content instanceof Named n && isRecord(n)) {
+                List<Ast.Field> declared = ((RecordDeclaration) n.definition().syntax()).fields();
+                slots = Arrays.copyOf(slots, declared.size());
+                Frame outside = new Frame(n.definition().names(), environment(Types.arguments(n)), false);
+                for (int i = first.size(); i < slots.length; i++) {
+                    slots[i] = declared.get(i).defaultValue().isPresent() ? evaluate(declared.get(i).defaultValue().get(), outside) : null;
+                }
+            }
+        }
+        for (Object slot : slots) {
+            Value.share(slot);
+        }
+        Named buffer = new Named(types.library("skl.memory", "Buffer"), List.of(type));
+        return new Value.Record(new Named(types.library(INSPECTION, "Draft"), List.of(type)), new Object[] {variant, new Value.Buffer(buffer, slots, slots.length)});
+    }
+
+    private static Value.Buffer contentOf(Value.Record draft) {
+        return (Value.Buffer) draft.fields[1];
+    }
+
+    private int predefined(Value.Record draft) {
+        Named type = (Named) draft.type.arguments().getFirst();
+        return draft.fields[0].equals("") ? 0 : variant(type.definition(), (String) draft.fields[0]).values().size();
+    }
+
+    private int slot(Value.Record draft, Object field) {
+        Type content = contentType((Named) draft.type.arguments().getFirst());
+        return content instanceof Named n && isRecord(n) ? Value.indexOf(n.definition(), (String) ((Value.Record) field).fields[0]) : 0;
+    }
+
+    private Object finish(Value.Record draft) {
+        Named type = (Named) draft.type.arguments().getFirst();
+        Type content = contentType(type);
+        Object[] slots = contentOf(draft).items.clone();
+        for (int i = 0; i < slots.length; i++) {
+            if (slots[i] == null) {
+                throw new Defect("the field '" + types.fields((Named) content).get(i).name() + "' of '" + type + "' is not set");
+            }
+            Value.share(slots[i]);
+        }
+        if (isRecord(type)) {
+            return record(type, slots);
+        }
+        return new Value.Variant(type, (String) draft.fields[0], content == null ? null : content instanceof Named n && isRecord(n) ? new Value.Record(n, slots) : slots[0]);
     }
 
     private Object fromUtf8(Value.Buffer buffer) {
@@ -579,7 +723,11 @@ public final class Interpreter {
     }
 
     private Object some(String text) {
-        return new Value.Record(new Named(types.library("skl", "Some"), List.of(Type.STRING)), new Object[] {text});
+        return some(Type.STRING, text);
+    }
+
+    private Object some(Type type, Object value) {
+        return new Value.Record(new Named(types.library("skl", "Some"), List.of(type)), new Object[] {value});
     }
 
     private Object none() {
@@ -908,14 +1056,21 @@ public final class Interpreter {
         if (underlying == null) {
             return new Value.Variant(type, target.variant(), null);
         }
-        EnumDeclaration syntax = (EnumDeclaration) type.definition().syntax();
-        List<Expression> predefined = syntax.variants().stream().filter(v -> v.name().equals(target.variant())).findFirst().orElseThrow().values();
-        Frame outside = new Frame(type.definition().names(), EMPTY, false);
+        List<Object> first = predefined(type.definition(), target.variant());
         if (underlying instanceof Named n && n.definition().syntax() instanceof RecordDeclaration) {
-            List<Object> first = predefined.stream().map(e -> evaluate(e, outside)).toList();
             return new Value.Variant(type, target.variant(), new Value.Record(n, fields(n, first, given, frame)));
         }
-        return new Value.Variant(type, target.variant(), evaluate(predefined.getFirst(), outside));
+        return new Value.Variant(type, target.variant(), first.getFirst());
+    }
+
+    private static Variant variant(Definition definition, String name) {
+        return ((EnumDeclaration) definition.syntax()).variants().stream().filter(v -> v.name().equals(name)).findFirst().orElseThrow();
+    }
+
+    /** The values that a variant gives for the first fields. */
+    private List<Object> predefined(Definition definition, String variant) {
+        Frame outside = new Frame(definition.names(), EMPTY, false);
+        return variant(definition, variant).values().stream().map(e -> evaluate(e, outside)).toList();
     }
 
     private Value.Record record(Named type, Object[] fields) {

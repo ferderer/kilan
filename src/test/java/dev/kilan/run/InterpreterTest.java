@@ -37,7 +37,11 @@ class InterpreterTest {
         """;
 
     private static String run(String source) {
-        Program.Analysis program = Program.analyse(Map.of("main.kl", source));
+        return run(Map.of("main.kl", source));
+    }
+
+    private static String run(Map<String, String> sources) {
+        Program.Analysis program = Program.analyse(sources);
         assertEquals(List.of(), program.findings());
         FunctionDeclaration main = program.files().stream().filter(n -> n.file().name().equals("main.kl")).flatMap(n -> n.file().syntax().declarations().stream())
             .filter(d -> d instanceof FunctionDeclaration f && f.signature().name().equals("main")).map(d -> (FunctionDeclaration) d).findFirst().orElseThrow();
@@ -51,6 +55,14 @@ class InterpreterTest {
     void runs(String name) throws IOException {
         Path directory = Path.of("src/test/resources/run");
         assertEquals(Files.readString(directory.resolve(name + ".txt")), run(Files.readString(directory.resolve(name + ".kl"))));
+    }
+
+    /** Reads and writes records, enums and unions through what the compiler knows about them. */
+    @Test
+    void readsAndWritesJson() throws IOException {
+        Path directory = Path.of("src/test/resources/json");
+        assertEquals(Files.readString(directory.resolve("main.txt")), run(Map.of("main.kl", Files.readString(directory.resolve("main.kl")),
+            "json/json.kl", Files.readString(directory.resolve("json/json.kl")))));
     }
 
     @ParameterizedTest

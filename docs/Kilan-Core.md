@@ -665,7 +665,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A type parameter stands for a type or for a set of errors (§10.4), not for a generic type. **Later:** numbers, as in `Array<T, 7>`.
 - Generic code can depend on a type only through traits. It cannot ask which type a parameter stands for.
 - Whether the compiler copies generic code for each type or shares it cannot be observed.
-- The compiler describes the structure of types through the traits `TypeInfo`, `RecordInfo`, `EnumInfo` and `UnionInfo`, for example for JSON (`Generics.md` §7.2). No program can implement them.
+- The compiler describes the structure of types through the traits `TypeInfo`, `RecordInfo`, `EnumInfo` and `UnionInfo` of `skl.inspection`, for example for JSON (`Generics.md` §7.2). No program can implement them.
 
 ## 10. Errors
 

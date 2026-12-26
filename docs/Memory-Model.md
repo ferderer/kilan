@@ -223,7 +223,7 @@ const names = rows.map(c => c.name).collect()
 const ids = rows.map(c => c.id).collect()       // compile error: rows is used up
 ```
 
-- **Candidate:** the rule covers iterators in variables and in their fields. It does not follow an iterator inside of another record, or a lambda that is called several times. A `var` parameter must not be passed on, because it belongs to the caller; it can be given a new iterator afterwards.
+- The rule covers iterators in variables and in their fields. It does not follow an iterator inside of another record, or a lambda that is called several times. A `var` parameter must not be passed on, because it belongs to the caller; it can be given a new iterator afterwards.
 - An algorithm takes the iterator as an ordinary parameter and advances its own copy. It needs no changing parameter.
 - Several passes need a collection or a `Forward`.
 
@@ -375,7 +375,7 @@ Of the 14 uses of `mut` in the standard library at the time of this decision, 11
 
 These are intended properties, not proven ones.
 
-**E-07.** After `var line = order.lines[0]`, a change to `line` leaves `order` unchanged, which a Java programmer does not expect. A change to a variable that is not read afterwards is therefore a compile error. The message names the original, `order.lines[0]`. **Candidate:** a call counts as such a change only if nothing else can come of it: it has no used result, no `raises`, no `using`, and no argument through which it could reach an object that others know.
+**E-07.** After `var line = order.lines[0]`, a change to `line` leaves `order` unchanged, which a Java programmer does not expect. A change to a variable that is not read afterwards is therefore a compile error. The message names the original, `order.lines[0]`. A call counts as such a change only if nothing else can come of it: it has no used result, no `raises`, no `using`, and no argument through which it could reach an object that others know.
 
 **E-10.** A function that needs all or nothing checks first, or works on its own copy and assigns it at the end.
 

@@ -1,0 +1,11 @@
+JsonObject(Map(Vector([Entry { key: id, value: 1 }, Entry { key: name, value: Ada }, Entry { key: address, value: JsonObject(Map(Vector([Entry { key: zip, value: 65183 }]))) }, Entry { key: phone, value: 0611 }, Entry { key: age, value: JsonNull }, Entry { key: shape, value: JsonObject(Map(Vector([Entry { key: Square, value: JsonObject(Map(Vector([Entry { key: side, value: 2 }]))) }]))) }, Entry { key: state, value: Closed }]))) true
+JsonObject(Map(Vector([Entry { key: variant, value: NotFound }, Entry { key: status, value: 404 }, Entry { key: path, value: /a }]))) true
+true
+? 41
+true Circle(3)
+MissingField
+JsonObject(Map(Vector([Entry { key: userId, value: 1 }, Entry { key: name, value: Ada }])))
+true
+Some(Missing(404)) None
+1 values of type Address
+1 values of type Some<Int>, 1 values of type Circle | Square, Circle | Square

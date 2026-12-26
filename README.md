@@ -2,10 +2,10 @@
 
 A general-purpose programming language for human and AI-assisted software engineering. Nothing left to remove.
 
-**Status:** design and first prototype. Parser, name resolution, the type checker and an interpreter work. The compiler does not yet create `TypeInfo` and its relatives.
+**Status:** design and first prototype. Parser, name resolution, the type checker and an interpreter work.
 
 - [Kilan Core](docs/Kilan-Core.md) — the minimal specification that the prototype implements
-- [Generics](docs/Generics.md) — open questions for choosing a model of generics
+- [Generics](docs/Generics.md) — the model of generics and how it was chosen
 
 ## Build
 

@@ -118,7 +118,9 @@ public final class TypeChecker {
     }
 
     private void run() {
+        types.viewFrom(names);
         names.file().syntax().declarations().forEach(this::declaration);
+        types.viewFrom(null);
     }
 
     // Declarations
