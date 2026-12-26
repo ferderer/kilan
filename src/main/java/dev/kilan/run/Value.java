@@ -35,14 +35,24 @@ abstract sealed class Value {
 
         final Type.Named type;
         final Object[] fields;
+        /** A resource is an object with an identity. Whoever copies it gets access to the same one. */
+        final boolean resource;
 
         Record(Type.Named type, Object[] fields) {
+            this(type, fields, false);
+        }
+
+        Record(Type.Named type, Object[] fields, boolean resource) {
             this.type = type;
             this.fields = fields;
+            this.resource = resource;
         }
 
         @Override
         Value copy() {
+            if (resource) {
+                return this;
+            }
             Arrays.stream(fields).forEach(Value::share);
             return new Record(type, fields.clone());
         }
@@ -147,7 +157,7 @@ abstract sealed class Value {
         }
         return switch (a) {
             case Record x -> {
-                if (!(b instanceof Record y) || x.type.definition() != y.type.definition()) {
+                if (!(b instanceof Record y) || x.resource || x.type.definition() != y.type.definition()) {
                     yield false;
                 }
                 Boolean equal = own.equal(x, y);

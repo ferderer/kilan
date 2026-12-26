@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Runs a checked program directly on its syntax tree.
@@ -85,10 +86,22 @@ public final class Interpreter {
 
         final List<Object> values;
         final Map<Function, List<Instance>> services;
+        /** What must be closed at the end, in the order of creation. */
+        final List<Value.Record> resources;
 
-        Scope(List<Object> values, Map<Function, List<Instance>> services) {
+        Scope(List<Object> values) {
+            this(values, new IdentityHashMap<>(), new ArrayList<>());
+        }
+
+        private Scope(List<Object> values, Map<Function, List<Instance>> services, List<Value.Record> resources) {
             this.values = values;
             this.services = services;
+            this.resources = resources;
+        }
+
+        /** The same scope for a callback, which also sees what its caller supplies. */
+        Scope with(List<Object> values) {
+            return new Scope(values, services, resources);
         }
     }
 
@@ -98,7 +111,7 @@ public final class Interpreter {
     /** What the caller of a callback supplies, and the scope that owns it. */
     record Supplied(List<Object> values, Scope owner) {
 
-        static final Supplied NOTHING = new Supplied(List.of(), new Scope(List.of(), new IdentityHashMap<>()));
+        static final Supplied NOTHING = new Supplied(List.of(), new Scope(List.of()));
     }
 
     private static final String COLLECTIONS = "skl.collections";
@@ -116,6 +129,8 @@ public final class Interpreter {
     private final Map<Function, Map<Environment, Code>> implementations = new IdentityHashMap<>();
     private final Map<ValueDeclaration, Object> constants = new IdentityHashMap<>();
     private final Map<Lambda, Set<String>> captured = new IdentityHashMap<>();
+    /** The innermost scope, to which new resources belong. */
+    private Scope active = new Scope(List.of());
     private int depth = 0;
 
     public Interpreter(TypeChecker.Result program, PrintStream output) {
@@ -128,11 +143,13 @@ public final class Interpreter {
     /** Runs a function without parameters. */
     public void run(FunctionDeclaration main) {
         Function function = types.function(main);
-        Scope application = new Scope(new ArrayList<>(), new IdentityHashMap<>());
+        Scope application = new Scope(new ArrayList<>());
         List<Scope> scopes = List.of(application);
-        List<Object> services = facts.services(function.syntax()).stream().map(s -> supply(s, scopes)).toList();
-        application.values.addAll(services);
-        call(new Code(function, main.body(), EMPTY), null, new Object[0], services, application);
+        inside(application, () -> {
+            List<Object> services = facts.services(function.syntax()).stream().map(s -> supply(s, scopes)).toList();
+            application.values.addAll(services);
+            return call(new Code(function, main.body(), EMPTY), null, new Object[0], services, application);
+        });
     }
 
     // Types
@@ -299,7 +316,7 @@ public final class Interpreter {
         for (int i = 0; i < services.size(); i++) {
             receive(function.syntax().using().get(i), services.get(i), frame);
         }
-        frame.scopes = List.of(own != null ? own : new Scope(services, new IdentityHashMap<>()));
+        frame.scopes = List.of(own != null ? own : new Scope(services));
         if (++depth > DEEPEST) {
             throw new Defect("more than " + DEEPEST + " nested calls");
         }
@@ -336,7 +353,15 @@ public final class Interpreter {
                         yield instance.value();
                     }
                 }
-                Object value = Value.share(call(new Code(s.provider(), body(s.provider()), EMPTY), null, new Object[0], inputs, null));
+                // What the function creates belongs to the scope of the service
+                Scope outer = active;
+                active = scopes.get(s.level());
+                Object value;
+                try {
+                    value = Value.share(call(new Code(s.provider(), body(s.provider()), EMPTY), null, new Object[0], inputs, null));
+                } finally {
+                    active = outer;
+                }
                 instances.add(new Instance(inputs, value));
                 yield value;
             }
@@ -402,24 +427,52 @@ public final class Interpreter {
     private Exit with(With with, Frame frame) {
         List<Scope> outerScopes = frame.scopes;
         Environment outerEnvironment = frame.environment;
-        Scope scope = new Scope(new ArrayList<>(), new IdentityHashMap<>());
+        Scope scope = new Scope(new ArrayList<>());
         frame.scopes = new ArrayList<>(outerScopes);
         frame.scopes.add(scope);
         try {
-            for (WithItem item : with.items()) {
-                switch (item) {
-                    case Provision given -> {
-                        Object value = Value.share(kept(given.value(), frame));
-                        given.name().ifPresent(name -> frame.variables.put(name, new Place.Variable(value, false)));
-                        scope.values.add(value);
+            return inside(scope, () -> {
+                for (WithItem item : with.items()) {
+                    switch (item) {
+                        case Provision given -> {
+                            Object value = Value.share(kept(given.value(), frame));
+                            given.name().ifPresent(name -> frame.variables.put(name, new Place.Variable(value, false)));
+                            scope.values.add(value);
+                        }
+                        case Ast.Parameter required -> receive(required, supply(facts.services(required).getFirst(), frame.scopes), frame);
                     }
-                    case Ast.Parameter required -> receive(required, supply(facts.services(required).getFirst(), frame.scopes), frame);
                 }
-            }
-            return execute(with.body(), frame);
+                return execute(with.body(), frame);
+            });
         } finally {
             frame.scopes = outerScopes;
             frame.environment = outerEnvironment;
+        }
+    }
+
+    /** Runs something in a scope and closes its resources afterwards, the last one first. A defect stops the program without that. */
+    private <T> T inside(Scope scope, Supplier<T> content) {
+        Scope outer = active;
+        active = scope;
+        T result;
+        try {
+            result = content.get();
+        } catch (Raised | Leave e) {
+            active = outer;
+            close(scope);
+            throw e;
+        }
+        active = outer;
+        close(scope);
+        return result;
+    }
+
+    private void close(Scope scope) {
+        Definition trait = types.library("skl", "Resource");
+        Function cleanup = types.functions(trait).get("cleanup");
+        while (!scope.resources.isEmpty()) {
+            Value.Record resource = scope.resources.removeLast();
+            callTrait(trait, cleanup, environment(Map.of(trait.self(), resource.type)), resource, new Object[0]);
         }
     }
 
@@ -439,7 +492,7 @@ public final class Interpreter {
             return scopes;
         }
         List<Scope> result = new ArrayList<>(scopes);
-        result.add(new Scope(supplied.values(), supplied.owner().services));
+        result.add(supplied.owner().with(supplied.values()));
         return result;
     }
 
@@ -848,9 +901,8 @@ public final class Interpreter {
     /** Creates a record or a variant. Fields that are missing have a default value. */
     private Object create(Expression at, Case target, List<FieldValue> given, Frame frame) {
         Named type = (Named) memberFor(exact(at, frame), target.definition());
-        requireNoResource(type);
         if (target.variant() == null) {
-            return new Value.Record(type, fields(type, List.of(), given, frame));
+            return record(type, fields(type, List.of(), given, frame));
         }
         Type underlying = types.underlying(type.definition());
         if (underlying == null) {
@@ -866,12 +918,13 @@ public final class Interpreter {
         return new Value.Variant(type, target.variant(), evaluate(predefined.getFirst(), outside));
     }
 
-    /** Nobody would close it. */
-    private void requireNoResource(Named type) {
-        if (resources.computeIfAbsent(type.definition(), d -> types.impls().stream()
-            .anyMatch(i -> i.trait().definition().isFromLibrary("skl", "Resource") && i.target() instanceof Named n && n.definition() == d))) {
-            throw new Defect("resources such as '" + type.definition().name() + "' cannot run yet");
+    private Value.Record record(Named type, Object[] fields) {
+        boolean resource = resources.computeIfAbsent(type.definition(), types::isResource);
+        Value.Record record = new Value.Record(type, fields, resource);
+        if (resource) {
+            active.resources.add(record);
         }
+        return record;
     }
 
     private final Map<Definition, Boolean> resources = new IdentityHashMap<>();
@@ -988,9 +1041,8 @@ public final class Interpreter {
         Case created = facts.caseOf(call);
         if (created != null) {
             Named type = (Named) memberFor(exact(call, frame), created.definition());
-            requireNoResource(type);
             Object content = kept(call.arguments().getFirst(), frame);
-            return isReference(type) ? new Value.Reference(type, content) : new Value.Record(type, new Object[] {content});
+            return isReference(type) ? new Value.Reference(type, content) : record(type, new Object[] {content});
         }
         Value.Function function = (Value.Function) evaluate(call.target(), frame);
         return function.body.call(arguments(call, frame, false, null), supplied(facts.services(call), frame.scopes));
