@@ -1,0 +1,53 @@
+import skl { Ref, print }
+import skl.collections { Vector }
+
+record Log { lines: Ref<Vector<String>> }
+fn write(self: Log, text: String) { self.lines.add(text) }
+trait Database { fn name(self) -> String }
+record Sql { url: String }
+impl Database for Sql { fn name(self) -> String { return self.url } }
+record Request { user: String }
+record User { name: String }
+trait Repo { fn describe(self) -> String }
+record SqlRepo<D> { db: D, tenant: String }
+impl<D: Database> Repo for SqlRepo<D> { fn describe(self) -> String { return "{self.db.name()}/{self.tenant}" } }
+record MemoryRepo
+impl Repo for MemoryRepo { fn describe(self) -> String { return "memory" } }
+record Tx { id: Int }
+record Writer<R> { tx: Tx, repo: R }
+trait Writes { fn describe(self) -> String }
+impl<R: Repo> Writes for Writer<R> { fn describe(self) -> String { return "tx {self.tx.id} on {self.repo.describe()}" } }
+
+provide fn log() -> Log { return Log(Ref([])) }
+provide fn database() -> Database using (log: Log) { log.write("open database")
+    return Sql("db") }
+provide fn current_user() -> User using (request: Request, log: Log) { log.write("authenticate {request.user}")
+    return User(request.user) }
+provide fn repo() -> Repo using (db: Database, user: User, log: Log) { log.write("repo for {user.name}")
+    return SqlRepo { db: db, tenant: user.name } }
+provide fn writer() -> Writes using (tx: Tx, repo: Repo) { return Writer { tx: tx, repo: repo } }
+
+fn serve() using (repo: Repo) { print(repo.describe()) }
+fn transact() using (repo: Repo) {
+    with (tx = Tx(1), writer: Writes) { print(writer.describe()) }
+    with (Tx(2)) { commit() }
+}
+fn commit() using (writer: Writes) { print(writer.describe()) }
+fn as_admin() using (repo: Repo, db: Database, log: Log) {
+    print("before {repo.describe()}")
+    with (user = User("admin")) { serve() }
+    serve()
+}
+fn main() using (log: Log) {
+    for name in ["ann", "bob"] {
+        with (Request(name)) {
+            serve()
+            serve()
+            transact()
+        }
+    }
+    with (Request("eve")) { as_admin() }
+    with (MemoryRepo) { serve() }
+    for line in snapshot_of(log) { print(line) }
+}
+fn snapshot_of(log: Log) -> Vector<String> { return match log.lines { Ref(lines) => lines } }

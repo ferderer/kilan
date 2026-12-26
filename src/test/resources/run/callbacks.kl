@@ -1,0 +1,25 @@
+import skl { Ref, print, snapshot }
+import skl.collections { Vector }
+record User { name: String }
+record Request { user: String }
+trait Repo { fn describe(self) -> String }
+record UserRepo { user: String }
+impl Repo for UserRepo { fn describe(self) -> String { return "repo of {self.user}" } }
+record Count { n: Ref<Int> }
+provide fn count() -> Count { return Count(Ref(0)) }
+provide fn repo() -> Repo using (user: User, count: Count) { replace_count(count)
+    return UserRepo(user.name) }
+fn replace_count(count: Count) { bump(var count.n) }
+fn bump(var n: Int) { n = n + 1 }
+record Router { handlers: Vector<fn(Request) -> String using (User)> }
+fn handle(self: Router, request: Request) {
+    with (user = User(request.user)) { for handler in self.handlers { print(handler(request)) } }
+}
+fn show(request: Request) -> String using (repo: Repo, user: User) { return "{repo.describe()} {user.name}" }
+fn greet(greeting: String) -> String using (user: User) { return "{greeting} {user.name}" }
+fn main() using (count: Count) {
+    const router = Router([show, request => greet("hi"), request => show(request)])
+    router.handle(Request("ann"))
+    router.handle(Request("bob"))
+    print("built {snapshot(count.n)}")
+}

@@ -1,0 +1,15 @@
+// What the operating system offers. More follows with files and the network.
+pub trait System {
+    fn env(self, name: String) -> Option<String>
+}
+
+record OperatingSystem
+
+impl System for OperatingSystem {
+    fn env(self, name: String) -> Option<String> { return environment_variable(name) }
+}
+
+foreign fn environment_variable(name: String) -> Option<String>
+
+// A program or a test can provide another one.
+default provide fn system() -> System { return OperatingSystem }

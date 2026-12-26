@@ -10,6 +10,10 @@ import dev.kilan.syntax.Position;
 import dev.kilan.types.Coverage.Shape;
 import dev.kilan.types.Facts.Case;
 import dev.kilan.types.Function.Argument;
+import dev.kilan.types.Services.Answer;
+import dev.kilan.types.Services.Entry;
+import dev.kilan.types.Services.Level;
+import dev.kilan.types.Services.Need;
 import dev.kilan.types.Type.Named;
 import dev.kilan.types.Type.Special;
 import dev.kilan.types.Type.Union;
@@ -30,7 +34,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Checks the types of one file. Not checked yet: services in 'using', and what is bound to a scope.
+ * Checks the types of one file. Not checked yet: what is bound to a scope.
  * Whatever depends on them has the type {@link Special#UNKNOWN} and causes no messages.
  */
 public final class TypeChecker {
@@ -54,6 +58,7 @@ public final class TypeChecker {
 
     private final Types types;
     private final Facts facts;
+    private final Services services;
     private final Coverage coverage;
     private final Names names;
     private final Map<Names, TypeChecker> checkers;
@@ -70,12 +75,17 @@ public final class TypeChecker {
     /** The values that a lambda returns, if its result is not known. Null outside of such a lambda. */
     private List<Found> returned;
     private List<Escape> escapes = new ArrayList<>();
+    /** The 'using' of the function and the 'with' blocks around the current place. */
+    private List<Level> levels = new ArrayList<>();
+    /** Whether every service can be built here. */
+    private boolean root = false;
     private int lambda = 0;
     private boolean leavesLoop = false;
 
-    private TypeChecker(Types types, Facts facts, Names names, Map<Names, TypeChecker> checkers, List<Diagnostic> diagnostics) {
+    private TypeChecker(Types types, Facts facts, Services services, Names names, Map<Names, TypeChecker> checkers, List<Diagnostic> diagnostics) {
         this.types = types;
         this.facts = facts;
+        this.services = services;
         this.coverage = new Coverage(types);
         this.names = names;
         this.checkers = checkers;
@@ -86,8 +96,9 @@ public final class TypeChecker {
     public static Result check(List<Names> files, Map<String, List<Diagnostic>> diagnostics) {
         Types types = new Types(files);
         Facts facts = new Facts();
+        Services services = new Services(types, types.functions());
         Map<Names, TypeChecker> checkers = new HashMap<>();
-        files.forEach(f -> checkers.put(f, new TypeChecker(types, facts, f, checkers, new ArrayList<>())));
+        files.forEach(f -> checkers.put(f, new TypeChecker(types, facts, services, f, checkers, new ArrayList<>())));
         for (Names file : files) {
             List<Diagnostic> found = diagnostics.get(file.file().name());
             if (found.isEmpty()) {
@@ -330,6 +341,9 @@ public final class TypeChecker {
             syntax.parameters().forEach(p -> p.type().ifPresent(this::written));
             syntax.using().forEach(p -> p.type().ifPresent(this::service));
             syntax.result().ifPresent(function.visibility().isProvided() ? this::service : this::written);
+            if (function.visibility().isProvided()) {
+                checkProvided(syntax.at(), function.result());
+            }
             syntax.raises().ifPresent(this::raised);
         });
     }
@@ -416,9 +430,12 @@ public final class TypeChecker {
                 declare("self", function.receiver().type(), function.receiver().mutable());
             }
             function.parameters().forEach(p -> declare(p.name(), p.type(), p.mutable()));
-            function.using().forEach(p -> declare(p.name(), types.anonymous(p.type(), p.name()), false));
+            for (int i = 0; i < function.using().size(); i++) {
+                declareService(function.syntax().using().get(i), function.using().get(i).type());
+            }
             result = function.result();
             escapes = new ArrayList<>();
+            enter(function);
             boolean completes = block(body);
             blocks.pop();
             checkEscapes(function.raises(), "'" + function.name() + "'");
@@ -426,6 +443,55 @@ public final class TypeChecker {
                 error(function.syntax().at(), "'" + function.name() + "' can end without 'return'", "every path must return a value of type '" + result + "'");
             }
         });
+    }
+
+    private void declareService(Ast.Parameter syntax, Type type) {
+        Type anonymous = types.anonymous(type, syntax.name());
+        if (anonymous != type) {
+            facts.anonymous.put(syntax, (Type.Parameter) (anonymous instanceof Named n ? n.arguments().getFirst() : anonymous));
+        }
+        declare(syntax.name(), anonymous, false);
+    }
+
+    private void enter(Function function) {
+        Level own = new Level();
+        Services.needs(function).forEach(n -> own.entries.add(new Entry(n.name(), n.type(), n.all())));
+        root = function.name().equals("main") && names.file().directory().isEmpty() && function.receiver() == null;
+        levels = new ArrayList<>();
+        if (root) {
+            // Nobody calls 'main', so the program itself provides what it needs
+            levels.add(new Level());
+            facts.services.put(function.syntax(), supply(function.syntax().at(), "'main'", Services.needs(function), Set.of()));
+            levels.clear();
+        }
+        levels.add(own);
+    }
+
+    /** Finds a value for everything that is needed. The errors of 'provide' functions belong to the place that needs the service. */
+    private List<Service> supply(Position at, String who, List<Need> needs, Set<String> stated) {
+        List<Service> result = new ArrayList<>();
+        for (Need need : needs) {
+            if (need.name() != null && stated.contains(need.name())) {
+                result.add(null);
+                continue;
+            }
+            Answer answer = services.find(new Need(need.name(), types.complete(need.type()), need.all()), levels, root);
+            if (answer.problem() != null) {
+                error(at, who + " needs " + answer.problem(), answer.hint());
+            } else {
+                answer.plan().providers().distinct().forEach(p -> escape(at, "'" + p.name() + "'", p.raises()));
+            }
+            result.add(answer.plan());
+        }
+        return result;
+    }
+
+    private void checkProvided(Position at, Type type) {
+        Type provided = types.resolve(type);
+        boolean collection = provided instanceof Named n && n.isRecord() && types.elementOf(n, at) != null;
+        if (provided instanceof Type.Basic || provided instanceof Type.Function || collection) {
+            error(at, "a value of type '" + types.complete(provided) + "' cannot be provided", "its type does not say what it means; put it into a record");
+        }
     }
 
     /** Reports the errors that nobody has declared. */
@@ -545,16 +611,26 @@ public final class TypeChecker {
             }
             case With s -> {
                 blocks.push(new HashMap<>());
+                Level level = new Level();
+                levels.add(level);
                 for (WithItem item : s.items()) {
                     switch (item) {
                         case Provision given -> {
                             Type type = value(given.value(), null);
                             given.name().ifPresent(name -> declare(name, type, false));
+                            checkProvided(given.at(), type);
+                            level.entries.add(new Entry(given.name().orElse(null), types.complete(type), false));
                         }
-                        case Ast.Parameter required -> declare(required.name(), types.anonymous(service(required.type().orElseThrow()), required.name()), false);
+                        case Ast.Parameter required -> {
+                            Type type = service(required.type().orElseThrow());
+                            facts.services.put(required, supply(required.at(), "this block",
+                                List.of(new Need(required.name(), type, required.type().get() instanceof AllType)), Set.of()));
+                            declareService(required, type);
+                        }
                     }
                 }
                 boolean completes = block(s.body());
+                levels.removeLast();
                 blocks.pop();
                 return completes;
             }
@@ -739,7 +815,7 @@ public final class TypeChecker {
             }
             case RecordLiteral e -> recordLiteral(e, expected);
             case ListLiteral e -> listLiteral(e, expected);
-            case Name e -> name(e);
+            case Name e -> name(e, expected);
             case TypeName e -> {
                 Case found = caseOf(e.name(), null);
                 if (found == null) {
@@ -806,7 +882,7 @@ public final class TypeChecker {
         return null;
     }
 
-    private Type name(Name name) {
+    private Type name(Name name, Type expected) {
         Local local = find(name.name());
         if (local != null) {
             return local.type();
@@ -826,10 +902,24 @@ public final class TypeChecker {
             }
             Map<Type.Parameter, Type> substitution = instantiate(function, name.at());
             facts.targets.put(name, new Facts.Target(function, substitution));
+            // What it needs comes from here, except for what its caller supplies
+            List<Type> supplied = expected instanceof Type.Function f ? f.using() : List.of();
+            if (!function.using().isEmpty()) {
+                levels.add(callerOf(supplied));
+                facts.services.put(name, supply(name.at(), "'" + name.name() + "'", Services.needs(function), Set.of()));
+                levels.removeLast();
+            }
             return types.substitute(new Type.Function(function.parameters().stream().map(Argument::type).toList(),
-                function.using().stream().map(Argument::type).toList(), function.result(), function.raises()), substitution);
+                supplied, function.result(), function.raises()), substitution);
         }
         return Special.UNKNOWN;
+    }
+
+    /** The values that the caller of a callback supplies. */
+    private static Level callerOf(List<Type> using) {
+        Level level = new Level();
+        using.forEach(t -> level.entries.add(new Entry(null, t, false)));
+        return level;
     }
 
     private Map<Type.Parameter, Type> instantiate(Function function, Position at) {
@@ -1342,6 +1432,10 @@ public final class TypeChecker {
                 error(provision.at(), "'" + function.name() + "' has no '" + provision.name().orElseThrow() + "' in 'using'", "");
             }
         }
+        if (!function.using().isEmpty()) {
+            List<Need> needs = Services.needs(function).stream().map(n -> new Need(n.name(), types.substitute(n.type(), substitution), n.all())).toList();
+            facts.services.put(call, supply(call.at(), "'" + function.name() + "'", needs, call.using().stream().map(p -> p.name().orElseThrow()).collect(Collectors.toSet())));
+        }
         escape(call.at(), "'" + function.name() + "'", types.substitute(function.raises(), substitution));
         return result;
     }
@@ -1384,6 +1478,9 @@ public final class TypeChecker {
             }
             require(argument, function.parameters().get(i));
         }
+        if (!function.using().isEmpty()) {
+            facts.services.put(call, supply(call.at(), "this call", function.using().stream().map(t -> new Need(null, t, false)).toList(), Set.of()));
+        }
         escape(call.at(), "this call", function.raises());
         return function.result();
     }
@@ -1407,6 +1504,9 @@ public final class TypeChecker {
         List<Escape> outerEscapes = escapes;
         escapes = new ArrayList<>();
         this.lambda++;
+        if (!function.using().isEmpty()) {
+            levels.add(callerOf(function.using()));
+        }
         blocks.push(new HashMap<>());
         for (int i = 0; i < lambda.parameters().size(); i++) {
             declare(lambda.parameters().get(i), function.parameters().get(i), false);
@@ -1439,6 +1539,9 @@ public final class TypeChecker {
         }
         blocks.pop();
         this.lambda--;
+        if (!function.using().isEmpty()) {
+            levels.removeLast();
+        }
         checkEscapes(function.raises(), "this callback");
         escapes = outerEscapes;
         result = outerResult;

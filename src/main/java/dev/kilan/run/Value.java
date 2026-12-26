@@ -119,7 +119,7 @@ abstract sealed class Value {
 
         interface Body {
 
-            Object call(Object[] arguments);
+            Object call(Object[] arguments, Interpreter.Supplied supplied);
         }
 
         final Body body;

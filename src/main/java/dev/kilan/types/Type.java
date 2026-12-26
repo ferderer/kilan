@@ -86,7 +86,8 @@ public sealed interface Type {
         @Override
         public String toString() {
             return "fn" + parameters.stream().map(Object::toString).collect(Collectors.joining(", ", "(", ")"))
-                + (result == Special.NOTHING ? "" : " -> " + result) + (raises.equals(NONE) ? "" : " raises " + raises);
+                + (result == Special.NOTHING ? "" : " -> " + result)
+                + (using.isEmpty() ? "" : using.stream().map(Object::toString).collect(Collectors.joining(", ", " using (", ")"))) + (raises.equals(NONE) ? "" : " raises " + raises);
         }
     }
 

@@ -2,7 +2,7 @@
 
 A general-purpose programming language for human and AI-assisted software engineering. Nothing left to remove.
 
-**Status:** design and first prototype. Parser, name resolution, most of the type checker and an interpreter work. Services in `using` and the scope of resources are neither checked nor run yet, and the compiler does not create `TypeInfo` and its relatives.
+**Status:** design and first prototype. Parser, name resolution, most of the type checker and an interpreter work. The scope of resources is neither checked nor run yet, and the compiler does not create `TypeInfo` and its relatives.
 
 - [Kilan Core](docs/Kilan-Core.md) — the minimal specification that the prototype implements
 - [Generics](docs/Generics.md) — open questions for choosing a model of generics
@@ -14,7 +14,7 @@ Requires JDK 21 or later and Maven.
 ```sh
 mvn verify
 java -jar target/kilan.jar check example
-java -jar target/kilan.jar run src/test/resources/run/values.kl
+java -jar target/kilan.jar run example
 ```
 
 `check` takes the root directory of a program or a single file. It reports syntax errors, names that are unknown, not visible, ambiguous or used in the wrong place, and wrong types, one per line, and exits with 1 if there are any. The types of a file are checked once it has no other errors.
@@ -29,7 +29,7 @@ java -jar target/kilan.jar run src/test/resources/run/values.kl
 | `syntax`: `Parser` | Recursive descent, binding strengths for operators, recovery after errors |
 | `syntax`: `Ast` | Syntax tree |
 | `names`: `Program`, `Module`, `Package`, `ModuleSettings`, `Resolver` | Modules, `module.toml`, visibility and the meaning of names |
-| `types`: `Types`, `TypeChecker`, `Coverage` | Which type fits where, the types of all expressions, cases that a `match` leaves out |
+| `types`: `Types`, `TypeChecker`, `Coverage`, `Services` | Which type fits where, the types of all expressions, cases that a `match` leaves out, where services come from |
 | `run`: `Interpreter`, `Value`, `Place` | Runs the syntax tree; copies a value only when somebody changes it while others still hold it |
 | `skl` (resources) | Standard Kilan Library, written in Kilan |
 

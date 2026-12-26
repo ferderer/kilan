@@ -1,4 +1,5 @@
-import common { Database, DatabaseFailure, System }
+import common { Database, DatabaseFailure }
+import skl { System }
 
 record SqlDatabase { url: String }
 

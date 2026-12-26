@@ -1,0 +1,42 @@
+import skl { print }
+import skl.collections { Vector }
+record Route { path: String, handle: fn(String) -> String }
+record Config { prefix: String }
+trait Router { fn dispatch(self, path: String) -> String }
+record Trie { routes: Vector<Route> }
+impl Router for Trie { fn dispatch(self, path: String) -> String {
+    for route in self.routes { if route.path == path { return (route.handle)(path) } }
+    return "404 {path}" } }
+record Logging<R> { inner: R }
+impl<R: Router> Router for Logging<R> { fn dispatch(self, path: String) -> String { return "log({self.inner.dispatch(path)})" } }
+
+default provide fn config() -> Config { return Config("") }
+default provide fn trie_router() -> Router using (routes: all Route) { return Trie(routes) }
+provide fn logging_router() -> Router using (router: Router) { return Logging(router) }
+provide fn policies() -> Route using (config: Config) { return Route { path: "/policies", handle: p => "{config.prefix}policies" } }
+provide fn health() -> Route { return Route { path: "/health", handle: p => "ok" } }
+
+trait Check { fn result(self) -> String }
+record Disk
+record Memory { free: Int }
+impl Check for Disk { fn result(self) -> String { return "disk" } }
+impl Check for Memory { fn result(self) -> String { return "memory {self.free}" } }
+provide fn disk() -> Check { return Disk }
+provide fn memory() -> Check { return Memory(7) }
+
+fn ask(path: String) using (router: Router) { print(router.dispatch(path)) }
+fn list() using (routes: all Route) { print("{routes.size()} routes")
+    with (health = Route { path: "/h", handle: p => "" }, now: all Route) { for r in now { print("replaced {r.path}") } }
+    with (Route { path: "/fake", handle: p => "" }, fake: all Route) { print("only {fake.size()} {fake[0].path}") }
+}
+fn check() using (checks: all Check) { for c in checks { print(c.result()) } }
+fn main() {
+    ask("/health")
+    ask("/policies")
+    ask("/x")
+    list()
+    check()
+    with (Config("v2 ")) { ask("/policies") }
+    with (Route { path: "/fake", handle: p => "fake" }) { ask("/fake")
+        ask("/health") }
+}

@@ -1,0 +1,20 @@
+db/ann
+db/ann
+tx 1 on db/ann
+tx 2 on db/ann
+db/bob
+db/bob
+tx 1 on db/bob
+tx 2 on db/bob
+before db/eve
+db/admin
+db/eve
+memory
+open database
+authenticate ann
+repo for ann
+authenticate bob
+repo for bob
+authenticate eve
+repo for eve
+repo for admin
