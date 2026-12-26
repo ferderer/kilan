@@ -156,6 +156,53 @@ class TypeCheckerTest {
         assertEquals(message, inFunction(statements));
     }
 
+    private static final String ERRORS = """
+        import skl { Option, Result, capture, print }
+        import skl.collections { Vector }
+        enum IoError { Gone, Locked }
+        enum ParseError { Bad }
+        trait WebError { fn status(self) -> Int }
+        impl WebError for IoError { fn status(self) -> Int { return 500 } }
+        fn read(path: String) -> String raises IoError { raise Gone }
+        fn parse(text: String) -> Int raises ParseError { raise Bad }
+        fn retry<T, E>(attempts: Int, action: fn() -> T raises E) -> T raises E { return action() }
+        fn both<T, E>(a: fn() -> T raises E, b: fn() -> T raises E) -> T raises E { a()
+            return b() }
+        fn load<T, E>(action: fn() -> T raises IoError | E) -> T raises ParseError | E { return action() catch { e: IoError => raise Bad } }
+        fn handle<E: WebError>(handler: fn() -> Int raises E) -> Int { return handler() catch e => e.status() }
+        record Route { run: fn() -> Int }
+        """;
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "fn f() -> String { return read(\"a\") }~ 'read' raises 'IoError', which 'f' does not declare (handle it with 'catch', or declare 'raises IoError')",
+        "fn f() -> Int raises ParseError|IoError { return parse(read(\"a\")) }~ ``",
+        "fn f() -> Int { return retry(3, () => 1) }~ ``",
+        "fn f() -> String { return retry(3, () => read(\"a\")) }~ 'retry' raises 'IoError', which 'f' does not declare (handle it with 'catch', or declare 'raises IoError')",
+        "fn f() -> Int { return both(() => parse(\"a\"), () => parse(read(\"b\"))) }~ 'both' raises 'ParseError' and 'IoError', which 'f' does not declare (handle it with 'catch', or declare 'raises ParseError | IoError')",
+        "fn f() -> Int { return load(() => parse(read(\"a\"))) }~ 'load' raises 'ParseError', which 'f' does not declare (handle it with 'catch', or declare 'raises ParseError')",
+        "fn f(v: Vector<String>) -> Vector<Int> raises ParseError { return v.iterator().map(s => read(s)).map(s => parse(s)).collect() }~ 'collect' raises 'IoError', which 'f' does not declare (handle it with 'catch', or declare 'raises IoError')",
+        "fn f(v: Vector<String>) { for s in v.iterator().map(read) { print(s) } }~ this loop raises 'IoError', which 'f' does not declare (handle it with 'catch', or declare 'raises IoError')",
+        "fn f() -> String { return read(\"a\") catch _ => \"\" }~ ``",
+        "fn f() -> String { return read(\"a\") catch { Gone => \"\" } }~ 'read' raises 'IoError', which 'f' does not declare ('catch' has no arm for 'Locked'; add one, or declare 'raises IoError')",
+        "fn f() -> Int { return parse(read(\"a\")) catch { e: IoError => 1 } }~ 'parse' raises 'ParseError', which 'f' does not declare ('catch' has no arm for 'Bad'; add one, or declare 'raises ParseError')",
+        "fn f() -> Int { return 1 catch _ => 2 }~ nothing here can fail (omit 'catch')",
+        "fn f() -> Result<String, IoError|ParseError> { return capture(() => read(\"a\")) }~ ``",
+        "fn f() -> Result<String, ParseError> { return capture(() => read(\"a\")) }~ expected 'Result<String, ParseError>', found 'Result<String, IoError>'",
+        "fn f() -> Int { return handle(() => 1) }~ ``",
+        "fn f() -> Int { return handle(() => parse(\"a\")) }~ 'ParseError' does not implement 'WebError' ('handle' requires it)",
+        "fn f() -> Route { return Route(() => parse(\"a\")) }~ 'parse' raises 'ParseError', which this callback does not declare (handle it with 'catch', or declare 'raises ParseError')",
+        "fn g<E>(a: fn() raises E) { a() }~ this call raises 'E', which 'g' does not declare (handle it with 'catch', or declare 'raises E')",
+        "fn g<E, F>(a: fn() raises E|F) { }~ a callback can have only one type parameter after 'raises' (it stands for all errors that are not named)",
+        "trait A { fn a(self) } | record R | impl A for R { fn a(self) raises IoError { raise Gone } }~ 'a' raises more than 'A' declares (expected 'fn a(self)')",
+        "trait A { fn a(self) raises IoError } | record R | impl A for R { fn a(self) { } }~ ``",
+        "fn g(a: fn() -> Int raises ParseError) -> fn() -> Int { return a }~ expected 'fn() -> Int', found 'fn() -> Int raises ParseError'"
+    })
+    void checksErrors(String source, String message) {
+        assertEquals(message, Program.check(Map.of("a.kl", ERRORS + source.replace(" | ", "\n"))).stream()
+            .map(p -> p.diagnostic().message() + (p.diagnostic().hint().isEmpty() ? "" : " (" + p.diagnostic().hint() + ")")).collect(Collectors.joining("; ")));
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "fn f(a: Bool) -> Int { if a { return 1 } }~ 1:1: 'f' can end without 'return' (every path must return a value of type 'Int')",

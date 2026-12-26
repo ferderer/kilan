@@ -58,6 +58,9 @@ final class Types {
     record Impl(Names names, ImplDeclaration syntax, List<Parameter> parameters, Named trait, Type target, Map<String, Type> scope,
         Map<String, Type> associated) {}
 
+    /** What a variable was bound to before. */
+    private record Step(Variable variable, Type before) {}
+
     /** A function found after a dot. The substitution contains the type arguments known so far. */
     record Method(Function function, Map<Parameter, Type> substitution) {}
 
@@ -72,7 +75,9 @@ final class Types {
     private final Map<Definition, Type> aliases = new HashMap<>();
     private final Set<Definition> expanding = new HashSet<>();
     private final List<Impl> impls = new ArrayList<>();
-    private final List<Variable> bound = new ArrayList<>();
+    private final List<Step> bound = new ArrayList<>();
+    /** Sets of errors that further arguments of the same call can still extend. */
+    private final Set<Variable> growing = new HashSet<>();
     private int depth = 0;
 
     Types(List<Names> files) {
@@ -435,7 +440,8 @@ final class Types {
     /** Takes back everything found since the mark. */
     void undo(int mark) {
         while (bound.size() > mark) {
-            bound.removeLast().bound = null;
+            Step step = bound.removeLast();
+            step.variable().bound = step.before();
         }
     }
 
@@ -446,8 +452,8 @@ final class Types {
         if (contains(type, variable)) {
             return false;
         }
+        bound.add(new Step(variable, variable.bound));
         variable.bound = type;
-        bound.add(variable);
         return true;
     }
 
@@ -469,6 +475,9 @@ final class Types {
         }
         if (type instanceof Associated associated) {
             return associated(associated);
+        }
+        if (type instanceof Union union && union.members().stream().anyMatch(m -> m instanceof Variable v && v.bound != null)) {
+            return union(List.copyOf(union.members()), union.label());
         }
         return type;
     }
@@ -545,7 +554,8 @@ final class Types {
             case Named x -> b instanceof Named y && x.definition() == y.definition() && allSame(x.arguments(), y.arguments());
             case Union x -> b instanceof Union y && x.members().size() == y.members().size()
                 && x.members().stream().allMatch(m -> y.members().stream().anyMatch(n -> unify(m, n)));
-            case Type.Function x -> b instanceof Type.Function y && allSame(x.parameters(), y.parameters()) && unify(x.result(), y.result());
+            case Type.Function x -> b instanceof Type.Function y && allSame(x.parameters(), y.parameters()) && unify(x.result(), y.result())
+                && unify(x.raises(), y.raises());
             case Associated x -> b instanceof Associated y && x.name().equals(y.name()) && unify(x.owner(), y.owner());
             default -> a.equals(b);
         };
@@ -612,7 +622,7 @@ final class Types {
                     return false;
                 }
             }
-            return fits(f.result(), t.result());
+            return fits(f.result(), t.result()) && errorsFit(f.raises(), t.raises());
         }
         return same(from, to);
     }
@@ -621,6 +631,53 @@ final class Types {
     private static boolean isWrapper(Type from, Type to) {
         return from instanceof Named f && to instanceof Named t && f.definition() == t.definition()
             && List.of("Some", "Ok", "Err").stream().anyMatch(n -> f.definition().isFromLibrary("skl", n));
+    }
+
+    // Errors
+
+    /** Lets a call collect the errors of several arguments in one type parameter. */
+    void grow(Set<Variable> variables) {
+        growing.addAll(variables);
+    }
+
+    void stopGrowing(Set<Variable> variables) {
+        growing.removeAll(variables);
+    }
+
+    /** The single errors of a set. Contains variables that are not known yet. */
+    List<Type> errors(Type raised) {
+        Type type = resolve(raised);
+        return type instanceof Union union ? union.members().stream().flatMap(m -> resolve(m) == m ? java.util.stream.Stream.of(m) : errors(m).stream()).toList() : List.of(type);
+    }
+
+    /** Whether all errors of the first set can be raised where the second is declared. What is left over goes into the type parameter of the second. */
+    boolean errorsFit(Type from, Type to) {
+        Set<Variable> open = new LinkedHashSet<>();
+        findOpen(to, open);
+        List<Type> declared = errors(to);
+        List<Type> left = errors(from).stream().filter(e -> !(e instanceof Variable) && !declared.contains(e)).distinct().toList();
+        if (left.contains(Special.UNKNOWN) || declared.contains(Special.UNKNOWN)) {
+            return true;
+        }
+        if (open.isEmpty()) {
+            return left.isEmpty();
+        }
+        Variable variable = open.iterator().next();
+        List<Type> all = new ArrayList<>(variable.bound == null ? List.of() : errors(variable.bound));
+        all.addAll(left);
+        return bind(variable, union(all, null));
+    }
+
+    private void findOpen(Type type, Set<Variable> open) {
+        if (type instanceof Variable variable) {
+            if (variable.bound == null || growing.contains(variable)) {
+                open.add(variable);
+            } else {
+                findOpen(variable.bound, open);
+            }
+        } else if (type instanceof Union union) {
+            union.members().forEach(m -> findOpen(m, open));
+        }
     }
 
     // Traits
@@ -646,7 +703,9 @@ final class Types {
             }
             int mark = mark();
             Map<Parameter, Type> substitution = variables(impl.parameters(), impl.syntax().at());
-            if (unify(substitute(impl.target(), substitution), type) && unify(substitute(impl.trait(), substitution), trait)
+            // The bounds come first, because they can determine errors such as 'E | F' in the trait
+            if (unify(substitute(impl.target(), substitution), type) && missingBound(impl.parameters(), substitution) == null
+                && unify(substitute(impl.trait(), substitution), trait)
                 && missingBound(impl.parameters(), substitution) == null) {
                 return true;
             }
@@ -848,14 +907,14 @@ final class Types {
         return new Method(function, substitution);
     }
 
-    /** What a 'for' loop over the type yields, or null. */
-    Type itemOf(Type type, Position at) {
+    /** What a 'for' loop over the type yields and the errors that it can raise, or null. */
+    List<Type> itemOf(Type type, Position at) {
         for (String trait : List.of("Iterable", "InputIterator")) {
             Definition definition = library("skl.iteration", trait);
             Map<Parameter, Type> substitution = variables(definition.parameters, at);
             Named wanted = new Named(definition, List.copyOf(substitution.values()));
             if (fits(type, wanted)) {
-                return resolve(wanted.arguments().getFirst());
+                return List.of(resolve(wanted.arguments().getFirst()), wanted.arguments().getLast());
             }
         }
         return null;

@@ -709,7 +709,8 @@ There is no `catch` for blocks. To handle the errors of several statements toget
 ### 10.3 Rules
 
 - `catch` uses the patterns of §4.4. The type of a name without a type is the union of the errors that are left.
-- **Candidate:** errors without a matching arm propagate.
+- Errors without a matching arm propagate. A set names whole enums: if an arm is missing for one variant, the function declares the enum.
+- A `catch` where nothing can fail is a compile error.
 - Defects are not errors and cannot be caught.
 - The SKL function `capture` turns the outcome into a value of type `Result<T, E>`. It is written in Kilan and needs no support by the language:
 
@@ -1271,6 +1272,8 @@ Rules the grammar does not express:
 | C-66 | Trait as the type of a parameter or a field | Compile error showing the type parameter |
 | C-67 | `maximum` with two values of type <code>Int &#124; String</code> | Compile error naming `Comparable` |
 | C-68 | `Option<Circle>` where `Option<Shape>` is expected, and the same with `Vector` | Accepted; compile error with `Vector` |
+| C-69 | `catch` with an arm for one of two variants, in a function without `raises` | Compile error naming the other variant |
+| C-70 | `catch` after an expression that cannot fail | Compile error |
 
 ## 15. Open points
 

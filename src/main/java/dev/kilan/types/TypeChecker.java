@@ -29,7 +29,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Checks the types of one file. Not checked yet: which errors can leave a function, services in 'using', and what is bound to a scope.
+ * Checks the types of one file. Not checked yet: services in 'using', and what is bound to a scope.
  * Whatever depends on them has the type {@link Special#UNKNOWN} and causes no messages.
  */
 public final class TypeChecker {
@@ -40,6 +40,14 @@ public final class TypeChecker {
     /** A type and the place where it comes from. */
     private record Found(Position at, Type type) {}
 
+    /**
+     * Errors that leave a call or a 'raise'.
+     *
+     * @param cause what raises them, for messages
+     * @param uncaught what a 'catch' around it has left out, or an empty text
+     */
+    private record Escape(Position at, String cause, Type errors, String uncaught) {}
+
     private final Types types;
     private final Coverage coverage;
     private final Names names;
@@ -49,13 +57,14 @@ public final class TypeChecker {
     private final Map<ValueDeclaration, Type> constants = new IdentityHashMap<>();
     private final Deque<Map<String, Local>> blocks = new ArrayDeque<>();
     private final List<Type.Variable> open = new ArrayList<>();
-    /** Those among them that name errors, which are not checked yet. */
+    /** Those among them that name errors. If nothing determines them, there are none. */
     private final Set<Type.Variable> errors = new HashSet<>();
     private Map<String, Type> scope = Map.of();
     /** What 'return' has to deliver. */
     private Type result = Special.NOTHING;
     /** The values that a lambda returns, if its result is not known. Null outside of such a lambda. */
     private List<Found> returned;
+    private List<Escape> escapes = new ArrayList<>();
     private int lambda = 0;
     private boolean leavesLoop = false;
 
@@ -287,6 +296,9 @@ public final class TypeChecker {
         if (!same) {
             error(function.syntax().at(), "'" + function.name() + "' differs from its declaration in '" + impl.trait().definition().name() + "'",
                 "expected '" + describe(declared, substitution) + "'");
+        } else if (!types.errorsFit(function.raises(), types.substitute(declared.raises(), substitution))) {
+            error(function.syntax().at(), "'" + function.name() + "' raises more than '" + impl.trait().definition().name() + "' declares",
+                "expected '" + describe(declared, substitution) + "'");
         }
     }
 
@@ -298,7 +310,8 @@ public final class TypeChecker {
         function.parameters().forEach(p -> parameters.add((p.mutable() ? "var " : "") + p.name() + ": " + types.complete(types.substitute(p.type(), substitution))));
         Type result = types.complete(types.substitute(function.result(), substitution));
         return "fn " + function.name() + "(" + String.join(", ", parameters) + ")"
-            + (result == Special.NOTHING ? "" : " -> " + (function.syntax().returnsPlace() ? "var " : "") + result);
+            + (result == Special.NOTHING ? "" : " -> " + (function.syntax().returnsPlace() ? "var " : "") + result)
+            + (function.raises().equals(Type.NONE) ? "" : " raises " + types.complete(types.substitute(function.raises(), substitution)));
     }
 
     private void signature(Function function) {
@@ -354,6 +367,12 @@ public final class TypeChecker {
             case FunctionType t -> {
                 t.parameters().forEach(this::checkMembers);
                 t.result().ifPresent(this::checkMembers);
+                t.raises().ifPresent(r -> {
+                    raised(r);
+                    if (types.errors(types.convert(r, names, scope, Types.Reporter.SILENT)).stream().filter(e -> e instanceof Type.Parameter).count() > 1) {
+                        error(r.at(), "a callback can have only one type parameter after 'raises'", "it stands for all errors that are not named");
+                    }
+                });
             }
         }
     }
@@ -370,13 +389,15 @@ public final class TypeChecker {
         checkError(syntax.at(), types.convert(syntax, names, scope, this::error));
     }
 
-    private void checkError(Position at, Type type) {
+    private boolean checkError(Position at, Type type) {
         for (Type member : type instanceof Union u ? u.members() : List.of(type)) {
             Type error = types.resolve(member);
             if (!(error instanceof Special || error instanceof Type.Parameter || error instanceof Type.Variable || error instanceof Named n && n.isEnum())) {
                 error(at, "'" + types.complete(error) + "' is not an enum", "errors are values of enums");
+                return false;
             }
         }
+        return true;
     }
 
     private void body(Function function, Block body) {
@@ -388,19 +409,41 @@ public final class TypeChecker {
             function.parameters().forEach(p -> declare(p.name(), p.type(), p.mutable()));
             function.using().forEach(p -> declare(p.name(), types.anonymous(p.type(), p.name()), false));
             result = function.result();
+            escapes = new ArrayList<>();
             boolean completes = block(body);
             blocks.pop();
+            checkEscapes(function.raises(), "'" + function.name() + "'");
             if (completes && result != Special.NOTHING) {
                 error(function.syntax().at(), "'" + function.name() + "' can end without 'return'", "every path must return a value of type '" + result + "'");
             }
         });
     }
 
+    /** Reports the errors that nobody has declared. */
+    private void checkEscapes(Type declared, String where) {
+        for (Escape escape : escapes) {
+            if (!types.errorsFit(escape.errors(), declared)) {
+                List<Type> known = types.errors(declared);
+                List<String> left = types.errors(escape.errors()).stream().filter(e -> !(e instanceof Type.Variable) && !known.contains(e)).map(Type::toString).toList();
+                error(escape.at(), escape.cause() + " raises " + list(left) + ", which " + where + " does not declare",
+                    (escape.uncaught().isEmpty() ? "handle it with 'catch'" : "'catch' has no arm for " + escape.uncaught() + "; add one") + ", or declare 'raises "
+                        + String.join(" | ", left) + "'");
+            }
+        }
+    }
+
+    private void escape(Position at, String cause, Type errors) {
+        escapes.add(new Escape(at, cause, errors, ""));
+    }
+
     /** All type arguments must be known at the end of a function. */
     private void finish() {
         for (Type.Variable variable : open) {
             if (types.resolve(variable) instanceof Type.Variable) {
-                if (!errors.contains(variable)) {
+                if (errors.contains(variable)) {
+                    variable.bound = Type.NONE;
+                    continue;
+                } else {
                     error(variable.at, "the type '" + variable.name + "' cannot be found", "state it, for example with a type for the variable");
                 }
                 variable.bound = Special.UNKNOWN;
@@ -478,11 +521,13 @@ public final class TypeChecker {
             }
             case For s -> {
                 Type items = throughRef(value(s.items(), null));
-                Type item = items == Special.UNKNOWN ? items : types.itemOf(items, s.at());
-                if (item == null) {
+                List<Type> found = items == Special.UNKNOWN ? List.of(items, items) : types.itemOf(items, s.at());
+                if (found == null) {
                     error(s.items().at(), "'for' cannot go through '" + types.complete(items) + "'", "it needs an 'Iterable' or an 'InputIterator'");
-                    item = Special.UNKNOWN;
+                    found = List.of(Special.UNKNOWN, Special.UNKNOWN);
                 }
+                Type item = found.getFirst();
+                escape(s.items().at(), "this loop", found.getLast());
                 blocks.push(new HashMap<>());
                 declare(s.name(), item, false);
                 loop(s.body());
@@ -509,7 +554,10 @@ public final class TypeChecker {
                 return false;
             }
             case Raise s -> {
-                checkError(s.error().at(), types.resolve(value(s.error(), null)));
+                Type raised = types.resolve(value(s.error(), null));
+                if (checkError(s.error().at(), raised)) {
+                    escape(s.at(), "this statement", raised);
+                }
                 return false;
             }
             case Break s -> {
@@ -780,31 +828,16 @@ public final class TypeChecker {
         return substitution;
     }
 
-    /** Remembers the variables that must be found. Those that only name errors are not checked yet. */
+    /** Remembers the variables that must be found. */
     private void watch(Map<Type.Parameter, Type> substitution, Function function) {
         for (Type.Parameter parameter : function.typeParameters()) {
             if (substitution.get(parameter) instanceof Type.Variable variable) {
-                if (onlyNamesErrors(parameter, function)) {
-                    variable.bound = Special.UNKNOWN;
-                } else {
-                    open.add(variable);
-                    if (namesErrors(parameter, function)) {
-                        errors.add(variable);
-                    }
+                open.add(variable);
+                if (namesErrors(parameter, function)) {
+                    errors.add(variable);
                 }
             }
         }
-    }
-
-    private boolean onlyNamesErrors(Type.Parameter parameter, Function function) {
-        Set<Type> used = new HashSet<>();
-        function.parameters().forEach(p -> collect(p.type(), used));
-        if (function.receiver() != null) {
-            collect(function.receiver().type(), used);
-        }
-        collect(function.result(), used);
-        function.typeParameters().forEach(p -> p.bounds.forEach(b -> collect(b, used)));
-        return !used.contains(parameter);
     }
 
     /** Whether the parameter stands after a 'raises', of the function or of a callback. */
@@ -823,6 +856,7 @@ public final class TypeChecker {
             case Type.Function t -> {
                 t.parameters().forEach(p -> collect(p, used));
                 collect(t.result(), used);
+                collect(t.raises(), used);
             }
             case Type.Associated t -> collect(t.owner(), used);
             default -> { }
@@ -1240,6 +1274,21 @@ public final class TypeChecker {
         if (expected != null && result != Special.NOTHING) {
             types.fits(result, expected);       // finds type arguments; the caller compares
         }
+        // What is expected must not hide which errors the arguments raise
+        Map<Type.Variable, Type> wanted = new HashMap<>();
+        for (Type argument : substitution.values()) {
+            if (argument instanceof Type.Variable v && errors.contains(v) && v.bound != null) {
+                wanted.put(v, v.bound);
+                v.bound = null;
+            }
+        }
+        Set<Type.Variable> growing = new HashSet<>();
+        substitution.values().forEach(t -> {
+            if (t instanceof Type.Variable v && errors.contains(v)) {
+                growing.add(v);
+            }
+        });
+        types.grow(growing);
         // Lambdas come last, because the other arguments tell the types of their parameters
         for (boolean lambdas : new boolean[] {false, true}) {
             for (int i = 0; i < parameters.size(); i++) {
@@ -1258,6 +1307,12 @@ public final class TypeChecker {
                 }
             }
         }
+        types.stopGrowing(growing);
+        wanted.forEach((variable, type) -> {
+            if (variable.bound == null || types.errorsFit(variable.bound, type)) {
+                variable.bound = type;
+            }
+        });
         List<Type> missing = types.missingBound(function.typeParameters(), substitution);
         if (missing != null) {
             Type bound = types.complete(missing.get(1));
@@ -1275,6 +1330,7 @@ public final class TypeChecker {
                 error(provision.at(), "'" + function.name() + "' has no '" + provision.name().orElseThrow() + "' in 'using'", "");
             }
         }
+        escape(call.at(), "'" + function.name() + "'", types.substitute(function.raises(), substitution));
         return result;
     }
 
@@ -1316,6 +1372,7 @@ public final class TypeChecker {
             }
             require(argument, function.parameters().get(i));
         }
+        escape(call.at(), "this call", function.raises());
         return function.result();
     }
 
@@ -1335,6 +1392,8 @@ public final class TypeChecker {
         Type outerResult = result;
         List<Found> outerReturned = returned;
         boolean outerLoop = leavesLoop;
+        List<Escape> outerEscapes = escapes;
+        escapes = new ArrayList<>();
         this.lambda++;
         blocks.push(new HashMap<>());
         for (int i = 0; i < lambda.parameters().size(); i++) {
@@ -1368,6 +1427,8 @@ public final class TypeChecker {
         }
         blocks.pop();
         this.lambda--;
+        checkEscapes(function.raises(), "this callback");
+        escapes = outerEscapes;
         result = outerResult;
         returned = outerReturned;
         leavesLoop = outerLoop;
@@ -1584,15 +1645,25 @@ public final class TypeChecker {
             before.isEmpty() ? u.label() : null) : subject;
     }
 
-    /** The errors are not checked yet, so their types are unknown. */
+    /** Errors without a matching arm go on to the caller. */
     private Type caught(Catch expression, Type expected) {
         List<Found> values = new ArrayList<>();
+        List<Escape> outer = escapes;
+        escapes = new ArrayList<>();
         Type success = expression(expression.expression(), expected);
+        List<Escape> caught = escapes;
+        escapes = outer;
+        Type subject = types.union(caught.stream().flatMap(e -> types.errors(e.errors()).stream()).filter(e -> !(e instanceof Type.Variable)).toList(), null);
+        if (subject.equals(Type.NONE) && types.resolve(success) != Special.UNKNOWN) {
+            error(expression.at(), "nothing here can fail", "omit 'catch'");
+            subject = Special.UNKNOWN;
+        }
+        List<Shape> shapes = new ArrayList<>();
         boolean nothing = types.resolve(success) == Special.NOTHING;
         values.add(new Found(expression.expression().at(), success));
         for (Arm arm : expression.arms()) {
             blocks.push(new HashMap<>());
-            pattern(arm.pattern(), Special.UNKNOWN, List.of());
+            shapes.add(pattern(arm.pattern(), subject, shapes));
             if (arm.body() instanceof ExpressionStatement s) {
                 Type value = expression(s.expression(), nothing ? null : expected != null ? expected : success);
                 values.add(new Found(s.expression().at(), value));
@@ -1600,6 +1671,11 @@ public final class TypeChecker {
                 statement(arm.body());
             }
             blocks.pop();
+        }
+        for (Escape escape : caught) {
+            List<Type> left = types.errors(escape.errors()).stream().filter(e -> e == Special.UNKNOWN || !coverage.missing(e, shapes).isEmpty()).toList();
+            List<String> uncaught = left.stream().filter(e -> e instanceof Named).flatMap(e -> coverage.missing(e, shapes).stream()).toList();
+            escapes.add(new Escape(escape.at(), escape.cause(), types.union(left, null), uncaught.isEmpty() ? escape.uncaught() : list(uncaught)));
         }
         return nothing ? success : join(values, expected);
     }
