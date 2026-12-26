@@ -1,11 +1,52 @@
 import skl { Option }
+import skl.collections { FromItems }
 
 pub trait InputIterator<T, E> {
     fn next(var self) -> Option<T> raises E
+
+    fn map<U, F>(self, f: fn(T) -> U raises F) -> MapIterator<Self, T, U, E, F> {
+        return MapIterator { source: self, f: f }
+    }
+
+    fn filter<F>(self, accepts: fn(T) -> Bool raises F) -> FilterIterator<Self, T, E, F> {
+        return FilterIterator { source: self, accepts: accepts }
+    }
+
+    fn fold<A, F>(self, start: A, combine: fn(A, T) -> A raises F) -> A raises E | F {
+        var result = start
+        for item in self { result = combine(result, item) }
+        return result
+    }
+
+    fn collect<C: FromItems<T>>(self) -> C raises E { return C.from_items(self) }
 }
 
 pub trait Iterable<T, E> {
     type Iterator: InputIterator<T, E>
 
     fn iterator(self) -> Iterator
+}
+
+pub opaque record MapIterator<I, T, U, E, F> { source: I, f: fn(T) -> U raises F }
+
+impl<T, U, E, F, I: InputIterator<T, E>> InputIterator<U, E | F> for MapIterator<I, T, U, E, F> {
+    fn next(var self) -> Option<U> raises E | F {
+        return match self.source.next() {
+            Some(value) => Some(self.f(value))
+            None => None
+        }
+    }
+}
+
+pub opaque record FilterIterator<I, T, E, F> { source: I, accepts: fn(T) -> Bool raises F }
+
+impl<T, E, F, I: InputIterator<T, E>> InputIterator<T, E | F> for FilterIterator<I, T, E, F> {
+    fn next(var self) -> Option<T> raises E | F {
+        while true {
+            match self.source.next() {
+                Some(value) => { if self.accepts(value) { return Some(value) } }
+                None => { return None }
+            }
+        }
+    }
 }

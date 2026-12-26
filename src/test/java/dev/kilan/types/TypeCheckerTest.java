@@ -197,6 +197,17 @@ class TypeCheckerTest {
         "trait Has<V> { fn get(self) -> V } | record Box | impl Has<Circle> for Box { fn get(self) -> Circle { return Circle(1) } } | "
             + "fn first<V: Comparable, R: Has<V>>(value: R) -> V { return value.get() } | fn f() { const _x = first(Box) }~ "
             + "5:21: 'Circle' does not implement 'Comparable' ('first' requires it)",
+        "trait A { default fn f(self) }~ 1:30: a function with 'default' needs a body (without 'default' every 'impl' must implement it)",
+        "trait A { fn a(self) -> Int { return 1 } } | impl A for Circle { fn a(self) -> Int { return 2 } }~ "
+            + "2:21: 'A' does not allow to replace 'a' (only functions with 'default' can be replaced)",
+        "trait A { default fn a(self) -> Int { return 1 } } | impl A for Circle { fn a(self) -> Int { return 2 } } | impl A for Square { }~ ``",
+        "trait A { fn a(self) -> Int { return self.b() } }~ 1:38: 'Self' has no function 'b'",
+        "trait A { fn a(self) { } } | trait B { fn a(self) { } } | impl A for Circle { } | impl B for Circle { } | fn f(c: Circle) { c.a() }~ "
+            + "5:19: it is not clear which 'a' is meant ('A' and 'B' have such a function)",
+        "trait A { fn same(self, other: Self) -> Bool { return true } } | impl A for Circle { } | impl A for Square { } | "
+            + "fn f(a: Shape, b: Shape) -> Bool { return a.same(b) }~ ``",
+        "trait A { default fn same(self, other: Self) -> Bool { return true } } | impl A for Circle { } | impl A for Square { } | "
+            + "fn need<T: A>(value: T) { } | fn f(a: Shape) { need(a) }~ 5:18: 'Shape' does not implement 'A' ('need' requires it)",
         "fn f(a: Comparable) { }~ 1:9: the trait 'Comparable' is not the type of a value (use a type parameter, as in 'fn f<T: Comparable>(value: T)')",
         "record A { all: Vector<Comparable> }~ "
             + "1:24: the trait 'Comparable' is not the type of a value (use a type parameter, as in 'fn f<T: Comparable>(value: T)')",
@@ -240,6 +251,28 @@ class TypeCheckerTest {
         sources.put("json/json.kl", sources.get("json/json.kl").replace("impl<T, V: FromJson> ReadableField", "impl<T, V> ReadableField"));
         assertEquals("json/json.kl:51:26: 'V' has no function 'from_json' without 'self'",
             Program.check(sources).stream().map(Object::toString).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    void acceptsFunctionsOfTraits() throws IOException {
+        assertEquals(List.of(), Program.check(Map.of("a.kl", Files.readString(Path.of("src/test/resources/traits.kl")))));
+    }
+
+    /** The members of the union have different positions. */
+    @Test
+    void doesNotMixAssociatedTypesInUnions() {
+        assertEquals("a.kl:10:42: 'Vector<Int> | Z' does not implement 'Forward<Int>' ('first' requires it)",
+            Program.check(Map.of("a.kl", """
+                import skl.collections { Vector }
+                import skl.iteration { Forward }
+                pub opaque record Z { n: Int }
+                impl Forward<Int> for Z { type Position = String
+                    fn begin(self) -> Position { return "" }
+                    fn end(self) -> Position { return "x" }
+                    fn after(self, position: Position) -> Position { return "x" }
+                    fn at(self, position: Position) -> Int { return 1 } }
+                fn first<T, C: Forward<T>>(c: C) -> T { return c[c.begin()] }
+                fn h(c: Vector<Int> | Z) -> Int { return first(c) }""")).stream().map(Object::toString).collect(Collectors.joining("\n")));
     }
 
     @Test

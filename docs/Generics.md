@@ -89,6 +89,7 @@ An idea of the author, worked out here. ⚙ marks what the type checker accepts 
 2. A trait is a condition on types and never the type of a value, not even in a field.
 3. A function without `self` can be called on a type parameter: `C.from_items(items)`.
 4. A union can contain a generic type several times. A pattern cannot tell these members apart.
+5. A function in a trait can have a body. Only one marked with `default` can be replaced by an `impl` (§7.3).
 
 Everything else in this section is a candidate.
 
@@ -96,7 +97,7 @@ Everything else in this section is a candidate.
 
 - `fn same(a: Comparable, b: Comparable)` does not exist. `fn same<T: Comparable>(a: T, b: T)` does, and `same(1, "a")` finds no `T` ⚙.
 - Positions of two collections cannot be mixed, because `A.Position` and `B.Position` are different types ⚙.
-- A union satisfies a trait if its members satisfy it with the union as `Self`. `Int | String` is not `Comparable`, a union of errors still satisfies `WebError` ⚙.
+- A union satisfies a trait if its members satisfy it with the union as `Self`. `Int | String` is not `Comparable`, a union of errors still satisfies `WebError` ⚙. A trait with an associated type is never satisfied by a union, because each member has its own type ⚙.
 - With `using (repo: PolicyRepo)`, the function knows only that `repo` has some type that satisfies the trait. Two services have two types ⚙.
 
 What replaces values of a trait:
@@ -152,35 +153,52 @@ pub fn read_record<T: Record<F>, F: ReadableField<T>>(json: Json) -> T raises Js
 
 Open: default values of fields that are missing, other names in JSON, enums, the names of the members of a union.
 
-### 7.3 Default functions in traits
+### 7.3 Functions with a body in traits
 
-A function in a trait can have a body. It applies to every type that does not implement the function itself:
+**Decided:** a function in a trait can have a body. With `default` an `impl` can replace it, without it the function is fixed.
 
 ```kl
 pub trait InputIterator<T, E> {
-    fn next(var self) -> Option<T> raises E
+    fn next(var self) -> Option<T> raises E                 // every impl must define it
 
     fn map<U, F>(self, f: fn(T) -> U raises F) -> MapIterator<Self, T, U, E, F> {
-        return MapIterator { source: self, f: f }
+        return MapIterator { source: self, f: f }           // fixed
+    }
+}
+
+pub trait Forward<T> {
+    default fn distance(self, first: Position, last: Position) -> Int {
+        // counts the steps; Vector replaces it
     }
 }
 ```
 
-**Why.** Two gaps have no other solution so far. `items.map(...)` needs a type or a trait to belong to, and `distance` needs a slow way for all collections and a fast one for some.
+| In the trait | An `impl` |
+|---|---|
+| `fn f(self)` | must define it |
+| `default fn f(self) { }` | can define it |
+| `fn f(self) { }` | cannot define it |
+
+**Why.** `items.map(...)` needs a type or a trait to belong to, and `distance` needs a slow way for all collections and a fast one for some. `default` has the same meaning as in `default provide`: it applies if nothing else is there.
+
+**What the difference achieves.**
+
+- Whoever reads `items.map(f)` knows which code runs. Only `default` tells that a type may do it differently.
+- A fixed function runs for a union as a whole, so it can use `Self` anywhere. With `default`, each member could have its own version, so the rule for unions applies.
+- A trait can later turn a fixed function into a `default` one without breaking an `impl`, but not the other way round.
 
 **Rules.**
 
 1. The body is checked once and can use only what the trait and those it builds on promise.
-2. An `impl` can replace the function with the same signature. It must implement all functions without a body.
+2. A replacement has the same signature.
 3. If two traits of a type have a function of the same name, a call with a dot is an error.
-4. A default function does not prevent a union from satisfying the trait, even if it uses `Self` elsewhere: it runs for the union as a whole.
 
-**When.** A default function belongs into a trait only if it must be called with a dot in a chain, or if a type can do it better. Everything else remains a free function, as in Core §8.3.
+**When.** A function belongs into a trait only if it must be called with a dot in a chain, or if a type can do it better. Everything else remains a free function, as in Core §8.3.
 
-⚙ Tried in a changed copy of the type checker: `map`, `filter`, `fold` and `count` on iterators, although the type checker does not check errors after `raises` yet; `distance` replaced by one type and called through a function that knows only the trait; a union that takes a default with `Self`; one error for each of the rules 1 to 3.
+⚙ The library has `map`, `filter`, `fold` and `collect` as fixed functions and `distance` as a `default` one. `src/test/resources/traits.kl` uses them. Errors after `raises` are not checked yet.
 
 **Price.**
 
 - Other modules cannot add a function with a dot to a trait. They write `chunks(items, 3)` instead of `items.chunks(3)`.
 - Types become long: `items.filter(...).map(...)` is a `MapIterator<FilterIterator<...>, ...>`. It is inferred, but it appears in messages and must be written in signatures and fields.
-- A type can forget to replace a slow default. If `distance` moves to `Forward`, nobody is told that a `RandomAccess` type still counts steps.
+- A type with `RandomAccess` can forget to replace `distance`. Nobody is told that it still counts steps.
