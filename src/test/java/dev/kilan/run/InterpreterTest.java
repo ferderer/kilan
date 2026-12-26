@@ -71,7 +71,7 @@ class InterpreterTest {
         "const x = [1] | print(\"{x[1]}\")~ index 1 is outside of a buffer with 1 elements",
         "print(\"{1 / 0}\")~ division by zero",
         "print(\"{9223372036854775807 + 1}\")~ the result is too large for an 'Int'",
-        "var b = buffer<Int>(0) | b.push(1)~ the buffer is full",
+        "var b = buffer<Int>(0) | b.push(1) | print(\"{b.length()}\")~ the buffer is full",
         "const wien = Ref(City { name: \"Wien\", roads: [1] }) | wien.merge(wien)~ this object is used while a function is changing it",
         "print(\"{endless(1)}\")~ more than 20000 nested calls",
     })

@@ -44,7 +44,7 @@ class LifetimesTest {
         "fn f() -> Vector<String> { with (file = open_file(\"a\")) { return read(file).map(l => l).collect() } }",
         "fn f(outer: File) -> File { with (file = open_file(\"a\")) { return outer } }",
         "fn f() { with (file = open_file(\"a\")) { var all: Vector<File> = [] | all.add(file) } }",
-        "fn f() { with (a = open_file(\"a\")) { with (b = open_file(\"b\")) { var keep = b | keep = a } } }",
+        "fn f() { with (a = open_file(\"a\")) { with (b = open_file(\"b\")) { var keep = b | keep = a | title(keep) } } }",
         "fn f<T: SafeEvent>(event: T) -> T { with (file = open_file(\"a\")) { return touch(event, file) } }",
         "record Click { x: Int } | impl SafeEvent for Click { }",
     })
@@ -72,7 +72,7 @@ class LifetimesTest {
             + "(the 'with' block in line 20 with 'file' closes it)",
         "fn f(all: Registry) { with (file = open_file(\"a\")) { all.add(file) } }~ 'all' can live longer than a resource in this value "
             + "(the 'with' block in line 19 with 'file' closes it)",
-        "fn f() { with (a = open_file(\"a\")) { var keep = a | with (open_file(\"b\")) { keep = open_file(\"c\") } } }~ "
+        "fn f() { with (a = open_file(\"a\")) { var keep = a | with (open_file(\"b\")) { keep = open_file(\"c\") } | title(keep) } }~ "
             + "'keep' lives longer than a resource in this value (the 'with' block in line 20 with 'File' closes it)",
         "impl Store for Shelf { fn put(self, file: File) { self.files.add(file) } }~ the object behind 'self' can live longer than a resource in this value "
             + "(whoever calls the trait cannot see that it is kept; let its type build on 'Value')",

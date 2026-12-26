@@ -60,7 +60,7 @@ class TypeCheckerTest {
         "const x: Map<String, Vector<Int>> = [\"a\": [1, 2], \"b\": []]",
         "const x = Some([1, 2]).or([]) | print(\"{x[0]}\")",
         "r.name = \"B\"",
-        "var items = [c] | items[0].name = \"B\"",
+        "var items = [c] | items[0].name = \"B\" | print(items[0].name)",
         "var a = [r] | a.add(Ref(c)) | a[0].name = \"B\"",
         "var p = c | swap(var p.id, var r.id)",
         "const x = capture(() => n + 1) | match x { Ok(v) => print(\"{v}\") | Err(_) => {} }",

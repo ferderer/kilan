@@ -34,7 +34,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Checks the types of one file. {@link Lifetimes} follows with what is bound to a scope.
+ * Checks the types of one file. {@link Flow} and {@link Lifetimes} follow with what needs all of them.
  * Whatever depends on them has the type {@link Special#UNKNOWN} and causes no messages.
  */
 public final class TypeChecker {
@@ -105,6 +105,9 @@ public final class TypeChecker {
                 TypeChecker checker = checkers.get(file);
                 checker.run();
                 found.addAll(checker.diagnostics);
+                if (found.isEmpty()) {
+                    found.addAll(Flow.check(types, facts, file));
+                }
             }
         }
         if (types.hasResources() && diagnostics.values().stream().allMatch(List::isEmpty)) {
@@ -739,12 +742,7 @@ public final class TypeChecker {
 
     private boolean behindRef(Expression expression) {
         Type type = types.resolve(typeOf(expression));
-        return type == Special.UNKNOWN || isObject(type);
-    }
-
-    /** Something with an identity, whose content can change without its variable. */
-    private boolean isObject(Type type) {
-        return isRef(type) || type instanceof Named n && types.isResource(n.definition());
+        return type == Special.UNKNOWN || types.isObject(type);
     }
 
     private static boolean isRef(Type type) {
@@ -1345,7 +1343,7 @@ public final class TypeChecker {
         }
         if (function.receiver().mutable()) {
             if (member.target().root().isPresent()) {
-                if (!isObject(types.resolve(written))) {
+                if (!types.isObject(types.resolve(written))) {
                     checkChange(member.target());
                 }
                 for (Expression argument : call.arguments()) {
@@ -1353,7 +1351,7 @@ public final class TypeChecker {
                         error(c.at(), "this call changes the same place twice", "pass different variables or fields");
                     }
                 }
-            } else if (!isObject(types.resolve(written))) {
+            } else if (!types.isObject(types.resolve(written))) {
                 error(member.at(), "'" + member.name() + "' changes its object, but this value is not kept", "assign it to a 'var' first");
             }
         }
