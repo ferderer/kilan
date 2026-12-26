@@ -4,9 +4,9 @@ pub trait Claims {
     fn count(self) -> Int
 }
 
-record ClaimService { repository: ClaimRepository }
+record ClaimService<R> { repository: R }
 
-impl Claims for ClaimService {
+impl<R: ClaimRepository> Claims for ClaimService<R> {
     fn count(self) -> Int { return self.repository.all().size() }
 }
 

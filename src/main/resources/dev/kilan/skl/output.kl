@@ -7,7 +7,7 @@ pub opaque record Context { entries: Vector<Entry<String, ContextValue>> }
 pub type ContextValue = Bool | Int | Decimal | String
 
 impl FromItems<Entry<String, ContextValue>> for Context {
-    fn from_items<E>(items: InputIterator<Entry<String, ContextValue>, E>) -> Self raises E {
+    fn from_items<E, I: InputIterator<Entry<String, ContextValue>, E>>(items: I) -> Self raises E {
         var entries: Vector<Entry<String, ContextValue>> = []
         for item in items { entries.add(item) }
         return Context(entries)

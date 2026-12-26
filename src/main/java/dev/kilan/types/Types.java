@@ -694,7 +694,7 @@ final class Types {
                     for (Ast.TraitItem item : ((TraitDeclaration) trait.definition().syntax()).items()) {
                         if (item instanceof AssociatedType a && a.name().equals(t.name())) {
                             for (Ast.Type bound : a.bounds()) {
-                                if (convert(bound, trait.definition().names(), scope(trait.definition()), Reporter.SILENT) instanceof Named n) {
+                                if (substitute(convert(bound, trait.definition().names(), scope(trait.definition()), Reporter.SILENT), arguments(trait)) instanceof Named n) {
                                     result.addAll(closure(n));
                                 }
                             }
@@ -705,6 +705,17 @@ final class Types {
             default -> { }
         }
         return result;
+    }
+
+    /** The type of a service inside of the function that requires it: some type that satisfies the trait. */
+    Type anonymous(Type service, String name) {
+        if (service instanceof Named n && n.isTrait()) {
+            Parameter result = new Parameter(name + ": " + n);
+            result.bounds = List.of(n);
+            return result;
+        }
+        return service instanceof Named n && n.arguments().size() == 1 && n.arguments().getFirst() instanceof Named t && t.isTrait()
+            ? new Named(n.definition(), List.of(anonymous(t, name))) : service;
     }
 
     boolean isEquatable(Type type) {

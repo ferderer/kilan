@@ -297,7 +297,7 @@ const ages: Map<String, Int> = ["Alice": 30, "Bob": 41]
 
 ```kl
 pub trait FromItems<T> {
-    fn from_items<E>(items: InputIterator<T, E>) -> Self raises E
+    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E
 }
 ```
 
@@ -425,7 +425,9 @@ pub trait InputIterator<T, E> {
 }
 
 pub trait Iterable<T, E> {
-    fn iterator(self) -> InputIterator<T, E>
+    type Iterator: InputIterator<T, E>
+
+    fn iterator(self) -> Iterator
 }
 ```
 
@@ -611,7 +613,7 @@ pub foreign fn pop<T>(var self: Buffer<T>) -> T
 
 ## 9. Traits and generics
 
-**Decided:** the body of a generic function is checked once, against the traits that its signature states, and a trait is a condition on types, never the type of a value. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions. Examples in §8, §10 and §12 still use traits as types and follow later.
+**Decided:** the body of a generic function is checked once, against the traits that its signature states, and a trait is a condition on types, never the type of a value. The rest of this chapter is a **candidate**; `Generics.md` §7 gives the reasons and collects the questions. `map` in §10.4 still uses a trait as a type, until it is decided whether traits have default functions.
 
 ```kl
 pub trait Comparable {
@@ -754,7 +756,7 @@ pub fn get<E: WebError>(var self: Router, path: String, handler: fn(Request) -> 
     })
 }
 
-fn error_response(error: WebError) -> Response {
+fn error_response<E: WebError>(error: E) -> Response {
     return Response { status: error.status(), body: error.context().to_json() }
 }
 ```

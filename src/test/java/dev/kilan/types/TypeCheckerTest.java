@@ -197,6 +197,13 @@ class TypeCheckerTest {
         "trait Has<V> { fn get(self) -> V } | record Box | impl Has<Circle> for Box { fn get(self) -> Circle { return Circle(1) } } | "
             + "fn first<V: Comparable, R: Has<V>>(value: R) -> V { return value.get() } | fn f() { const _x = first(Box) }~ "
             + "5:21: 'Circle' does not implement 'Comparable' ('first' requires it)",
+        "fn f(a: Comparable) { }~ 1:9: the trait 'Comparable' is not the type of a value (use a type parameter, as in 'fn f<T: Comparable>(value: T)')",
+        "record A { all: Vector<Comparable> }~ "
+            + "1:24: the trait 'Comparable' is not the type of a value (use a type parameter, as in 'fn f<T: Comparable>(value: T)')",
+        "record A<T> { value: T } | trait B { } | impl<T: Comparable> B for A<T> { } | provide fn b() -> B using (c: Comparable) { return A(c) }~ ``",
+        "fn f() -> Ordering using (a: Comparable, b: Comparable) { return a.compare(b) }~ 1:76: expected 'a: Comparable', found 'b: Comparable'",
+        "trait A { fn f<T: Comparable>(self, value: T) } | impl A for Circle { fn f<T>(self, value: T) { } }~ "
+            + "2:21: 'f' differs from its declaration in 'A' (expected 'fn f(self, value: T)')",
         "trait Make { fn make(n: Int) -> Self } | fn build<T: Make>() -> T { return T.make(1) }~ ``",
         "trait Make { fn make(n: Int) -> Self } | fn build<T: Make>() -> T { return T.other() }~ 2:35: 'T' has no function 'other' without 'self'",
         "fn f() raises Circle { }~ 1:15: 'Circle' is not an enum (errors are values of enums)",

@@ -5,5 +5,7 @@ pub trait InputIterator<T, E> {
 }
 
 pub trait Iterable<T, E> {
-    fn iterator(self) -> InputIterator<T, E>
+    type Iterator: InputIterator<T, E>
+
+    fn iterator(self) -> Iterator
 }
