@@ -177,7 +177,7 @@ pub trait InputIterator<T, E> {
 
 **When.** A default function belongs into a trait only if it must be called with a dot in a chain, or if a type can do it better. Everything else remains a free function, as in Core §8.3.
 
-⚙ Tried in a changed copy of the type checker: `map`, `filter`, `fold` and `count` on iterators, with the errors of the callback; `distance` replaced by one type and called through a function that knows only the trait; a union that takes a default with `Self`; one error for each of the rules 1 to 3.
+⚙ Tried in a changed copy of the type checker: `map`, `filter`, `fold` and `count` on iterators, although the type checker does not check errors after `raises` yet; `distance` replaced by one type and called through a function that knows only the trait; a union that takes a default with `Self`; one error for each of the rules 1 to 3.
 
 **Price.**
 
