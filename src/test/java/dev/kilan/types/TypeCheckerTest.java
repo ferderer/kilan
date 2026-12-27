@@ -300,14 +300,11 @@ class TypeCheckerTest {
     /** Reads and writes JSON through descriptions of fields. The compiler creates the descriptions. */
     @Test
     void acceptsInspectionOfTypes() throws IOException {
-        Map<String, String> sources = new TreeMap<>();
-        for (String file : List.of("main.kl", "json/json.kl")) {
-            sources.put(file, Files.readString(Path.of("src/test/resources/json", file)));
-        }
-        assertEquals(List.of(), Program.check(sources));
-        sources.put("json/json.kl", sources.get("json/json.kl").replace("impl<T, V: FromJson> ReadableField", "impl<T, V> ReadableField"));
-        assertEquals("json/json.kl:52:27: 'V' has no function 'from_json' without 'self'",
-            Program.check(sources).stream().map(Object::toString).collect(Collectors.joining("\n")));
+        String source = Files.readString(Path.of("src/test/resources/json/main.kl"));
+        assertEquals(List.of(), Program.check(Map.of("main.kl", source)));
+        String withoutReader = source.replaceAll("(?m)^impl FromJson for Address .*$", "");
+        assertEquals(true, Program.check(Map.of("main.kl", withoutReader)).stream().anyMatch(f -> f.toString().contains("'Customer' does not implement")
+            || f.toString().contains("does not implement 'ReadableField")), "a field that cannot be read");
     }
 
     @Test

@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.FutureTask;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -51,18 +52,21 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources"})
-    void runs(String name) throws IOException {
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json"})
+    void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
-        assertEquals(Files.readString(directory.resolve(name + ".txt")), run(Files.readString(directory.resolve(name + ".kl"))));
+        String source = Files.readString(directory.resolve(name + ".kl"));
+        // With a large stack, as in 'Main'
+        FutureTask<String> output = new FutureTask<>(() -> run(source));
+        new Thread(null, output, "kilan", 1L << 30).start();
+        assertEquals(Files.readString(directory.resolve(name + ".txt")), output.get());
     }
 
     /** Reads and writes records, enums and unions through what the compiler knows about them. */
     @Test
     void readsAndWritesJson() throws IOException {
         Path directory = Path.of("src/test/resources/json");
-        assertEquals(Files.readString(directory.resolve("main.txt")), run(Map.of("main.kl", Files.readString(directory.resolve("main.kl")),
-            "json/json.kl", Files.readString(directory.resolve("json/json.kl")))));
+        assertEquals(Files.readString(directory.resolve("main.txt")), run(Files.readString(directory.resolve("main.kl"))));
     }
 
     @ParameterizedTest

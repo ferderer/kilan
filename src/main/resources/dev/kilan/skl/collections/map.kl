@@ -1,5 +1,5 @@
 import skl { Equatable, Option }
-import skl.iteration { InputIterator }
+import skl.iteration { InputIterator, Iterable }
 
 // Both search from the start for now. Hashing follows with the interpreter.
 pub opaque record Map<K, V> { entries: Vector<Entry<K, V>> }
@@ -29,6 +29,12 @@ impl<K: Equatable, V> FromItems<Entry<K, V>> for Map<K, V> {
         for item in items { result.put(item.key, item.value) }
         return result
     }
+}
+
+impl<K, V> Iterable<Entry<K, V>, none> for Map<K, V> {
+    type Iterator = VectorIterator<Entry<K, V>>
+
+    fn iterator(self) -> Iterator { return self.entries.iterator() }
 }
 
 pub opaque record Set<T> { items: Vector<T> }

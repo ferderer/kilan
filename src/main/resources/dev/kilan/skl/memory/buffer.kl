@@ -18,3 +18,10 @@ pub fn resized<T>(self: Buffer<T>, capacity: Int) -> Buffer<T> {
     for index in 0..self.length() { result.push(self[index]) }
     return result
 }
+
+// The elements from 'first' up to, but not including 'last'.
+pub fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> Buffer<T> {
+    var result = buffer<T>(last - first)
+    for index in first..last { result.push(self[index]) }
+    return result
+}

@@ -1,0 +1,20 @@
+import skl { Option }
+import skl.memory { Buffer, buffer }
+import skl.text { from_utf8, to_utf8 }
+
+pub fn join(self: Vector<String>, separator: String) -> String {
+    const between = to_utf8(separator)
+    const parts: Vector<Buffer<Int>> = self.iterator().map(part => to_utf8(part)).collect()
+    var length = 0
+    for part in parts { length = length + part.length() + between.length() }
+    var bytes = buffer<Int>(length)
+    for index in 0..parts.size() {
+        if index > 0 { append(var bytes, between) }
+        append(var bytes, parts[index])
+    }
+    return from_utf8(bytes).or("")
+}
+
+fn append(var target: Buffer<Int>, source: Buffer<Int>) {
+    for index in 0..source.length() { target.push(source[index]) }
+}

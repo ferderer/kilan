@@ -200,7 +200,12 @@ impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { r
 - A function that the program declares goes before one of these traits, so an enum can have its own `variant()`.
 - An `impl` for a union goes before the rule that a union has the traits of its members ⚙. Otherwise `Shape` would be written without the name of its member and could not be read again.
 
-⚙ The traits and descriptions are in `skl.inspection`. `src/test/resources/json` uses them to read and write records, nested and optional fields, enums and unions.
+⚙ The traits and descriptions are in `skl.inspection`. The module `skl.json` uses them for records, nested and optional fields, enums and unions:
+
+- `parse_json(text) -> Json` follows RFC 8259 and raises `JsonSyntaxError` with line and column. A repeated key is an error.
+- A number without a point and an exponent is an `Int` if it fits, all others are a `Decimal`. A field of type `Decimal` also accepts an `Int`.
+- `JsonError` names the place of a wrong value, such as `lines[1].price`.
+- `format_json(json) -> String` writes the shortest form.
 
 **Secrets and other names need nothing from the language.**
 

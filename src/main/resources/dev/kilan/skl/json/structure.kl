@@ -2,43 +2,7 @@ import skl { Option }
 import skl.collections { Map, Vector }
 import skl.inspection { EnumInfo, Field, FieldValue, Member, RecordInfo, UnionInfo }
 
-pub type Json = Int | String | JsonObject | JsonNull
-pub record JsonObject { members: Map<String, Json> }
-pub record JsonNull
-pub enum JsonError { WrongType, MissingField, UnknownName }
-
-pub trait ToJson { fn to_json(self) -> Json }
-pub trait FromJson { fn from_json(json: Json) -> Self raises JsonError }
-
-impl ToJson for Int { fn to_json(self) -> Json { return self } }
-impl ToJson for String { fn to_json(self) -> Json { return self } }
-impl<V: ToJson> ToJson for Some<V> { fn to_json(self) -> Json { return self.value.to_json() } }
-impl ToJson for None { fn to_json(self) -> Json { return JsonNull } }
-
-impl FromJson for Int {
-    fn from_json(json: Json) -> Int raises JsonError {
-        return match json {
-            number: Int => number
-            _ => raise WrongType
-        }
-    }
-}
-impl FromJson for String {
-    fn from_json(json: Json) -> String raises JsonError {
-        return match json {
-            text: String => text
-            _ => raise WrongType
-        }
-    }
-}
-impl<V: FromJson> FromJson for Option<V> {
-    fn from_json(json: Json) -> Option<V> raises JsonError {
-        return match json {
-            JsonNull => None
-            other => Some(V.from_json(other))
-        }
-    }
-}
+// How types get their form in JSON. The 'impl' of a type chooses one of these functions.
 
 pub trait WritableField<T> { fn write(self, object: T, var members: Map<String, Json>) }
 pub trait ReadableField<T> { fn read(self, members: Map<String, Json>) -> FieldValue<T> raises JsonError }
@@ -49,10 +13,10 @@ impl<T, V: ToJson> WritableField<T> for Field<T, V> {
 impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
     fn read(self, members: Map<String, Json>) -> FieldValue<T> raises JsonError {
         const value = match members.get(self.name()) {
-            Some(json) => V.from_json(json)
+            Some(json) => V.from_json(json) catch error => raise error.within(self.name())
             None => match self.default() {
                 Some(value) => value
-                None => raise MissingField
+                None => raise MissingField { path: self.name() }
             }
         }
         return self.value(value)
@@ -83,7 +47,7 @@ pub fn read_name<T: EnumInfo<F>, F>(json: Json) -> T raises JsonError {
         if json == variant.name() {
             match variant.value() {
                 Some(value) => { return value }
-                None => { raise MissingField }
+                None => { raise WrongType }
             }
         }
     }
@@ -120,7 +84,7 @@ impl<T, V: ToJson> WritableMember<T> for Member<T, V> {
 impl<T, V: FromJson> ReadableMember<T> for Member<T, V> {
     fn read(self, members: Map<String, Json>) -> Option<T> raises JsonError {
         return match members.get(self.name()) {
-            Some(json) => Some(self.wrap(V.from_json(json)))
+            Some(json) => Some(self.wrap(V.from_json(json) catch error => raise error.within(self.name())))
             None => None
         }
     }

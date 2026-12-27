@@ -1,7 +1,7 @@
 import skl { Option, Result, capture, print }
 import skl.collections { Map, Vector }
 import skl.inspection { TypeInfo }
-import json { FromJson, Json, JsonError, JsonObject, ToJson, read_enum, read_name, read_record, read_union, write_enum, write_name, write_record, write_record_as, write_union }
+import skl.json { FromJson, Json, JsonError, JsonObject, ToJson, read_enum, read_name, read_record, read_union, write_enum, write_name, write_record, write_record_as, write_union, format_json, parse_json }
 
 record Address { zip: Int }
 record Customer { id: Int, name: String = "?", address: Address, phone: Option<String>, age: Option<Int>, shape: Shape, state: State }
@@ -49,7 +49,7 @@ impl ToJson for User { fn to_json(self) -> Json { return JsonObject(["userId": s
 fn check<T: ToJson & FromJson>(value: T) raises JsonError {
     const json = value.to_json()
     const copy: T = T.from_json(json)
-    print("{json} {copy.to_json() == json}")
+    print("{format_json(json)} {copy.to_json() == json}")
 }
 fn read_address(json: Json) -> Address raises JsonError { return Address.from_json(json) }
 
@@ -73,7 +73,7 @@ fn main() raises JsonError {
 
     const user = User { id: 1, name: "Ada", password: Password("x") }
     const view = UserView { id: 1, name: "Ada" }
-    print("{user.to_json()}")
+    print(format_json(user.to_json()))
     print("{view.to_json() == user.to_json()}")
     print("{status_of(404)} {status_of(405)}")
     print(describe([Address(1)]))

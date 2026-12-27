@@ -302,7 +302,7 @@ pub trait FromItems<T> {
 }
 ```
 
-An empty literal needs an expected type. **Open:** behaviour for duplicate keys.
+An empty literal needs an expected type. Two keys that are written alike, such as `["a": 1, "a": 2]`, are a compile error. **Candidate:** if equal keys turn up only at run time, the last entry counts.
 
 ## 6. Functions
 
@@ -867,7 +867,7 @@ pub foreign fn print(text: String)
 
 - The compiler checks calls like any others, but has to trust the signature: types, `raises` and effects are a promise. This is the only place where the guarantees of the language end.
 - A package that declares foreign functions states `foreign = true` at the top of its `module.toml`; for the application itself, the root directory does. What is foreign in a program can therefore be found without reading the code.
-- The SKL uses the same mechanism and has no privileges. It needs foreign functions only for `Buffer`, for the bytes of a `String` and for access to the operating system.
+- The SKL uses the same mechanism and has no privileges. It needs foreign functions only for `Buffer`, for the bytes of a `String`, for reading a `Decimal` from a text and for access to the operating system.
 - **Open:** how a foreign function is connected to its implementation on each platform, and which types its signature may contain.
 
 Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
@@ -1276,10 +1276,11 @@ Rules the grammar does not express:
 | C-68 | `Option<Circle>` where `Option<Shape>` is expected, and the same with `Vector` | Accepted; compile error with `Vector` |
 | C-69 | `catch` with an arm for one of two variants, in a function without `raises` | Compile error naming the other variant |
 | C-70 | `catch` after an expression that cannot fail | Compile error |
+| C-71 | `["a": 1, "a": 2]` | Compile error naming the key |
 
 ## 15. Open points
 
-1. Duplicate keys in map and set literals (§5)
+1. Types for dates and times in the SKL
 2. Precision and rounding of `Decimal` (§3)
 3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)

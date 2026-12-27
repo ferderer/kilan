@@ -118,6 +118,7 @@ public final class Interpreter {
     private static final String COLLECTIONS = "skl.collections";
     private static final String INSPECTION = "skl.inspection";
     private static final String ITERATION = "skl.iteration";
+    private static final java.util.regex.Pattern DECIMAL = java.util.regex.Pattern.compile("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?");
     private static final int DEEPEST = 20_000;
     private static final Environment EMPTY = new Environment(Map.of());
 
@@ -560,6 +561,22 @@ public final class Interpreter {
                     items[i] = (long) (bytes[i] & 0xff);
                 }
                 yield new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.INT)), items, items.length);
+            }
+            case "skl.to_decimal" -> {
+                Object number = none();
+                String text = (String) self;
+                if (DECIMAL.matcher(text).matches()) {
+                    try {
+                        BigDecimal value = new BigDecimal(text);
+                        // Beyond these limits it could neither be calculated with nor written
+                        if (value.stripTrailingZeros().precision() <= 34 && Math.abs((long) value.scale()) <= 6144) {
+                            number = some(Type.DECIMAL, value);
+                        }
+                    } catch (NumberFormatException e) {
+                        // The exponent is too large
+                    }
+                }
+                yield number;
             }
             case "skl.inspection.get" -> {
                 Type value = code.environment().get(function.typeParameters().get(1));

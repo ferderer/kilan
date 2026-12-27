@@ -469,6 +469,32 @@ final class Resolver {
         }
     }
 
+    /** Two keys that are written alike would lose an entry. */
+    private void checkKeys(ListLiteral list) {
+        Set<String> seen = new HashSet<>();
+        for (Item item : list.items()) {
+            String key = item.key().map(Resolver::textOfKey).orElse(null);
+            if (key != null && !seen.add(key)) {
+                error(item.key().orElseThrow().at(), "the key " + key + " occurs twice", "");
+            }
+        }
+    }
+
+    /** The text of a key that always has the same value, or null. */
+    private static String textOfKey(Expression key) {
+        return switch (key) {
+            case StringLiteral e -> "\"" + e.value() + "\"";
+            case IntegerLiteral e -> String.valueOf(e.value());
+            case DecimalLiteral e -> e.value().stripTrailingZeros().toPlainString();
+            case BooleanLiteral e -> String.valueOf(e.value());
+            case Unary e -> textOfKey(e.operand()) == null ? null : e.operator() + textOfKey(e.operand());
+            case Name e -> "'" + e.name() + "'";
+            case TypeName e -> "'" + e.name() + "'";
+            case Member e when textOfKey(e.target()) != null -> textOfKey(e.target()).replace("'", "").transform(t -> "'" + t + "." + e.name() + "'");
+            default -> null;
+        };
+    }
+
     /** Outside of its module, an opaque record can neither be created nor taken apart. */
     private void checkOpaque(Position at, Optional<String> union, String name) {
         List<Symbol> found = symbols.getOrDefault(union.orElse(name), List.of());
@@ -611,10 +637,13 @@ final class Resolver {
                 unique(e.fields(), FieldValue::name, "field");
                 e.fields().forEach(f -> expression(f.value()));
             }
-            case ListLiteral e -> e.items().forEach(i -> {
-                i.key().ifPresent(this::expression);
-                expression(i.value());
-            });
+            case ListLiteral e -> {
+                e.items().forEach(i -> {
+                    i.key().ifPresent(this::expression);
+                    expression(i.value());
+                });
+                checkKeys(e);
+            }
             case Name e -> name(e);
             case TypeName e -> {
                 e.arguments().forEach(this::type);

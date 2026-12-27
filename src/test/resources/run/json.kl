@@ -1,0 +1,35 @@
+import skl { Option, Result, capture, print }
+import skl.collections { Map, Vector }
+import skl.json { FromJson, Json, JsonError, ToJson, format_json, parse_json, read_record, write_record }
+record Line { product: String, price: Decimal, count: Int = 1 }
+record Order { id: Int, lines: Vector<Line>, tags: Map<String, Bool> = [] }
+impl ToJson for Line { fn to_json(self) -> Json { return write_record(self) } }
+impl FromJson for Line { fn from_json(json: Json) -> Line raises JsonError { return read_record(json) } }
+impl ToJson for Order { fn to_json(self) -> Json { return write_record(self) } }
+impl FromJson for Order { fn from_json(json: Json) -> Order raises JsonError { return read_record(json) } }
+fn show(text: String) {
+    match capture(() => parse_json(text)) {
+        Ok(json) => { print(format_json(json)) }
+        Err(error) => { print("{error}") }
+    }
+}
+fn order(text: String) {
+    match capture(() => Order.from_json(parse_json(text))) {
+        Ok(order) => { print("{order.lines[0].price + 1.0} {format_json(order.to_json())}") }
+        Err(error) => { print("{error}") }
+    }
+}
+fn main() {
+    show(" \{ \"a\" : [1, -2.50, 1e3, true,false,null, [ ], \{ \} ], \"b\\n\\u00e4\\uD83D\\uDE00\\/\": \"\\u0001ü😀\\\\\" \} ")
+    for text in ["", "[1,]", "\{\"a\":1,\"a\":2\}", "01", "1.", "-", "tru", "\"a", "\"\\x\"", "\"\\uD800\"", "\"\\uD800\\u0041\"", "\"a\nb\"", "1 2", "[\n  \"ä\", x]",
+        "12345678901234567890", "9223372036854775807", "-9223372036854775808", "1e99999", "0.12345678901234567890123456789012345", "-0", "nullx"] { show(text) }
+    var deep: Vector<String> = []
+    for _ in 0..600 { deep.add("[") }
+    show(deep.join(""))
+    order("\{\"id\":1,\"lines\":[\{\"product\":\"A\",\"price\":1\},\{\"product\":\"B\",\"price\":2.5,\"count\":3\}],\"tags\":\{\"x\":true\}\}")
+    order("\{\"id\":1,\"lines\":[\{\"product\":\"A\",\"price\":1\},\{\"product\":\"B\",\"price\":\"x\"\}]\}")
+    order("\{\"id\":1,\"lines\":[\{\"product\":\"A\"\}]\}")
+    order("\{\"id\":1,\"lines\":[],\"tags\":\{\"x\":1\}\}")
+    order("[]")
+    print("{"12".to_int()} {"".to_int()} {"-".to_int()} {"9223372036854775808".to_int()} {"1.50".to_decimal()} {3.to_decimal()}")
+}

@@ -41,6 +41,15 @@ class ProgramTest {
         assertEquals("skl/a.kl:1:1: the directory 'skl/' belongs to the standard library", check(Map.of("skl/a.kl", "record A")));
     }
 
+    /** Only keys that are known without running the program can be compared. */
+    @Test
+    void reportsRepeatedKeys() {
+        String head = "import skl.collections { Map }\nenum Day { Monday, Friday }\nfn f() -> Int { return 1 }\n";
+        assertEquals("a.kl:4:37: the key \"a\" occurs twice\na.kl:5:34: the key -1 occurs twice\na.kl:6:38: the key 'Monday' occurs twice",
+            check(Map.of("a.kl", head + "const a: Map<String, Int> = [\"a\": 1,\"a\": 2]\nconst b: Map<Int, Int> = [-1: 1, -1: 2]\nconst c: Map<Day, Int> = [Monday: 1, Monday: 2, Friday: 3]")));
+        assertEquals("", check(Map.of("a.kl", head + "fn g() { const a: Map<Int, Int> = [f(): 1, f(): 2, 1: 3, 2: 3] }")));
+    }
+
     @Test
     void reservesOnlyTheBuiltInTypes() {
         assertEquals("", check(Map.of("a.kl", "record Vector\nrecord Entry\nenum Option { Some, None }")));

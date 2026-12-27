@@ -1,0 +1,261 @@
+import skl { Option }
+import skl.collections { Map, Vector }
+import skl.memory { Buffer, buffer }
+import skl.text { from_utf8, to_utf8 }
+
+pub enum JsonSyntaxError: JsonPlace { UnexpectedEnd, UnexpectedCharacter, InvalidEscape, NumberTooLong, DuplicateKey, TooDeep }
+pub record JsonPlace { at: TextPosition }
+
+// Both start with 1.
+pub record TextPosition { line: Int, column: Int }
+
+// The deepest nesting that is accepted, so that no text can exhaust the calls of the program
+const deepest = 500
+
+// Follows RFC 8259. A number without a point and an exponent is an 'Int' if it fits, all others are a 'Decimal'.
+pub fn parse_json(text: String) -> Json raises JsonSyntaxError {
+    var reader = Reader { bytes: to_utf8(text) }
+    const result = reader.read_value(0)
+    reader.skip_space()
+    if reader.peek() != -1 { raise reader.unexpected() }
+    return result
+}
+
+record Reader { bytes: Buffer<Int>, position: Int = 0 }
+
+// The next byte, or -1 at the end
+fn peek(self: Reader) -> Int { return self.position == self.bytes.length() ? -1 : self.bytes[self.position] }
+
+fn advance(var self: Reader) { self.position = self.position + 1 }
+
+fn skip_space(var self: Reader) {
+    while self.peek() == 32 || self.peek() == 10 || self.peek() == 13 || self.peek() == 9 { self.advance() }
+}
+
+fn place(self: Reader, position: Int) -> TextPosition {
+    var line = 1
+    var column = 1
+    for index in 0..position {
+        const byte = self.bytes[index]
+        if byte == 10 {
+            line = line + 1
+            column = 1
+        } else if byte < 128 || byte > 191 {        // the others continue a character
+            column = column + 1
+        }
+    }
+    return TextPosition { line: line, column: column }
+}
+
+fn unexpected(self: Reader) -> JsonSyntaxError {
+    const at = self.place(self.position)
+    return self.peek() == -1 ? UnexpectedEnd { at: at } : UnexpectedCharacter { at: at }
+}
+
+fn expect(var self: Reader, text: String) raises JsonSyntaxError {
+    const expected = to_utf8(text)
+    for index in 0..expected.length() {
+        if self.peek() != expected[index] { raise self.unexpected() }
+        self.advance()
+    }
+}
+
+// The text from a position up to the current one, which are both between two characters
+fn text_from(self: Reader, first: Int) -> String { return from_utf8(self.bytes.slice(first, self.position)).or("") }
+
+fn read_value(var self: Reader, depth: Int) -> Json raises JsonSyntaxError {
+    self.skip_space()
+    if depth > deepest { raise TooDeep { at: self.place(self.position) } }
+    match self.peek() {
+        123 => { return self.read_object(depth) }       // {
+        91 => { return self.read_array(depth) }         // [
+        34 => { return self.read_string() }             // "
+        116 => {
+            self.expect("true")
+            return true
+        }
+        102 => {
+            self.expect("false")
+            return false
+        }
+        110 => {
+            self.expect("null")
+            return JsonNull
+        }
+        _ => { return self.read_number() }
+    }
+}
+
+fn read_object(var self: Reader, depth: Int) -> Json raises JsonSyntaxError {
+    var members: Map<String, Json> = []
+    self.expect("\{")
+    self.skip_space()
+    if self.peek() == 125 {                             // }
+        self.advance()
+        return JsonObject(members)
+    }
+    while true {
+        self.skip_space()
+        const start = self.position
+        const key = self.read_string()
+        match members.get(key) {
+            Some(_) => { raise DuplicateKey { at: self.place(start) } }
+            None => { }
+        }
+        self.skip_space()
+        self.expect(":")
+        members.put(key, self.read_value(depth + 1))
+        self.skip_space()
+        if self.peek() != 44 { break }                  // ,
+        self.advance()
+    }
+    self.expect("\}")
+    return JsonObject(members)
+}
+
+fn read_array(var self: Reader, depth: Int) -> Json raises JsonSyntaxError {
+    var items: Vector<Json> = []
+    self.expect("[")
+    self.skip_space()
+    if self.peek() == 93 {                              // ]
+        self.advance()
+        return JsonArray(items)
+    }
+    while true {
+        items.add(self.read_value(depth + 1))
+        self.skip_space()
+        if self.peek() != 44 { break }
+        self.advance()
+    }
+    self.expect("]")
+    return JsonArray(items)
+}
+
+fn read_number(var self: Reader) -> Json raises JsonSyntaxError {
+    const start = self.position
+    if self.peek() == 45 { self.advance() }             // -
+    if self.peek() == 48 { self.advance() } else { self.skip_digits() }
+    var is_whole = true
+    if self.peek() == 46 {                              // .
+        is_whole = false
+        self.advance()
+        self.skip_digits()
+    }
+    if self.peek() == 101 || self.peek() == 69 {        // e, E
+        is_whole = false
+        self.advance()
+        if self.peek() == 43 || self.peek() == 45 { self.advance() }
+        self.skip_digits()
+    }
+    const text = self.text_from(start)
+    if is_whole {
+        match text.to_int() {
+            Some(number) => { return number }
+            None => { }
+        }
+    }
+    return match text.to_decimal() {
+        Some(number) => number
+        None => raise NumberTooLong { at: self.place(start) }
+    }
+}
+
+// At least one
+fn skip_digits(var self: Reader) raises JsonSyntaxError {
+    if !is_digit(self.peek()) { raise self.unexpected() }
+    while is_digit(self.peek()) { self.advance() }
+}
+
+fn is_digit(byte: Int) -> Bool { return byte >= 48 && byte <= 57 }
+
+fn read_string(var self: Reader) -> String raises JsonSyntaxError {
+    self.expect("\"")
+    var parts: Vector<String> = []
+    var start = self.position
+    while self.peek() != 34 {
+        if self.peek() < 32 { raise self.unexpected() }
+        if self.peek() == 92 {                          // \
+            parts.add(self.text_from(start))
+            parts.add(self.read_escape())
+            start = self.position
+        } else {
+            self.advance()
+        }
+    }
+    parts.add(self.text_from(start))
+    self.advance()
+    return parts.join("")
+}
+
+fn read_escape(var self: Reader) -> String raises JsonSyntaxError {
+    const start = self.position
+    self.advance()
+    const kind = self.peek()
+    if kind == -1 { raise self.unexpected() }
+    self.advance()
+    if kind == 117 {                                    // u
+        var code = self.read_hexadecimal()
+        // Characters beyond 65535 are written as two halves
+        if code >= 55296 && code < 56320 && self.peek() == 92 {
+            self.advance()
+            self.expect("u")
+            const second = self.read_hexadecimal()
+            code = second >= 56320 && second < 57344 ? 65536 + (code - 55296) * 1024 + second - 56320 : -1
+        }
+        return match character(code) {
+            Some(text) => text
+            None => raise InvalidEscape { at: self.place(start) }
+        }
+    }
+    return match kind {
+        34 => "\""
+        92 => "\\"
+        47 => "/"
+        110 => "\n"
+        116 => "\t"
+        114 => character(13).or("")
+        98 => character(8).or("")
+        102 => character(12).or("")
+        _ => raise InvalidEscape { at: self.place(start) }
+    }
+}
+
+fn read_hexadecimal(var self: Reader) -> Int raises JsonSyntaxError {
+    var code = 0
+    for _ in 0..4 {
+        const byte = self.peek()
+        if is_digit(byte) {
+            code = code * 16 + byte - 48
+        } else if byte >= 97 && byte <= 102 {
+            code = code * 16 + byte - 87
+        } else if byte >= 65 && byte <= 70 {
+            code = code * 16 + byte - 55
+        } else {
+            raise self.unexpected()
+        }
+        self.advance()
+    }
+    return code
+}
+
+// None for a half of a character, which 'from_utf8' rejects
+fn character(code: Int) -> Option<String> {
+    if code < 0 { return None }
+    var bytes = buffer<Int>(4)
+    if code < 128 {
+        bytes.push(code)
+    } else if code < 2048 {
+        bytes.push(192 + code / 64)
+        bytes.push(128 + code % 64)
+    } else if code < 65536 {
+        bytes.push(224 + code / 4096)
+        bytes.push(128 + code / 64 % 64)
+        bytes.push(128 + code % 64)
+    } else {
+        bytes.push(240 + code / 262144)
+        bytes.push(128 + code / 4096 % 64)
+        bytes.push(128 + code / 64 % 64)
+        bytes.push(128 + code % 64)
+    }
+    return from_utf8(bytes)
+}

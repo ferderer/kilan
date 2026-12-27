@@ -1,0 +1,121 @@
+import skl { Option }
+import skl.collections { Entry, Map, Vector }
+import skl.text { to_utf8 }
+
+pub type Json = Bool | Int | Decimal | String | JsonArray | JsonObject | JsonNull
+pub record JsonArray { items: Vector<Json> }
+pub record JsonObject { members: Map<String, Json> }
+pub record JsonNull
+
+// The path leads from the outermost value to the wrong one, as in "lines[2].price". It is empty for the outermost value itself.
+pub enum JsonError: JsonPath { WrongType, MissingField, UnknownName }
+pub record JsonPath { path: String = "" }
+
+pub fn within(self: JsonError, name: String) -> JsonError {
+    const path = self.path.is_empty() || to_utf8(self.path)[0] == 91 ? "{name}{self.path}" : "{name}.{self.path}"
+    return match self {
+        WrongType => WrongType { path: path }
+        MissingField => MissingField { path: path }
+        UnknownName => UnknownName { path: path }
+    }
+}
+
+pub trait ToJson {
+    fn to_json(self) -> Json
+}
+
+pub trait FromJson {
+    fn from_json(json: Json) -> Self raises JsonError
+}
+
+impl ToJson for Json { fn to_json(self) -> Json { return self } }
+impl ToJson for Bool { fn to_json(self) -> Json { return self } }
+impl ToJson for Int { fn to_json(self) -> Json { return self } }
+impl ToJson for Decimal { fn to_json(self) -> Json { return self } }
+impl ToJson for String { fn to_json(self) -> Json { return self } }
+impl ToJson for None { fn to_json(self) -> Json { return JsonNull } }
+impl<V: ToJson> ToJson for Some<V> { fn to_json(self) -> Json { return self.value.to_json() } }
+
+impl<V: ToJson> ToJson for Vector<V> {
+    fn to_json(self) -> Json { return JsonArray(self.iterator().map(item => item.to_json()).collect()) }
+}
+
+impl<V: ToJson> ToJson for Map<String, V> {
+    fn to_json(self) -> Json {
+        return JsonObject(self.iterator().map(entry => json_entry(entry.key, entry.value.to_json())).collect())
+    }
+}
+
+fn json_entry(key: String, value: Json) -> Entry<String, Json> { return Entry { key: key, value: value } }
+
+impl FromJson for Json { fn from_json(json: Json) -> Json raises JsonError { return json } }
+
+impl FromJson for Bool {
+    fn from_json(json: Json) -> Bool raises JsonError {
+        return match json {
+            value: Bool => value
+            _ => raise WrongType
+        }
+    }
+}
+
+impl FromJson for Int {
+    fn from_json(json: Json) -> Int raises JsonError {
+        return match json {
+            number: Int => number
+            _ => raise WrongType
+        }
+    }
+}
+
+impl FromJson for Decimal {
+    fn from_json(json: Json) -> Decimal raises JsonError {
+        return match json {
+            number: Decimal => number
+            number: Int => number.to_decimal()
+            _ => raise WrongType
+        }
+    }
+}
+
+impl FromJson for String {
+    fn from_json(json: Json) -> String raises JsonError {
+        return match json {
+            text: String => text
+            _ => raise WrongType
+        }
+    }
+}
+
+impl<V: FromJson> FromJson for Option<V> {
+    fn from_json(json: Json) -> Option<V> raises JsonError {
+        return match json {
+            JsonNull => None
+            other => Some(V.from_json(other))
+        }
+    }
+}
+
+impl<V: FromJson> FromJson for Vector<V> {
+    fn from_json(json: Json) -> Vector<V> raises JsonError {
+        const items = match json {
+            JsonArray(items) => items
+            _ => raise WrongType
+        }
+        var result: Vector<V> = []
+        for item in items { result.add(V.from_json(item) catch error => raise error.within("[{result.size()}]")) }
+        return result
+    }
+}
+
+impl<V: FromJson> FromJson for Map<String, V> {
+    fn from_json(json: Json) -> Map<String, V> raises JsonError {
+        const members = match json {
+            JsonObject(members) => members
+            _ => raise WrongType
+        }
+        var result: Map<String, V> = []
+        for member in members { result.put(member.key, V.from_json(member.value) catch error => raise error.within(member.key)) }
+        return result
+    }
+}
