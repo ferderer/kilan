@@ -155,9 +155,6 @@ abstract sealed class Value {
         if (a == b) {
             return true;
         }
-        if (a == null || b == null) {
-            return false;       // a field of a draft that is not set
-        }
         return switch (a) {
             case Record x -> {
                 if (!(b instanceof Record y) || x.resource || x.type.definition() != y.type.definition()) {
@@ -187,7 +184,6 @@ abstract sealed class Value {
     /** What an interpolation shows. */
     static String text(Object value) {
         return switch (value) {
-            case null -> "_";
             case BigDecimal v -> v.toPlainString();
             case Record v -> v.type.definition().name() + (v.fields.length == 0 ? "" : v.fields.length == 1 ? "(" + text(v.fields[0]) + ")" : fields(v));
             case Variant v -> v.content == null ? v.name : v.content instanceof Record r ? v.name + fields(r) : v.name + "(" + text(v.content) + ")";

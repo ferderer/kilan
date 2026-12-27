@@ -1,6 +1,5 @@
 import skl { Option }
 import skl.collections { Vector }
-import skl.memory { Buffer }
 
 // The compiler describes every type. No program implements these traits.
 pub trait TypeInfo {
@@ -11,8 +10,8 @@ pub trait TypeInfo {
 pub trait RecordInfo<F>: TypeInfo {
     fn fields() -> Vector<F>
 
-    // An object under construction that contains the default values
-    fn draft() -> Draft<Self>
+    // As in a record literal, fields with a default value can be missing. Any other missing field, or a repeated one, is a defect.
+    fn create(values: Vector<FieldValue<Self>>) -> Self
 }
 
 // F describes the fields of the underlying type; it is none if there is no such type.
@@ -20,6 +19,9 @@ pub trait EnumInfo<F>: TypeInfo {
     fn variants() -> Vector<Variant<Self>>
     fn variant(self) -> Variant<Self>
     fn fields() -> Vector<F>
+
+    // Those that the variants do not predefine
+    fn free_fields() -> Vector<F>
 }
 
 // M is the union of all member descriptions.
@@ -31,27 +33,24 @@ pub opaque record Field<T, V> { name: String }
 
 pub fn name<T, V>(self: Field<T, V>) -> String { return self.name }
 pub foreign fn get<T, V>(self: Field<T, V>, object: T) -> V
+// What the declaration of the field states
+pub foreign fn default<T, V>(self: Field<T, V>) -> Option<V>
+pub foreign fn value<T, V>(self: Field<T, V>, value: V) -> FieldValue<T>
+
+// The value of one field for a new object. Only a field creates it, so that both belong together.
+// The type of 'content' is that of the field, which 'T' contains.
+pub opaque record FieldValue<T> { field: String, content: T }
 
 pub opaque record Variant<T> { name: String }
 
 pub fn name<T>(self: Variant<T>) -> String { return self.name }
 // The value, if the variant predefines all fields
 pub foreign fn value<T>(self: Variant<T>) -> Option<T>
-// Contains what the variant predefines and the default values
-pub foreign fn draft<T>(self: Variant<T>) -> Draft<T>
+// Needs values for the free fields, with the same rules as for a record
+pub foreign fn create<T>(self: Variant<T>, values: Vector<FieldValue<T>>) -> T
 
 pub opaque record Member<T, V> { name: String }
 
 pub fn name<T, V>(self: Member<T, V>) -> String { return self.name }
 pub foreign fn get<T, V>(self: Member<T, V>, object: T) -> Option<V>
 pub foreign fn wrap<T, V>(self: Member<T, V>, value: V) -> T
-
-// The variant is empty for a record. The interpreter keeps the values of all fields in 'content'.
-pub opaque record Draft<T> { variant: String, content: Buffer<T> }
-
-pub foreign fn is_set<T, V>(self: Draft<T>, field: Field<T, V>) -> Bool
-pub foreign fn is_predefined<T, V>(self: Draft<T>, field: Field<T, V>) -> Bool
-// Setting a predefined field is a defect.
-pub foreign fn set<T, V>(var self: Draft<T>, field: Field<T, V>, value: V)
-// A field that is not set is a defect.
-pub foreign fn finish<T>(self: Draft<T>) -> T

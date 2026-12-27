@@ -1,6 +1,6 @@
 import skl { Option }
 import skl.collections { Map, Vector }
-import skl.inspection { Draft, EnumInfo, Field, Member, RecordInfo, UnionInfo }
+import skl.inspection { EnumInfo, Field, FieldValue, Member, RecordInfo, UnionInfo }
 
 pub type Json = Int | String | JsonObject | JsonNull
 pub record JsonObject { members: Map<String, Json> }
@@ -41,18 +41,21 @@ impl<V: FromJson> FromJson for Option<V> {
 }
 
 pub trait WritableField<T> { fn write(self, object: T, var members: Map<String, Json>) }
-pub trait ReadableField<T> { fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError }
+pub trait ReadableField<T> { fn read(self, members: Map<String, Json>) -> FieldValue<T> raises JsonError }
 
 impl<T, V: ToJson> WritableField<T> for Field<T, V> {
     fn write(self, object: T, var members: Map<String, Json>) { members.put(self.name(), self.get(object).to_json()) }
 }
 impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
-    fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError {
-        if target.is_predefined(self) { return }
-        match members.get(self.name()) {
-            Some(json) => { target.set(self, V.from_json(json)) }
-            None => { if !target.is_set(self) { raise MissingField } }
+    fn read(self, members: Map<String, Json>) -> FieldValue<T> raises JsonError {
+        const value = match members.get(self.name()) {
+            Some(json) => V.from_json(json)
+            None => match self.default() {
+                Some(value) => value
+                None => raise MissingField
+            }
         }
+        return self.value(value)
     }
 }
 
@@ -63,10 +66,8 @@ pub fn write_record<T: RecordInfo<F>, F: WritableField<T>>(object: T) -> Json {
     return JsonObject(members)
 }
 pub fn read_record<T: RecordInfo<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
-    var target = T.draft()
     const members = members_of(json)
-    for field in T.fields() { field.read(members, var target) }
-    return target.finish()
+    return T.create(T.fields().iterator().map(f => f.read(members)).collect())
 }
 fn members_of(json: Json) -> Map<String, Json> raises JsonError {
     return match json {
@@ -99,9 +100,7 @@ pub fn read_enum<T: EnumInfo<F>, F: ReadableField<T>>(json: Json) -> T raises Js
     const members = members_of(json)
     for variant in T.variants() {
         if members.get("variant").or(JsonNull) == variant.name() {
-            var target = variant.draft()
-            for field in T.fields() { field.read(members, var target) }
-            return target.finish()
+            return variant.create(T.free_fields().iterator().map(f => f.read(members)).collect())
         }
     }
     raise UnknownName

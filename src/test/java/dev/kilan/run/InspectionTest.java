@@ -24,6 +24,7 @@ class InspectionTest {
         import money { Money }
         record Point { x: Int, y: Int = 7 }
         record Empty
+        record Wish { amount: Option<Int> = None }
         record Page<T> { items: Vector<T> }
         record File { path: String }
         impl Resource for File { fn cleanup(self) { } }
@@ -67,11 +68,13 @@ class InspectionTest {
         "for v in Failure.variants() { print(\"{v.value()}\") }~ None/None",
         "const shape: Shape = Point { x: 1 } | const p = Point { x: 1 } | print(\"{is_union(shape)} {is_record(p)} {is_record(Some(1))}\")~ 2 true true",
         "for m in Shape.members() { print(\"{m}\") }~ Member(Empty)/Member(Point)",
-        "var a = Point.draft() | for f in Point.fields() { print(\"{f.name()} {a.is_set(f)}\") | if !a.is_set(f) { a.set(f, 1) } } | print(\"{a.finish()}\")~ x false/y true/Point { x: 1, y: 7 }",
-        "var a = Point.draft() | const b = a | for f in Point.fields() { a.set(f, 3) } | print(\"{a} {b}\")~ "
-            + "Draft { variant: , content: [3, 3] } Draft { variant: , content: [_, 7] }",
-        "const a = Red.variant().draft() | print(\"{a.finish()}\")~ Red",
-        "for f in Code.fields() { print(\"{f.get(Missing)} {Missing.variant().draft().is_predefined(f)}\") }~ 404 true",
+        "for f in Point.fields() { print(\"{f.name()} {f.default()}\") }~ x None/y Some(7)",
+        "for f in Point.fields() { if f.name() == \"x\" { print(\"{Point.create([f.value(1)])}\") } }~ Point { x: 1, y: 7 }",
+        "print(\"{Point.create(Point.fields().iterator().map(f => f.value(3)).collect())} {Empty.create([])}\")~ Point { x: 3, y: 3 } Empty",
+        "print(\"{Red.variant().create([])}\")~ Red",
+        "for f in Failure.free_fields() { print(\"{f.name()}\") } | print(\"{Code.free_fields().size()} {Color.free_fields().size()}\")~ path/retry/0 0",
+        "for f in Code.fields() { print(\"{f.get(Missing)} {f.default()}\") }~ 404 None",
+        "print(\"{Wish.fields().iterator().map(f => f.default()).collect<Vector<Option<Option<Int>>>>()}\")~ Vector([Some(None)])",
     })
     void describesTypes(String statements, String expected) {
         assertEquals(expected, run(statements.replace(") | ", ")\n").replace("} | ", "}\n").replace(") } | ", ") }\n")));
@@ -79,8 +82,9 @@ class InspectionTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
-        "const p = Point.draft().finish() | print(\"{p}\")~ the field 'x' of 'Point' is not set",
-        "for f in Code.fields() { var d = Fine.variant().draft() | d.set(f, 1) | print(\"{d.finish()}\") }~ the variant 'Fine' predefines the field 'value'",
+        "print(\"{Point.create([])}\")~ no value for the field 'x' of 'Point'",
+        "for f in Point.fields() { print(\"{Point.create([f.value(1), f.value(2)])}\") }~ two values for the field 'x' of 'Point'",
+        "for f in Code.fields() { print(\"{Fine.variant().create([f.value(1)])}\") }~ the variant 'Fine' predefines the field 'value'",
     })
     void stopsAtIncompleteObjects(String statements, String message) {
         assertEquals(message, assertThrows(Defect.class, () -> run(statements.replace(" | ", "\n"))).getMessage());

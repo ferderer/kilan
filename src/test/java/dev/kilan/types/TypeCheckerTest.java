@@ -306,7 +306,7 @@ class TypeCheckerTest {
         }
         assertEquals(List.of(), Program.check(sources));
         sources.put("json/json.kl", sources.get("json/json.kl").replace("impl<T, V: FromJson> ReadableField", "impl<T, V> ReadableField"));
-        assertEquals("json/json.kl:53:46: 'V' has no function 'from_json' without 'self'",
+        assertEquals("json/json.kl:52:27: 'V' has no function 'from_json' without 'self'",
             Program.check(sources).stream().map(Object::toString).collect(Collectors.joining("\n")));
     }
 

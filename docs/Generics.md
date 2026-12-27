@@ -122,8 +122,8 @@ What replaces values of a trait:
 
 ```text
 TypeInfo                type_name()
-├── RecordInfo<F>       fields(), draft()
-├── EnumInfo<F>         variants(), variant(), fields()
+├── RecordInfo<F>       fields(), create()
+├── EnumInfo<F>         variants(), variant(), fields(), free_fields()
 └── UnionInfo<M>        members()
 ```
 
@@ -132,13 +132,14 @@ pub trait TypeInfo { fn type_name() -> String }
 
 pub trait RecordInfo<F>: TypeInfo {
     fn fields() -> Vector<F>
-    fn draft() -> Draft<Self>           // contains the default values
+    fn create(values: Vector<FieldValue<Self>>) -> Self
 }
 
 pub trait EnumInfo<F>: TypeInfo {
     fn variants() -> Vector<Variant<Self>>
     fn variant(self) -> Variant<Self>
     fn fields() -> Vector<F>            // those of the underlying type
+    fn free_fields() -> Vector<F>       // without those that the variants predefine
 }
 
 pub trait UnionInfo<M>: TypeInfo { fn members() -> Vector<M> }
@@ -146,10 +147,10 @@ pub trait UnionInfo<M>: TypeInfo { fn members() -> Vector<M> }
 
 | Description | Offers |
 |---|---|
-| `Field<T, V>` | `name()`, `get(object) -> V` |
-| `Variant<T>` | `name()`, `value() -> Option<T>` if everything is predefined, `draft()` |
+| `Field<T, V>` | `name()`, `get(object) -> V`, `default() -> Option<V>`, `value(value) -> FieldValue<T>` |
+| `Variant<T>` | `name()`, `value() -> Option<T>` if everything is predefined, `create(values) -> T` |
 | `Member<T, V>` | `name()`, `get(object) -> Option<V>`, `wrap(value) -> T` |
-| `Draft<T>`, an object under construction | `set(field, value)`, `is_set(field)`, `is_predefined(field)`, `finish() -> T` |
+| `FieldValue<T>` | nothing; it carries the value of one field to `create` |
 
 `F` is the union of all field descriptions, such as `Field<Customer, Int> | Field<Customer, String>`, and `M` that of all members. A description carries the type it belongs to and its own, so a name and its type cannot be separated.
 
@@ -157,20 +158,21 @@ pub trait UnionInfo<M>: TypeInfo { fn members() -> Vector<M> }
 
 ```kl
 impl<T, V: FromJson> ReadableField<T> for Field<T, V> {
-    fn read(self, members: Map<String, Json>, var target: Draft<T>) raises JsonError {
-        if target.is_predefined(self) { return }
-        match members.get(self.name()) {
-            Some(json) => { target.set(self, V.from_json(json)) }
-            None => { if !target.is_set(self) { raise MissingField } }
+    fn read(self, members: Map<String, Json>) -> FieldValue<T> raises JsonError {
+        const value = match members.get(self.name()) {
+            Some(json) => V.from_json(json)
+            None => match self.default() {
+                Some(value) => value
+                None => raise MissingField
+            }
         }
+        return self.value(value)
     }
 }
 
 pub fn read_record<T: RecordInfo<F>, F: ReadableField<T>>(json: Json) -> T raises JsonError {
-    var target = T.draft()
     const members = members_of(json)
-    for field in T.fields() { field.read(members, var target) }
-    return target.finish()
+    return T.create(T.fields().iterator().map(f => f.read(members)).collect())
 }
 ```
 
@@ -186,15 +188,16 @@ impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { r
 
 - **No function asks what kind of type it has.** It requires the kind: `T: EnumInfo<F>`. A record given to a function for enums is an error at the call ⚙.
 - **The bound keeps signatures honest.** `fn f<T>(value: T)` cannot even name the type ⚙.
-- **Default values** are in a draft from the start, so a field that is missing in the JSON keeps its default.
+- **Default values** are an `Option`. For a field of type `Option<String>`, `Some(None)` means that `None` is the default, and `None` that there is none.
+- **An object is created in one step** ⚙. As in a record literal, fields with a default value can be missing. Any other missing field, a repeated one or a predefined one is a defect. An earlier version filled a `Draft` field by field; it needed more functions and a `var` parameter, and half-finished objects could be seen.
+- **`ToJson` and `FromJson` are two traits.** Many types go only one way: a `User` with a password is written without it and cannot be read. A union satisfies `ToJson` through its members, but `from_json` has no `self`, so no member can answer for the union.
 - **Predefined fields** of an enum are written but not read.
 - **All variants of an enum** can be listed, for example to find a status by its code (Core §15) ⚙.
 - **A union has no name of its own.** `type Shape = Circle | Square` is the same type as `Circle | Square`, so `type_name()` can only list the members.
 - An opaque record satisfies only `TypeInfo` outside of its module, like `Int` and `String` ⚙.
-- **Candidate:** `Ref` and resources satisfy only `TypeInfo`, too. They are objects with an identity, not data that can be read from a text.
-- **Candidate:** `type_name()` is the text of the type with its arguments, `Page<Int>`, and without its module. The members of a union are sorted by name, in the text as in `members()`, because `A | B` and `B | A` are the same type.
-- **Candidate:** a function that the program declares goes before one of these traits, so an enum can have its own `variant()`.
-- An unset field at `finish()` and a predefined one at `set()` are defects ⚙.
+- `Ref` and resources satisfy only `TypeInfo`, too. They are objects with an identity, not data that can be read from a text.
+- `type_name()` is the text of the type with its arguments, `Page<Int>`, and without its module. The members of a union are sorted by name, in the text as in `members()`, because `A | B` and `B | A` are the same type.
+- A function that the program declares goes before one of these traits, so an enum can have its own `variant()`.
 - An `impl` for a union goes before the rule that a union has the traits of its members ⚙. Otherwise `Shape` would be written without the name of its member and could not be read again.
 
 ⚙ The traits and descriptions are in `skl.inspection`. `src/test/resources/json` uses them to read and write records, nested and optional fields, enums and unions.
