@@ -1,0 +1,48 @@
+import skl { Option, print }
+import skl.algorithms { find }
+import skl.collections { Map, Set, Vector }
+import skl.iteration { Bidirectional, Forward }
+
+fn backwards<T, R: Bidirectional<T>>(items: R) -> Vector<T> {
+    var result: Vector<T> = []
+    var position = items.end()
+    while position != items.begin() {
+        position = items.before(position)
+        result.add(items[position])
+    }
+    return result
+}
+
+// Only what 'Forward' requires
+record Squares { count: Int }
+impl Forward<Int> for Squares {
+    type Position = Int
+
+    fn begin(self) -> Position { return 0 }
+    fn end(self) -> Position { return self.count }
+    fn after(self, position: Position) -> Position { return position + 1 }
+    fn at(self, position: Position) -> Int { return position * position }
+}
+
+fn main() {
+    const text = "x=ä"
+    for byte in text.bytes() { print("{byte}") }
+    match find(text.bytes(), b'=') {
+        Some(position) => { print("found at {position}") }
+        None => { }
+    }
+    const turned: String = backwards(text.chars()).iterator().collect()
+    print("{turned} {backwards(1..4)} {backwards(text.bytes())}")
+
+    for square in Squares(3) { print("{square}") }
+    const large: Vector<Int> = Squares(5).iterator().filter(n => n > 3).collect()
+    print("{large} {Squares(5).distance(1, 4)}")
+
+    const ages: Map<String, Int> = ["Ada": 36, "Bob": 41]
+    for entry in ages { print("{entry.key} {entry.value}") }
+    const names: Set<String> = ages.iterator().map(entry => entry.key).collect()
+    for name in names { print(name) }
+
+    for _ in 5..0 { print("never") }
+    print("{(2..6).distance(2, 6)}")
+}

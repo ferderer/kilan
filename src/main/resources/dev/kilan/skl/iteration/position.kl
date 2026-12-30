@@ -1,5 +1,6 @@
-import skl { Equatable }
+import skl { Equatable, Option }
 
+// Several passes over positions, which are plain values. A type implements the strongest of these traits that it can keep.
 pub trait Forward<T> {
     type Position: Equatable
 
@@ -16,6 +17,20 @@ pub trait Forward<T> {
             steps = steps + 1
         }
         return steps
+    }
+
+    fn iterator(self) -> Steps<T, Self> { return Steps { items: self, position: self.begin() } }
+}
+
+// One pass over the positions, from the first to the last.
+pub opaque record Steps<T, R: Forward<T>> { items: R, position: R.Position }
+
+impl<T, R: Forward<T>> InputIterator<T, none> for Steps<T, R> {
+    fn next(var self) -> Option<T> {
+        if self.position == self.items.end() { return None }
+        const item = self.items[self.position]
+        self.position = self.items.after(self.position)
+        return Some(item)
     }
 }
 

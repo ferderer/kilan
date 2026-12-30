@@ -1,21 +1,20 @@
-import skl { Option }
-
-// The value of `first..end`. It yields 'first' but not 'end'.
+// The value of `first..end`. It contains 'first' but not 'end'. A position is the number itself.
 pub opaque record Range { first: Int, end: Int }
 
-impl Iterable<Int, none> for Range {
-    type Iterator = RangeIterator
+impl Forward<Int> for Range {
+    type Position = Int
 
-    fn iterator(self) -> Iterator { return RangeIterator { next_value: self.first, end: self.end } }
+    fn begin(self) -> Position { return self.first }
+    fn end(self) -> Position { return self.end < self.first ? self.first : self.end }
+    fn after(self, position: Position) -> Position { return position + 1 }
+    fn at(self, position: Position) -> Int { return position }
+    fn distance(self, first: Position, last: Position) -> Int { return last - first }
 }
 
-pub opaque record RangeIterator { next_value: Int, end: Int }
+impl Bidirectional<Int> for Range {
+    fn before(self, position: Position) -> Position { return position - 1 }
+}
 
-impl InputIterator<Int, none> for RangeIterator {
-    fn next(var self) -> Option<Int> {
-        if self.next_value >= self.end { return None }
-        const value = self.next_value
-        self.next_value = self.next_value + 1
-        return Some(value)
-    }
+impl RandomAccess<Int> for Range {
+    fn advance(self, position: Position, steps: Int) -> Position { return position + steps }
 }

@@ -1,4 +1,4 @@
-import skl.iteration { Bidirectional, Forward, InputIterator, Iterable }
+import skl.iteration { Bidirectional, Forward }
 
 // The characters of a text. They have different sizes, so there is no direct way to the one with a certain number.
 pub opaque record Chars { text: String }
@@ -24,23 +24,6 @@ pub fn slice(self: Chars, first: CharPosition, last: CharPosition) -> String { r
 
 // Goes through the whole text.
 pub fn count(self: Chars) -> Int { return self.distance(self.begin(), self.end()) }
-
-impl Iterable<Char, none> for Chars {
-    type Iterator = CharIterator
-
-    fn iterator(self) -> Iterator { return CharIterator { chars: self, position: self.begin() } }
-}
-
-pub opaque record CharIterator { chars: Chars, position: CharPosition }
-
-impl InputIterator<Char, none> for CharIterator {
-    fn next(var self) -> Option<Char> {
-        if self.position == self.chars.end() { return None }
-        const char = self.chars[self.position]
-        self.position = self.chars.after(self.position)
-        return Some(char)
-    }
-}
 
 // What an index counts depends on how the platform stores a text.
 foreign fn last_index(text: String) -> Int

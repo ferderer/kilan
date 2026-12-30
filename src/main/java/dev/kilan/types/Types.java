@@ -1120,12 +1120,12 @@ public final class Types {
 
     /** What a 'for' loop over the type yields and the errors that it can raise, or null. */
     List<Type> itemOf(Type type, Position at) {
-        for (String trait : List.of("Iterable", "InputIterator")) {
+        for (String trait : List.of("Forward", "InputIterator")) {
             Definition definition = library("skl.iteration", trait);
             Map<Parameter, Type> substitution = variables(definition.parameters, at);
             Named wanted = new Named(definition, List.copyOf(substitution.values()));
             if (fits(type, wanted)) {
-                return List.of(resolve(wanted.arguments().getFirst()), wanted.arguments().getLast());
+                return List.of(resolve(wanted.arguments().getFirst()), trait.equals("Forward") ? Type.NONE : wanted.arguments().getLast());
             }
         }
         return null;

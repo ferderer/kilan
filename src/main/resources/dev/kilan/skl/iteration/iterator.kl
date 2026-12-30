@@ -1,6 +1,7 @@
 import skl { Option }
 import skl.collections { FromItems }
 
+// One pass that can fail, such as reading a file. What allows several passes is a 'Forward'.
 pub trait InputIterator<T, E> {
     fn next(var self) -> Option<T> raises E
 
@@ -19,12 +20,6 @@ pub trait InputIterator<T, E> {
     }
 
     fn collect<C: FromItems<T>>(self) -> C raises E { return C.from_items(self) }
-}
-
-pub trait Iterable<T, E> {
-    type Iterator: InputIterator<T, E>
-
-    fn iterator(self) -> Iterator
 }
 
 pub opaque record MapIterator<I, T, U, E, F> { source: I, f: fn(T) -> U raises F }

@@ -69,7 +69,7 @@ import skl.collections { Map, Vector }
 
 | Construct | Uses |
 |---|---|
-| `for` | `Iterable`, `InputIterator` and, through `next`, `Option` |
+| `for` | `Forward`, `InputIterator` and, through `next`, `Option` |
 | `[...]` | `FromItems`, `Vector`, `Entry` |
 | `..` | `Range` in `skl.iteration` |
 | `==` | `Equatable` |
@@ -136,10 +136,10 @@ fn first_word(text: String) -> String {
 
 | View | Type | Element |
 |---|---|---|
-| `text.bytes()` | `Buffer<Byte>`, always UTF-8 | `Byte` |
-| `text.chars()` | `Chars`, which is `Bidirectional` and `Iterable` | `Char` |
+| `text.bytes()` | `Buffer<Byte>`, which is `RandomAccess`; always UTF-8 | `Byte` |
+| `text.chars()` | `Chars`, which is `Bidirectional` | `Char` |
 
-- **Candidate:** `Chars` offers positions instead of being an iterator. A position always lies between two characters. It is opaque, so nobody can calculate one. `chars.count()` goes through the whole text.
+- `Chars` is not `RandomAccess`, because characters have different sizes in UTF-8. A position always lies between two characters. It is opaque, so nobody can calculate one. `chars.count()` goes through the whole text.
 - **Candidate:** `bytes.to_string()` returns an `Option<String>`, because not all bytes are a text. `collect` builds a `String` from characters.
 - `Char` and `Byte` can be compared among themselves but are not numbers. Conversions have names: `char.code()`, `number.to_char()`, `char.digit()`, `byte.to_int()`, `number.to_byte()`.
 - A `Char` is never one of the surrogates U+D800 to U+DFFF. Those are halves of UTF-16 and no characters.
@@ -464,12 +464,9 @@ pub trait InputIterator<T, E> {
     // also filter and fold
 }
 
-pub trait Iterable<T, E> {
-    type Iterator: InputIterator<T, E>
-
-    fn iterator(self) -> Iterator
-}
 ```
+
+A collection offers one with `iterator()`, which it receives from `Forward` (§8.2).
 
 ```kl
 for customer in customers {
@@ -489,7 +486,7 @@ while true {
 }
 ```
 
-- An iterator is itself iterable.
+- `for` accepts an `InputIterator` or a `Forward`, whose `iterator()` it calls.
 - **Whoever passes on an `InputIterator` cannot use it afterwards.** It may read from a file, where a second pass is impossible. Assigning it, storing it, passing it as an argument, calling `map` or `collect` on it and using it in `for` count as passing on; calling `next` does not. An algorithm takes it as an ordinary parameter and advances its own copy.
 - Errors of `next` propagate like those of any call.
 - `0..10` creates a library value that yields 0 to 9.
@@ -532,6 +529,9 @@ pub trait Forward<T> {
         }
         return steps
     }
+
+    // One pass from the first position to the last
+    fn iterator(self) -> Steps<T, Self> { return Steps { items: self, position: self.begin() } }
 }
 
 pub trait Bidirectional<T>: Forward<T> {
@@ -547,6 +547,8 @@ pub trait Writable<T>: Forward<T> {
 }
 ```
 
+**A type implements the strongest trait that it can keep.** `Forward` is the smallest one that is enough for `for`, `map` and `filter`; whoever implements it needs nothing else for them. `Steps` is the `InputIterator` that goes through any `Forward`.
+
 `items[position]` calls `at` to read and `place` to change. A collection decides which places it offers: a `Map` those of its values but not of its keys.
 
 `end` is the position after the last element. A range is a pair of positions that includes the first and excludes the last.
@@ -554,9 +556,9 @@ pub trait Writable<T>: Forward<T> {
 | Capability | Guarantee | Examples | Enables |
 |---|---|---|---|
 | `InputIterator` | One pass; may fail | CSV reader, database cursor | `map`, `filter`, `reduce` |
-| `Forward` | Several passes, positions can be kept | Singly linked list | `find`, `adjacent_find` |
-| `Bidirectional` | Also backwards | Doubly linked list | `reverse` |
-| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Array` | `sort`, fast binary search |
+| `Forward` | Several passes, positions can be kept | Singly linked list, `Map`, `Set` | `for`, `find`, `adjacent_find` |
+| `Bidirectional` | Also backwards | Doubly linked list, `Chars` | `reverse` |
+| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Buffer`, `Range` | `sort`, fast binary search |
 | `Writable` | Elements can be replaced; combines with any row from `Forward` on | `Vector`, lists | In-place algorithms |
 
 Contract:
@@ -565,7 +567,7 @@ Contract:
 - Changing an element through `place` keeps all positions valid.
 - After insertion or removal, older positions are stale unless the container promises more. Using a stale position, or one from another container, yields some element or stops the program as a defect. It never accesses foreign memory.
 - `at(end)` and moving beyond either end are defects.
-- Position operations do not raise errors. Only `InputIterator` can fail.
+- Position operations do not raise errors. Only `InputIterator` can fail. A source that is opened anew for each pass and can fail doing so is no `Forward`; it has a function that returns an `InputIterator`.
 
 A container defines its position type:
 

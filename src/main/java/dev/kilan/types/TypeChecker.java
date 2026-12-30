@@ -612,7 +612,7 @@ public final class TypeChecker {
                 Type items = throughRef(value(s.items(), null));
                 List<Type> found = items == Special.UNKNOWN ? List.of(items, items) : types.itemOf(items, s.at());
                 if (found == null) {
-                    error(s.items().at(), "'for' cannot go through '" + types.complete(items) + "'", items == Type.STRING ? TEXT_HINT : "it needs an 'Iterable' or an 'InputIterator'");
+                    error(s.items().at(), "'for' cannot go through '" + types.complete(items) + "'", items == Type.STRING ? TEXT_HINT : "it needs a 'Forward' or an 'InputIterator'");
                     found = List.of(Special.UNKNOWN, Special.UNKNOWN);
                 }
                 Type item = found.getFirst();

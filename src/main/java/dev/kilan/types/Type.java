@@ -19,7 +19,7 @@ public sealed interface Type {
     Type CHAR = new Basic("Char");
     Type BYTE = new Basic("Byte");
     Type STRING = new Basic("String");
-    /** The empty union, as in {@code Iterable<T, none>}. */
+    /** The empty union, as in {@code InputIterator<T, none>}. */
     Type NONE = new Union(new LinkedHashSet<>(), null);
 
     enum Special implements Type {

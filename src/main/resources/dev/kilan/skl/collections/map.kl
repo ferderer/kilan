@@ -1,5 +1,5 @@
 import skl { Equatable, Option }
-import skl.iteration { InputIterator, Iterable }
+import skl.iteration { Forward, InputIterator }
 
 // Both search from the start for now. Hashing follows with the interpreter.
 pub opaque record Map<K, V> { entries: Vector<Entry<K, V>> }
@@ -31,11 +31,18 @@ impl<K: Equatable, V> FromItems<Entry<K, V>> for Map<K, V> {
     }
 }
 
-impl<K, V> Iterable<Entry<K, V>, none> for Map<K, V> {
-    type Iterator = VectorIterator<Entry<K, V>>
+// The order has no meaning.
+impl<K, V> Forward<Entry<K, V>> for Map<K, V> {
+    type Position = ItemPosition
 
-    fn iterator(self) -> Iterator { return self.entries.iterator() }
+    fn begin(self) -> Position { return ItemPosition(0) }
+    fn end(self) -> Position { return ItemPosition(self.entries.size()) }
+    fn after(self, position: Position) -> Position { return ItemPosition(position.index + 1) }
+    fn at(self, position: Position) -> Entry<K, V> { return self.entries[position.index] }
 }
+
+// A place in a 'Map' or a 'Set'. It is not a number, so that nobody takes 'ages[7]' for the entry with the key 7.
+pub opaque record ItemPosition { index: Int }
 
 pub opaque record Set<T> { items: Vector<T> }
 
@@ -58,4 +65,13 @@ impl<T: Equatable> FromItems<T> for Set<T> {
         for item in items { result.add(item) }
         return result
     }
+}
+
+impl<T> Forward<T> for Set<T> {
+    type Position = ItemPosition
+
+    fn begin(self) -> Position { return ItemPosition(0) }
+    fn end(self) -> Position { return ItemPosition(self.items.size()) }
+    fn after(self, position: Position) -> Position { return ItemPosition(position.index + 1) }
+    fn at(self, position: Position) -> T { return self.items[position.index] }
 }

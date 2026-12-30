@@ -94,7 +94,7 @@ class TypeCheckerTest {
         "const x = []~ the type of this empty collection is not known (state it, as in 'const names: Vector<String> = []')",
         "const x = Ref([])~ the type of this empty collection is not known (state it, as in 'const names: Vector<String> = []')",
         "const x: Map<Int, Int> = [1]~ 'Map<Int, Int>' needs a key for every value (write 'key: value')",
-        "for i in n { }~ 'for' cannot go through 'Int' (it needs an 'Iterable' or an 'InputIterator')",
+        "for i in n { }~ 'for' cannot go through 'Int' (it needs a 'Forward' or an 'InputIterator')",
         "n == 1~ this value is not used (an assignment is written with '=')",
         "const x = print(s)~ this call returns nothing",
         "n.foo()~ 'Int' has no function 'foo'",

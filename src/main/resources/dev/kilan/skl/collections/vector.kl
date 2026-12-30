@@ -1,5 +1,5 @@
 import skl { Option }
-import skl.iteration { Bidirectional, Forward, InputIterator, Iterable, RandomAccess, Writable }
+import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess, Writable }
 import skl.memory { Buffer, buffer }
 
 pub opaque record Vector<T> { items: Buffer<T> }
@@ -48,21 +48,4 @@ impl<T> RandomAccess<T> for Vector<T> {
 
 impl<T> Writable<T> for Vector<T> {
     fn place(var self, position: Position) -> var T { return self.items[position] }
-}
-
-impl<T> Iterable<T, none> for Vector<T> {
-    type Iterator = VectorIterator<T>
-
-    fn iterator(self) -> Iterator { return VectorIterator { items: self, next_index: 0 } }
-}
-
-pub opaque record VectorIterator<T> { items: Vector<T>, next_index: Int }
-
-impl<T> InputIterator<T, none> for VectorIterator<T> {
-    fn next(var self) -> Option<T> {
-        if self.next_index == self.items.size() { return None }
-        const value = self.items[self.next_index]
-        self.next_index = self.next_index + 1
-        return Some(value)
-    }
 }

@@ -1,4 +1,5 @@
 import skl { Option }
+import skl.iteration { Bidirectional, Forward, RandomAccess, Writable }
 
 // A sequence of values with a fixed capacity. All collections are built on it.
 pub opaque record Buffer<T>
@@ -13,6 +14,28 @@ pub foreign fn place<T>(var self: Buffer<T>, index: Int) -> var T
 // Adding to a full buffer and removing from an empty one are defects.
 pub foreign fn push<T>(var self: Buffer<T>, value: T)
 pub foreign fn pop<T>(var self: Buffer<T>) -> T
+
+impl<T> Forward<T> for Buffer<T> {
+    type Position = Int
+
+    fn begin(self) -> Position { return 0 }
+    fn end(self) -> Position { return self.length() }
+    fn after(self, position: Position) -> Position { return position + 1 }
+    fn at(self, position: Position) -> T { return self.at(position) }
+    fn distance(self, first: Position, last: Position) -> Int { return last - first }
+}
+
+impl<T> Bidirectional<T> for Buffer<T> {
+    fn before(self, position: Position) -> Position { return position - 1 }
+}
+
+impl<T> RandomAccess<T> for Buffer<T> {
+    fn advance(self, position: Position, steps: Int) -> Position { return position + steps }
+}
+
+impl<T> Writable<T> for Buffer<T> {
+    fn place(var self, position: Position) -> var T { return self.place(position) }
+}
 
 // A copy with another capacity.
 pub fn resized<T>(self: Buffer<T>, capacity: Int) -> Buffer<T> {

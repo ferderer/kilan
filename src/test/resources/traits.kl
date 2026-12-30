@@ -1,6 +1,6 @@
 import skl { Option, print }
 import skl.collections { Set, Vector }
-import skl.iteration { Forward, InputIterator, Iterable }
+import skl.iteration { Forward, InputIterator }
 
 record Customer { name: String, is_active: Bool }
 

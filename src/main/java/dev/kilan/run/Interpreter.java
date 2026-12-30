@@ -904,7 +904,7 @@ public final class Interpreter {
     }
 
     private Exit loop(For loop, Frame frame) {
-        Definition iterable = types.library(ITERATION, "Iterable");
+        Definition forward = types.library(ITERATION, "Forward");
         Definition input = types.library(ITERATION, "InputIterator");
         Type type = exact(loop.items(), frame);
         Object items = read(loop.items(), frame);
@@ -913,8 +913,8 @@ public final class Interpreter {
             items = Value.share(open(items).content);
         }
         Object source = items;
-        if (argumentsOf(iterable, type) != null) {
-            source = callLibrary(iterable, "iterator", type, items);
+        if (argumentsOf(forward, type) != null) {
+            source = callLibrary(forward, "iterator", type, items);
             type = typeOf(source);
         }
         Place iterator = new Place.Variable(isFresh(loop.items(), frame) || source != items ? source : Value.share(source), true);
@@ -1187,7 +1187,7 @@ public final class Interpreter {
         if (type.definition() == vectorType.definition()) {
             return all;
         }
-        Object iterator = callLibrary(types.library(ITERATION, "Iterable"), "iterator", vectorType, all);
+        Object iterator = callLibrary(types.library(ITERATION, "Forward"), "iterator", vectorType, all);
         Definition trait = types.library(COLLECTIONS, "FromItems");
         Function function = types.functions(trait).get("from_items");
         Map<Type.Parameter, Type> arguments = argumentsOf(trait, type);
