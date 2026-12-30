@@ -1,6 +1,5 @@
 import skl { Option }
 import skl.collections { Entry, Map, Vector }
-import skl.text { to_utf8 }
 
 pub type Json = Bool | Int | Decimal | String | JsonArray | JsonObject | JsonNull
 pub record JsonArray { items: Vector<Json> }
@@ -12,7 +11,8 @@ pub enum JsonError: JsonPath { WrongType, MissingField, UnknownName }
 pub record JsonPath { path: String = "" }
 
 pub fn within(self: JsonError, name: String) -> JsonError {
-    const path = self.path.is_empty() || to_utf8(self.path)[0] == 91 ? "{name}{self.path}" : "{name}.{self.path}"
+    const chars = self.path.chars()
+    const path = self.path.is_empty() || chars[chars.begin()] == '[' ? "{name}{self.path}" : "{name}.{self.path}"
     return match self {
         WrongType => WrongType { path: path }
         MissingField => MissingField { path: path }

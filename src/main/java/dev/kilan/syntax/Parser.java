@@ -2,6 +2,7 @@ package dev.kilan.syntax;
 
 import dev.kilan.syntax.Ast.*;
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -557,7 +558,7 @@ public final class Parser {
         Token token = current();
         Position at = token.at();
         return switch (token.type()) {
-            case INTEGER, DECIMAL, STRING, STRING_START -> literal();
+            case INTEGER, DECIMAL, CHARACTER, STRING, STRING_START -> literal();
             case NAME -> new Name(at, next().text());
             case TYPE_NAME -> {
                 String name = next().text();
@@ -604,7 +605,8 @@ public final class Parser {
                 }
             }
             case DECIMAL -> new DecimalLiteral(at, new BigDecimal(token.text().replace("_", "")));
-            case STRING -> new StringLiteral(at, unescape(token.text().substring(1, token.text().length() - 1), at));
+            case CHARACTER -> token.text().startsWith("b") ? byteLiteral(token) : characterLiteral(token);
+            case STRING -> new StringLiteral(at, unescape(token.text().substring(1, token.text().length() - 1), at, "\"\\{}"));
             case STRING_START -> string(at);
             default -> new BooleanLiteral(at, token.text().equals("true"));
         };
@@ -615,7 +617,7 @@ public final class Parser {
         while (!at(TokenType.STRING_END)) {
             Token token = next();
             if (token.type() == TokenType.TEXT) {
-                parts.add(new StringLiteral(token.at(), unescape(token.text(), token.at())));
+                parts.add(new StringLiteral(token.at(), unescape(token.text(), token.at(), "\"\\{}")));
             } else {
                 parts.add(bracketed(this::expression));
                 if (!at(TokenType.EXPRESSION_END)) {
@@ -631,23 +633,67 @@ public final class Parser {
         return parts.size() == 1 && parts.getFirst() instanceof StringLiteral text ? new StringLiteral(at, text.value()) : new Interpolation(at, List.copyOf(parts));
     }
 
-    private String unescape(String text, Position at) {
-        StringBuilder result = new StringBuilder(text.length());
+    /** @param quoted what may stand after a backslash for itself, besides the escapes of invisible characters */
+    private String unescape(String text, Position at, String quoted) {
+        StringBuilder result = new StringBuilder();
         for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\\') {
-                char escaped = text.charAt(++i);
-                switch (escaped) {
-                    case 'n' -> result.append('\n');
-                    case 't' -> result.append('\t');
-                    case '"', '\\', '{', '}' -> result.append(escaped);
-                    default -> diagnostics.add(new Diagnostic(at, "unknown escape '\\" + escaped + "'", "allowed are \\n \\t \\\" \\\\ \\{ \\}"));
-                }
+            char character = text.charAt(i);
+            if (character != '\\') {
+                result.append(character);
+                continue;
+            }
+            char escaped = text.charAt(++i);
+            if (escaped == 'n') {
+                result.append('\n');
+            } else if (escaped == 't') {
+                result.append('\t');
+            } else if (escaped == 'r') {
+                result.append('\r');
+            } else if (escaped == 'u') {
+                int end = text.indexOf('}', i);
+                result.append(codePoint(text.startsWith("{", i + 1) && end > 0 ? text.substring(i + 2, end) : "", at));
+                i = Math.max(i, end);
+            } else if (quoted.indexOf(escaped) >= 0) {
+                result.append(escaped);
             } else {
-                result.append(c);
+                String allowed = String.join(" ", quoted.chars().mapToObj(c -> "\\" + (char) c).toList());
+                diagnostics.add(new Diagnostic(at, "unknown escape '\\" + escaped + "'", "allowed are \\n \\t \\r \\u{...} " + allowed));
             }
         }
         return result.toString();
+    }
+
+    private String codePoint(String digits, Position at) {
+        int code = digits.matches("[0-9A-Fa-f]{1,6}") ? Integer.parseInt(digits, 16) : -1;
+        if (!Character.isValidCodePoint(code) || code >= Character.MIN_SURROGATE && code <= Character.MAX_SURROGATE) {
+            diagnostics.add(new Diagnostic(at, "this is not the number of a character", "write it in hexadecimal digits, as in \\u{E4}; the largest is 10FFFF"));
+            return "?";
+        }
+        return Character.toString(code);
+    }
+
+    private Expression characterLiteral(Token token) {
+        int errors = diagnostics.size();
+        String text = unescape(token.text().substring(1, token.text().length() - 1), token.at(), "'\\");
+        if (text.codePointCount(0, text.length()) != 1 && diagnostics.size() == errors) {
+            boolean combined = text.length() > 1 && Normalizer.normalize(text, Normalizer.Form.NFC).codePoints().count() == 1;
+            diagnostics.add(new Diagnostic(token.at(), text.isEmpty() ? "a character is missing between the quotes" : "a 'Char' contains exactly one character",
+                combined ? "this one consists of a letter and a separate accent" : "a text is written in double quotes"));
+        }
+        return new CharLiteral(token.at(), text.isEmpty() ? '?' : text.codePointAt(0));
+    }
+
+    private Expression byteLiteral(Token token) {
+        String content = token.text().substring(2, token.text().length() - 1);
+        if (content.matches("\\\\x[0-9A-Fa-f]{2}")) {
+            return new ByteLiteral(token.at(), (byte) Integer.parseInt(content.substring(2), 16));
+        }
+        int errors = diagnostics.size();
+        String text = content.startsWith("\\x") ? "" : unescape(content, token.at(), "'\\");
+        if ((text.length() != 1 || text.charAt(0) > 127) && diagnostics.size() == errors) {
+            diagnostics.add(new Diagnostic(token.at(), "a 'Byte' is one ASCII character or two hexadecimal digits", "as in b'a' or b'\\xFF'"));
+        }
+        return new ByteLiteral(token.at(), (byte) (text.isEmpty() ? 0 : text.charAt(0)));
     }
 
     private List<FieldValue> fieldValues() {
@@ -694,7 +740,7 @@ public final class Parser {
             expect(")");
             return new CasePattern(at, qualifier, name, Optional.of(content));
         }
-        if (at(TokenType.INTEGER) || at(TokenType.DECIMAL) || at(TokenType.STRING_START) || at("true") || at("false")) {
+        if (at(TokenType.INTEGER) || at(TokenType.DECIMAL) || at(TokenType.CHARACTER) || at(TokenType.STRING_START) || at("true") || at("false")) {
             Expression literal = literal();
             if (literal instanceof Interpolation) {
                 throw new SyntaxError(new Diagnostic(at, "a pattern cannot contain expressions", ""));

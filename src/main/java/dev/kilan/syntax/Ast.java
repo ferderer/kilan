@@ -147,6 +147,11 @@ public sealed interface Ast {
 
     record BooleanLiteral(Position at, boolean value) implements Expression {}
 
+    /** @param value the code point, which is never a surrogate */
+    record CharLiteral(Position at, int value) implements Expression {}
+
+    record ByteLiteral(Position at, byte value) implements Expression {}
+
     record StringLiteral(Position at, String value) implements Expression {}
 
     /** A string with expressions; static parts are string literals. */

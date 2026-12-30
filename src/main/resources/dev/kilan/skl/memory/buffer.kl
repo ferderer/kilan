@@ -1,3 +1,5 @@
+import skl { Option }
+
 // A sequence of values with a fixed capacity. All collections are built on it.
 pub opaque record Buffer<T>
 
@@ -25,3 +27,6 @@ pub fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> Buffer<T> {
     for index in first..last { result.push(self[index]) }
     return result
 }
+
+// Reads UTF-8. None if the bytes are not valid.
+pub foreign fn to_string(self: Buffer<Byte>) -> Option<String>

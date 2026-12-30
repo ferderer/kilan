@@ -239,7 +239,7 @@ class ParserTest {
         "const a: int = 1;         2:10: expected a type, found 'int' (type names start with an uppercase letter)",
         "match a { Add(b, c) => d };  2:16: only the value of a record with one field can stand in parentheses (match with 'name: Type' and read the fields)",
         "enum;                    2:1: expected an expression, found 'enum'",
-        "const a = \"\\q\";        2:12: unknown escape '\\q' (allowed are \\n \\t \\\" \\\\ \\{ \\})",
+        "const a = \"\\q\";        2:12: unknown escape '\\q' (allowed are \\n \\t \\r \\u{...} \\\" \\\\ \\{ \\})",
     })
     void explainsMistakes(String statement, String expected) {
         assertEquals(expected, errors("fn f() {\n" + statement + "\n}"));

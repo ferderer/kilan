@@ -1,0 +1,22 @@
+import skl { Option, print }
+import skl.algorithms { find }
+import skl.collections { Map, Set, Vector }
+import skl.memory { Buffer }
+fn kind(char: Char) -> String { return match char { 'ä' => "umlaut"
+  '\'' => "quote"
+  _ => "other" } }
+fn main() {
+    const text = "aä😀\u{1F1E9}\r"
+    print("{text.chars().count()} {text.bytes().length()} {text.bytes()}")
+    for char in text.chars() { print("{char.code()} {kind(char)}") }
+    const chars = text.chars()
+    const last = chars.before(chars.before(chars.end()))
+    print("{chars[last].code()} {chars.slice(chars.begin(), last)}")
+    const upper: String = "a-b-c".chars().iterator().filter(c => c != '-').collect()
+    print("{upper} {upper.bytes().to_string()}")
+    print("{'a' < 'b'} {b'a' == b'\x61'} {b'\xFF'.to_int()} {b'\xFF' > b'a'} {228.to_char()} {55296.to_char()} {256.to_byte()} {'7'.digit()} {'x'.digit()}")
+    match find("x=1".chars(), '=') { Some(p) => { print("x=1".chars().slice("x=1".chars().begin(), p)) }
+        None => { } }
+    const names: Map<Char, Int> = ['a': 1, 'b': 2]
+    print("{names.get('b')} {'{'} {'}'} {"'"}")
+}

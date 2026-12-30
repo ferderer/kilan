@@ -56,6 +56,8 @@ public final class TypeChecker {
     /** All types of a program and what was found out about its parts. */
     public record Result(Types types, Facts facts) {}
 
+    private static final String TEXT_HINT = "'chars' offers the characters of a text, 'bytes' its bytes in UTF-8";
+
     private final Types types;
     private final Facts facts;
     private final Services services;
@@ -610,7 +612,7 @@ public final class TypeChecker {
                 Type items = throughRef(value(s.items(), null));
                 List<Type> found = items == Special.UNKNOWN ? List.of(items, items) : types.itemOf(items, s.at());
                 if (found == null) {
-                    error(s.items().at(), "'for' cannot go through '" + types.complete(items) + "'", "it needs an 'Iterable' or an 'InputIterator'");
+                    error(s.items().at(), "'for' cannot go through '" + types.complete(items) + "'", items == Type.STRING ? TEXT_HINT : "it needs an 'Iterable' or an 'InputIterator'");
                     found = List.of(Special.UNKNOWN, Special.UNKNOWN);
                 }
                 Type item = found.getFirst();
@@ -784,6 +786,10 @@ public final class TypeChecker {
             hint = "the value can be missing; use 'match' or 'or'";
         } else if (to == Type.DECIMAL && from == Type.INT) {
             hint = "a 'Decimal' is written with a point, as in '1.0'";
+        } else if (to == Type.CHAR && from == Type.STRING) {
+            hint = "a character is written like 'a'";
+        } else if (to == Type.BYTE && (from == Type.CHAR || from == Type.INT)) {
+            hint = "a byte is written like b'a' or b'\\xFF'";
         } else if (to == Type.STRING && from instanceof Type.Basic) {
             hint = "write \"{value}\"";
         }
@@ -815,6 +821,8 @@ public final class TypeChecker {
             case IntegerLiteral e -> Type.INT;
             case DecimalLiteral e -> Type.DECIMAL;
             case BooleanLiteral e -> Type.BOOL;
+            case CharLiteral e -> Type.CHAR;
+            case ByteLiteral e -> Type.BYTE;
             case StringLiteral e -> Type.STRING;
             case Interpolation e -> {
                 for (Expression part : e.parts()) {
@@ -1227,7 +1235,7 @@ public final class TypeChecker {
         Method method = types.method(type, "at", index.at());
         if (method == null || method.function().parameters().size() != 1) {
             value(index.index(), null);
-            error(index.at(), "'" + types.complete(type) + "' has no elements to access with '[...]'", "it would need a function 'at'");
+            error(index.at(), "'" + types.complete(type) + "' has no elements to access with '[...]'", type == Type.STRING ? TEXT_HINT : "it would need a function 'at'");
             return Special.UNKNOWN;
         }
         facts.targets.put(index, new Facts.Target(method.function(), method.substitution()));
@@ -1605,11 +1613,13 @@ public final class TypeChecker {
                     return comparison ? Type.BOOL : left == Special.UNKNOWN ? right : left;
                 }
                 boolean numbers = left == right && (left == Type.INT || left == Type.DECIMAL && !operator.equals("%"));
-                if (!numbers) {
+                boolean ordered = comparison && left == right && (left == Type.CHAR || left == Type.BYTE);
+                if (!numbers && !ordered) {
                     boolean text = operator.equals("+") && (left == Type.STRING || right == Type.STRING);
                     error(binary.at(), "'" + operator + "' does not work with '" + types.complete(left) + "' and '" + types.complete(right) + "'",
                         text ? "join texts as in \"{first}{second}\"" : left == Type.INT && right == Type.DECIMAL || left == Type.DECIMAL && right == Type.INT
-                            ? "both must be 'Int' or both 'Decimal'" : comparison && types.method(left, "compare", binary.at()) != null ? "use 'compare'" : "");
+                            ? "both must be 'Int' or both 'Decimal'" : left == Type.CHAR ? "'code' returns the number of a character"
+                            : left == Type.BYTE ? "'to_int' returns the number of a byte" : comparison && left == right && types.method(left, "compare", binary.at()) != null ? "use 'compare'" : "");
                     return comparison ? Type.BOOL : Special.UNKNOWN;
                 }
                 return comparison ? Type.BOOL : left;
@@ -1681,6 +1691,8 @@ public final class TypeChecker {
                 }
                 yield new Shape.Literal(switch (p.literal()) {
                     case BooleanLiteral l -> l.value();
+                    case CharLiteral l -> l.value();
+                    case ByteLiteral l -> l.value();
                     case IntegerLiteral l -> l.value();
                     case StringLiteral l -> l.value();
                     default -> p.literal();

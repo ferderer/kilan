@@ -25,7 +25,6 @@ class InterpreterTest {
         import skl { Equatable, Option, Ref, print }
         import skl.collections { Vector }
         import skl.memory { buffer }
-        import skl.text { from_utf8, to_utf8 }
         record City { name: String, roads: Vector<Int> = [] }
         enum Failure { Gone }
         fn merge(var self: City, other: Ref<City>) { for road in other.roads { self.roads.add(road) } }
@@ -52,7 +51,7 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters"})
     void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
         String source = Files.readString(directory.resolve(name + ".kl"));
@@ -74,7 +73,7 @@ class InterpreterTest {
         "print(\"{7 / 2} {-7 / 2} {-7 % 3} {1 - 2 * 3}\")~ 3 -3 -1 -5",
         "print(\"{0.1 + 0.2 == 0.3} {1.0 == 1.00}\")~ true true",
         "print(\"{first([1, 2, 3])} {pick(Some(4))} {pick(None)}\")~ 2 4 -1",
-        "print(\"{to_utf8(\"ä\")} {from_utf8(to_utf8(\"ä\"))}\")~ [195, 164] Some(ä)",
+        "print(\"{\"ä\".bytes()} {\"ä\".bytes().to_string()}\")~ [195, 164] Some(ä)",
         "var a = [1] | const b = a | a.add(2) | print(\"{a.size()} {b.size()} {a == b} {b == [1]}\")~ 2 1 false true",
         "const nested: Option<Option<Int>> = Some(None) | const none: Option<Option<Int>> = None | print(\"{nested == none}\")~ false",
     })

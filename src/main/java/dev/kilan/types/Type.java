@@ -15,6 +15,9 @@ public sealed interface Type {
     Type BOOL = new Basic("Bool");
     Type INT = new Basic("Int");
     Type DECIMAL = new Basic("Decimal");
+    /** A Unicode scalar value. */
+    Type CHAR = new Basic("Char");
+    Type BYTE = new Basic("Byte");
     Type STRING = new Basic("String");
     /** The empty union, as in {@code Iterable<T, none>}. */
     Type NONE = new Union(new LinkedHashSet<>(), null);

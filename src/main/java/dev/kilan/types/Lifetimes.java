@@ -290,6 +290,8 @@ final class Lifetimes {
             case IntegerLiteral e -> Bound.FREE;
             case DecimalLiteral e -> Bound.FREE;
             case BooleanLiteral e -> Bound.FREE;
+            case CharLiteral e -> Bound.FREE;
+            case ByteLiteral e -> Bound.FREE;
             case StringLiteral e -> Bound.FREE;
         };
     }

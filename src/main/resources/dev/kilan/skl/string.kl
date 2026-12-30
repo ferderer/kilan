@@ -1,21 +1,27 @@
 import skl.memory { Buffer }
-import skl.text { to_utf8 }
 
 pub fn is_empty(self: String) -> Bool { return self == "" }
 
+// The text in UTF-8.
+pub foreign fn bytes(self: String) -> Buffer<Byte>
+
+pub fn chars(self: String) -> Chars { return Chars(self) }
+
 // The number that the whole text states, such as "-12". None if it is not a number or does not fit.
 pub fn to_int(self: String) -> Option<Int> {
-    const bytes = to_utf8(self)
-    const is_negative = bytes.length() > 0 && bytes[0] == 45
-    const first = is_negative ? 1 : 0
-    if first == bytes.length() { return None }
+    const chars = self.chars()
+    var position = chars.begin()
+    const is_negative = position != chars.end() && chars[position] == '-'
+    if is_negative { position = chars.after(position) }
+    if position == chars.end() { return None }
     // Counts downwards, because there is one more negative number than positive ones
     var number = 0
-    for index in first..bytes.length() {
-        const digit = bytes[index] - 48
-        if digit < 0 || digit > 9 { return None }
+    while position != chars.end() {
+        const digit = chars[position].digit().or(-1)
+        if digit == -1 { return None }
         if number < -922337203685477580 || number == -922337203685477580 && digit > (is_negative ? 8 : 7) { return None }
         number = number * 10 - digit
+        position = chars.after(position)
     }
     return Some(is_negative ? number : -number)
 }

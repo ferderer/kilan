@@ -184,6 +184,8 @@ public final class Interpreter {
             case Long v -> Type.INT;
             case BigDecimal v -> Type.DECIMAL;
             case Boolean v -> Type.BOOL;
+            case Integer v -> Type.CHAR;
+            case Byte v -> Type.BYTE;
             case String v -> Type.STRING;
             case Value.Record v -> v.type;
             case Value.Variant v -> v.type;
@@ -554,13 +556,13 @@ public final class Interpreter {
                 buffer.items[buffer.length] = null;
                 yield last;
             }
-            case "skl.text.to_utf8" -> {
-                byte[] bytes = ((String) arguments[0]).getBytes(StandardCharsets.UTF_8);
+            case "skl.bytes" -> {
+                byte[] bytes = ((String) self).getBytes(StandardCharsets.UTF_8);
                 Object[] items = new Object[bytes.length];
                 for (int i = 0; i < bytes.length; i++) {
-                    items[i] = (long) (bytes[i] & 0xff);
+                    items[i] = bytes[i];
                 }
-                yield new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.INT)), items, items.length);
+                yield new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.BYTE)), items, items.length);
             }
             case "skl.to_decimal" -> {
                 Object number = none();
@@ -605,7 +607,42 @@ public final class Interpreter {
                 Value.Record variant = (Value.Record) self;
                 yield create((Named) variant.type.arguments().getFirst(), (String) variant.fields[0], elements(arguments[0]));
             }
-            case "skl.text.from_utf8" -> fromUtf8((Value.Buffer) arguments[0]);
+            case "skl.memory.to_string" -> fromUtf8((Value.Buffer) self);
+            case "skl.collections.text_of" -> {
+                Value.Buffer chars = (Value.Buffer) arguments[0];
+                StringBuilder text = new StringBuilder();
+                for (int i = 0; i < chars.length; i++) {
+                    text.appendCodePoint((Integer) chars.items[i]);
+                }
+                yield text.toString();
+            }
+            case "skl.code" -> (long) (Integer) self;
+            case "skl.to_int" -> (long) Byte.toUnsignedInt((Byte) self);
+            case "skl.to_char" -> {
+                long number = (Long) self;
+                yield number < 0 || number > Character.MAX_CODE_POINT || number >= Character.MIN_SURROGATE && number <= Character.MAX_SURROGATE
+                    ? none() : some(Type.CHAR, (int) number);
+            }
+            case "skl.to_byte" -> (Long) self < 0 || (Long) self > 255 ? none() : some(Type.BYTE, (byte) (long) (Long) self);
+            case "skl.last_index" -> (long) ((String) arguments[0]).length();
+            case "skl.char_at" -> characterAt((String) arguments[0], (Long) arguments[1]);
+            case "skl.index_after" -> (Long) arguments[1] + Character.charCount(characterAt((String) arguments[0], (Long) arguments[1]));
+            case "skl.index_before" -> {
+                int index = boundary((String) arguments[0], (Long) arguments[1]);
+                if (index == 0) {
+                    throw new Defect("there is no character before the first one");
+                }
+                yield (long) ((String) arguments[0]).offsetByCodePoints(index, -1);
+            }
+            case "skl.part" -> {
+                String text = (String) arguments[0];
+                int first = boundary(text, (Long) arguments[1]);
+                int last = boundary(text, (Long) arguments[2]);
+                if (first > last) {
+                    throw new Defect("the part of the text ends before it begins");
+                }
+                yield text.substring(first, last);
+            }
             default -> throw new Defect("the foreign function '" + function.name() + "' has no implementation");
         };
     }
@@ -720,14 +757,27 @@ public final class Interpreter {
         return new Value.Variant(type, variant, fields.length == 0 ? null : contentType(type) instanceof Named n && isRecord(n) ? new Value.Record(n, fields) : fields[0]);
     }
 
+    private static int characterAt(String text, long position) {
+        int index = boundary(text, position);
+        if (index == text.length()) {
+            throw new Defect("there is no character at the end of the text");
+        }
+        return text.codePointAt(index);
+    }
+
+    /** Checks a position, which can come from another text. */
+    private static int boundary(String text, long position) {
+        if (position < 0 || position > text.length()
+            || position > 0 && position < text.length() && Character.isSurrogatePair(text.charAt((int) position - 1), text.charAt((int) position))) {
+            throw new Defect("the position does not belong to this text");
+        }
+        return (int) position;
+    }
+
     private Object fromUtf8(Value.Buffer buffer) {
         byte[] bytes = new byte[buffer.length];
         for (int i = 0; i < bytes.length; i++) {
-            long item = (Long) buffer.items[i];
-            if (item < 0 || item > 255) {
-                return none();
-            }
-            bytes[i] = (byte) item;
+            bytes[i] = (Byte) buffer.items[i];
         }
         try {
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
@@ -983,6 +1033,8 @@ public final class Interpreter {
             case IntegerLiteral e -> e.value();
             case DecimalLiteral e -> e.value();
             case BooleanLiteral e -> e.value();
+            case CharLiteral e -> e.value();
+            case ByteLiteral e -> e.value();
             case StringLiteral e -> e.value();
             case Interpolation e -> {
                 StringBuilder text = new StringBuilder();
@@ -1299,6 +1351,8 @@ public final class Interpreter {
             case IntegerLiteral e -> true;
             case DecimalLiteral e -> true;
             case BooleanLiteral e -> true;
+            case CharLiteral e -> true;
+            case ByteLiteral e -> true;
             case StringLiteral e -> true;
             case Lambda e -> true;
             default -> false;
@@ -1348,6 +1402,12 @@ public final class Interpreter {
     }
 
     private static int compare(Object left, Object right) {
+        if (left instanceof Integer a) {
+            return Integer.compare(a, (Integer) right);
+        }
+        if (left instanceof Byte a) {
+            return Byte.compareUnsigned(a, (Byte) right);
+        }
         return left instanceof Long a ? Long.compare(a, (Long) right) : ((BigDecimal) left).compareTo((BigDecimal) right);
     }
 

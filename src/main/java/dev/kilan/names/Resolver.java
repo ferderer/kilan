@@ -20,7 +20,7 @@ import java.util.TreeSet;
  */
 final class Resolver {
 
-    private static final Set<String> BASIC_TYPES = Set.of("Bool", "Int", "Decimal", "String");
+    private static final Set<String> BASIC_TYPES = Set.of("Bool", "Int", "Decimal", "Char", "Byte", "String");
 
     private final SourceFile file;
     private final Module module;
@@ -487,6 +487,8 @@ final class Resolver {
             case IntegerLiteral e -> String.valueOf(e.value());
             case DecimalLiteral e -> e.value().stripTrailingZeros().toPlainString();
             case BooleanLiteral e -> String.valueOf(e.value());
+            case CharLiteral e -> "Char '" + Character.toString(e.value()) + "'";
+            case ByteLiteral e -> "Byte " + Byte.toUnsignedInt(e.value());
             case Unary e -> textOfKey(e.operand()) == null ? null : e.operator() + textOfKey(e.operand());
             case Name e -> "'" + e.name() + "'";
             case TypeName e -> "'" + e.name() + "'";
@@ -622,6 +624,8 @@ final class Resolver {
             case IntegerLiteral e -> { }
             case DecimalLiteral e -> { }
             case BooleanLiteral e -> { }
+            case CharLiteral e -> { }
+            case ByteLiteral e -> { }
             case StringLiteral e -> { }
             case Interpolation e -> e.parts().forEach(this::expression);
             case RecordLiteral e -> {
@@ -788,6 +792,8 @@ final class Resolver {
             case IntegerLiteral e -> null;
             case DecimalLiteral e -> null;
             case BooleanLiteral e -> null;
+            case CharLiteral e -> null;
+            case ByteLiteral e -> null;
             case StringLiteral e -> null;
             case Name e -> null;
             case TypeName e -> isLibraryName(e.name(), "Ref") ? e.at() : null;

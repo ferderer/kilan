@@ -62,7 +62,7 @@ final class Lexer {
         String character = Character.toString(line.codePointAt(position));
         diagnostics.add(new Diagnostic(at, "unexpected character '" + character + "'", switch (character) {
             case ";" -> "a line break ends a statement";
-            case "'" -> "strings use double quotes";
+            case "'" -> "a character is written like 'a', a text like \"a\"";
             case "{" -> "an interpolation cannot contain braces; assign the value to a 'const' first";
             default -> "";
         }));

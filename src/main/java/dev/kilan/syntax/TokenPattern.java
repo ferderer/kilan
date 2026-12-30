@@ -9,13 +9,14 @@ enum TokenPattern {
     COMMENT("//.*", null),
     DECIMAL("[0-9][0-9_]*\\.[0-9][0-9_]*", TokenType.DECIMAL),
     INTEGER("[0-9][0-9_]*", TokenType.INTEGER),
+    CHARACTER("b?'(?:\\\\u\\{[^}']*\\}|\\\\.|[^'\\\\])*'", TokenType.CHARACTER),
     NAME("[\\p{L}_][\\p{L}\\p{N}_]*", TokenType.NAME),
     OPERATOR("=>|->|==|!=|<=|>=|&&|\\|\\||\\.\\.|[-+*/%!<>=?:.,()\\[\\]|&]", TokenType.SYMBOL),
     BRACE("[{}]", TokenType.SYMBOL),
     STRING_START("\"", TokenType.STRING_START),
     STRING_END("\"", TokenType.STRING_END),
-    TEXT("(?:[^\"{\\\\]|\\\\.)+", TokenType.TEXT),
-    STRING("\"(?:[^\"{\\\\]|\\\\.)*\"", TokenType.STRING),
+    TEXT("(?:[^\"{\\\\]|\\\\u\\{[^}\"]*\\}|\\\\.)+", TokenType.TEXT),
+    STRING("\"(?:[^\"{\\\\]|\\\\u\\{[^}\"]*\\}|\\\\.)*\"", TokenType.STRING),
     EXPRESSION_START("\\{", TokenType.EXPRESSION_START),
     EXPRESSION_END("\\}", TokenType.EXPRESSION_END);
 

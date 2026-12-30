@@ -34,7 +34,7 @@ A newline does not end a statement if
 - the line ends with a comma, an opening bracket, `=`, `=>`, `->`, `?`, `:` or a binary operator, except `>`, which also ends type arguments, or
 - the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `using`, `raises`, `catch` or `else`.
 
-**Literals.** `42`, `1_000`, `19.90`, `true`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\"`, `\\`, `\{` and `\}`.
+**Literals.** `42`, `1_000`, `19.90`, `true`, `'a'`, `b'a'`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\r`, `\\`, `\"`, `\{` and `\}`, and `\u{E4}` for any character by its number. A `Char` has `\'` instead of the last three. A `Byte` is one ASCII character or two hexadecimal digits: `b'\xFF'`.
 
 **Comments.** `//` to the end of the line.
 
@@ -56,7 +56,7 @@ count = count + 1
 - There is no null. Absence is `Option<T>`.
 - No value changes its type by itself. An `Int` is not a `Decimal`: the literal is `1.0`, and both sides of an operator have the same type. Text is joined by interpolation, not with `+`.
 
-**Built-in types** are those with literals of their own: `Bool`, `Int` (64-bit signed), `Decimal`, `String`. Only their names are reserved. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
+**Built-in types** are those with literals of their own: `Bool`, `Int` (64-bit signed), `Decimal`, `Char`, `Byte`, `String` (§3.3). Only their names are reserved. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
 
 Everything else belongs to the Standard Kilan Library (SKL), a package in Kilan that comes with the compiler. Its names are imported like any others, and a program can use the same names for its own declarations.
 
@@ -116,6 +116,37 @@ city.roads.add(other)
 ```
 
 `a[i]` reads an element with the function `at` of the collection and changes it with `place`. An assignment to a plain variable of type `Ref` replaces the reference, not the object.
+
+### 3.3 Texts, characters and bytes
+
+A `String` is a text in Unicode. A `Char` is one code point, a `Byte` a value from 0 to 255 that stands for data. `Kilan-Text-Models.md` in the project compares this with other languages.
+
+```kl
+fn first_word(text: String) -> String {
+    const chars = text.chars()
+    var position = chars.begin()
+    while position != chars.end() && chars[position] != ' ' {
+        position = chars.after(position)
+    }
+    return chars.slice(chars.begin(), position)
+}
+```
+
+- **A text has no index, no length and no iteration of its own.** The program names what it means:
+
+| View | Type | Element |
+|---|---|---|
+| `text.bytes()` | `Buffer<Byte>`, always UTF-8 | `Byte` |
+| `text.chars()` | `Chars`, which is `Bidirectional` and `Iterable` | `Char` |
+
+- **Candidate:** `Chars` offers positions instead of being an iterator. A position always lies between two characters. It is opaque, so nobody can calculate one. `chars.count()` goes through the whole text.
+- **Candidate:** `bytes.to_string()` returns an `Option<String>`, because not all bytes are a text. `collect` builds a `String` from characters.
+- `Char` and `Byte` can be compared among themselves but are not numbers. Conversions have names: `char.code()`, `number.to_char()`, `char.digit()`, `byte.to_int()`, `number.to_byte()`.
+- A `Char` is never one of the surrogates U+D800 to U+DFFF. Those are halves of UTF-16 and no characters.
+- `==` compares code points. An `é` made of one or of two code points is not the same text.
+- **Candidate:** `text.graphemes()` for what a reader sees as one character, with `String` elements, as they have no fixed size. It needs the tables of Unicode and comes later.
+
+A native implementation stores UTF-8, so that `bytes()` copies nothing. Others may store a text differently, which must not be observable.
 
 ## 4. Records, unions and enums
 
@@ -867,7 +898,7 @@ pub foreign fn print(text: String)
 
 - The compiler checks calls like any others, but has to trust the signature: types, `raises` and effects are a promise. This is the only place where the guarantees of the language end.
 - A package that declares foreign functions states `foreign = true` at the top of its `module.toml`; for the application itself, the root directory does. What is foreign in a program can therefore be found without reading the code.
-- The SKL uses the same mechanism and has no privileges. It needs foreign functions only for `Buffer`, for the bytes of a `String`, for reading a `Decimal` from a text and for access to the operating system.
+- The SKL uses the same mechanism and has no privileges. It needs foreign functions only for `Buffer`, for access to the content of a `String`, for converting between basic types and for access to the operating system.
 - **Open:** how a foreign function is connected to its implementation on each platform, and which types its signature may contain.
 
 Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
@@ -1190,7 +1221,7 @@ init        = lname ":" value ;
 list_literal = "[" list(value [ ":" value ]) "]" ;
 value       = "{" list(init) "}" | expr ;
 head        = expr ;
-literal     = integer | decimal | string | "true" | "false" ;
+literal     = integer | decimal | char | byte | string | "true" | "false" ;
 ```
 
 Rules the grammar does not express:
@@ -1277,6 +1308,9 @@ Rules the grammar does not express:
 | C-69 | `catch` with an arm for one of two variants, in a function without `raises` | Compile error naming the other variant |
 | C-70 | `catch` after an expression that cannot fail | Compile error |
 | C-71 | `["a": 1, "a": 2]` | Compile error naming the key |
+| C-72 | `'a' == b'a'`, `'a' + 1` or `'ab'` | Compile error |
+| C-73 | `text[0]` or `for char in text` | Compile error naming `chars` and `bytes` |
+| C-74 | `b'ä'`, or a letter with a separate accent as a `Char` | Compile error |
 
 ## 15. Open points
 
@@ -1285,5 +1319,6 @@ Rules the grammar does not express:
 3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
 5. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
-6. A type `Byte`. Until then the bytes of a `String` are a `Buffer<Int>`.
+6. Graphemes, what a reader sees as one character (§3.3)
 7. Failures inside of `cleanup` (§12.6)
+8. What an opaque record shows in a text. Today `"{password}"` shows its fields, also outside of its module.

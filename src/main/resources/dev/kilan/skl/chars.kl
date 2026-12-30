@@ -1,0 +1,50 @@
+import skl.iteration { Bidirectional, Forward, InputIterator, Iterable }
+
+// The characters of a text. They have different sizes, so there is no direct way to the one with a certain number.
+pub opaque record Chars { text: String }
+
+// Lies between two characters. Only the functions of 'Chars' create it.
+pub opaque record CharPosition { index: Int }
+
+impl Forward<Char> for Chars {
+    type Position = CharPosition
+
+    fn begin(self) -> Position { return CharPosition(0) }
+    fn end(self) -> Position { return CharPosition(last_index(self.text)) }
+    fn after(self, position: Position) -> Position { return CharPosition(index_after(self.text, position.index)) }
+    fn at(self, position: Position) -> Char { return char_at(self.text, position.index) }
+}
+
+impl Bidirectional<Char> for Chars {
+    fn before(self, position: Position) -> Position { return CharPosition(index_before(self.text, position.index)) }
+}
+
+// The text from 'first' up to, but not including 'last'.
+pub fn slice(self: Chars, first: CharPosition, last: CharPosition) -> String { return part(self.text, first.index, last.index) }
+
+// Goes through the whole text.
+pub fn count(self: Chars) -> Int { return self.distance(self.begin(), self.end()) }
+
+impl Iterable<Char, none> for Chars {
+    type Iterator = CharIterator
+
+    fn iterator(self) -> Iterator { return CharIterator { chars: self, position: self.begin() } }
+}
+
+pub opaque record CharIterator { chars: Chars, position: CharPosition }
+
+impl InputIterator<Char, none> for CharIterator {
+    fn next(var self) -> Option<Char> {
+        if self.position == self.chars.end() { return None }
+        const char = self.chars[self.position]
+        self.position = self.chars.after(self.position)
+        return Some(char)
+    }
+}
+
+// What an index counts depends on how the platform stores a text.
+foreign fn last_index(text: String) -> Int
+foreign fn index_after(text: String, index: Int) -> Int
+foreign fn index_before(text: String, index: Int) -> Int
+foreign fn char_at(text: String, index: Int) -> Char
+foreign fn part(text: String, first: Int, last: Int) -> String

@@ -1,6 +1,4 @@
-import skl { Option }
 import skl.collections { Vector }
-import skl.text { from_utf8, to_utf8 }
 
 // The shortest form, without spaces and line breaks
 pub fn format_json(json: Json) -> String {
@@ -20,30 +18,33 @@ fn comma_separated(parts: Vector<String>) -> String { return parts.join(",") }
 fn format_member(key: String, value: Json) -> String { return "{quote(key)}:{format_json(value)}" }
 
 fn quote(text: String) -> String {
-    const bytes = to_utf8(text)
+    const chars = text.chars()
     var parts: Vector<String> = ["\""]
-    var start = 0
-    for index in 0..bytes.length() {
-        const byte = bytes[index]
-        if byte < 32 || byte == 34 || byte == 92 {
-            parts.add(from_utf8(bytes.slice(start, index)).or(""))
-            parts.add(escape(byte))
-            start = index + 1
+    var start = chars.begin()
+    var position = start
+    while position != chars.end() {
+        const char = chars[position]
+        const next = chars.after(position)
+        if char < ' ' || char == '"' || char == '\\' {
+            parts.add(chars.slice(start, position))
+            parts.add(escape(char))
+            start = next
         }
+        position = next
     }
-    parts.add(from_utf8(bytes.slice(start, bytes.length())).or(""))
+    parts.add(chars.slice(start, chars.end()))
     parts.add("\"")
     return parts.join("")
 }
 
-fn escape(byte: Int) -> String {
-    const digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    return match byte {
-        34 => "\\\""
-        92 => "\\\\"
-        10 => "\\n"
-        9 => "\\t"
-        13 => "\\r"
-        _ => "\\u00{digits[byte / 16]}{digits[byte % 16]}"
+fn escape(char: Char) -> String {
+    const digits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+    return match char {
+        '"' => "\\\""
+        '\\' => "\\\\"
+        '\n' => "\\n"
+        '\t' => "\\t"
+        '\r' => "\\r"
+        _ => "\\u00{digits[char.code() / 16]}{digits[char.code() % 16]}"
     }
 }

@@ -185,6 +185,8 @@ abstract sealed class Value {
     static String text(Object value) {
         return switch (value) {
             case BigDecimal v -> v.toPlainString();
+            case Integer v -> Character.toString(v);
+            case Byte v -> String.valueOf(Byte.toUnsignedInt(v));
             case Record v -> v.type.definition().name() + (v.fields.length == 0 ? "" : v.fields.length == 1 ? "(" + text(v.fields[0]) + ")" : fields(v));
             case Variant v -> v.content == null ? v.name : v.content instanceof Record r ? v.name + fields(r) : v.name + "(" + text(v.content) + ")";
             case Reference v -> "Ref<" + v.type.arguments().getFirst() + ">";

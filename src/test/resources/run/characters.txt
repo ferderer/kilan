@@ -1,0 +1,11 @@
+5 12 [97, 195, 164, 240, 159, 152, 128, 240, 159, 135, 169, 13]
+97 other
+228 umlaut
+128512 other
+127465 other
+13 other
+127465 aä😀
+abc Some(abc)
+true true 255 true Some(ä) None None Some(7) None
+x
+Some(2) { } '

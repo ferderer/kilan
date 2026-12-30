@@ -31,9 +31,9 @@ public final class Program {
 
     /** The Standard Kilan Library. The compiler contains it as source code. */
     private static final String LIBRARY = "skl";
-    private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "comparison.kl", "output.kl", "string.kl", "number.kl", "ref.kl", "resource.kl", "system.kl",
+    private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "comparison.kl", "output.kl", "string.kl", "chars.kl", "number.kl", "ref.kl", "resource.kl", "system.kl",
         "iteration/iterator.kl", "iteration/position.kl", "iteration/range.kl", "inspection/inspection.kl", "collections/literals.kl",
-        "collections/map.kl", "collections/text.kl", "collections/vector.kl", "memory/buffer.kl", "text/utf8.kl", "json/json.kl", "json/structure.kl", "json/parser.kl", "json/writer.kl", "algorithms/search.kl", "algorithms/order.kl");
+        "collections/map.kl", "collections/text.kl", "collections/vector.kl", "memory/buffer.kl", "json/json.kl", "json/structure.kl", "json/parser.kl", "json/writer.kl", "algorithms/search.kl", "algorithms/order.kl");
 
     private Program() {}
 
