@@ -73,6 +73,7 @@ import skl.collections { Map, Vector }
 | `[...]` | `FromItems`, `Vector`, `Entry` |
 | `..` | `Range` in `skl.iteration` |
 | `==` | `Equatable` |
+| `"{...}"` | `ToText` |
 | `.` | `Ref` |
 | End of a scope | `Resource` |
 | Type arguments that may differ (§9) | `Some`, `Ok`, `Err` |
@@ -199,6 +200,7 @@ pub fn parse_email(text: String) -> Option<Email> {
 - A value of the record can therefore only be created by functions of the module, which can guarantee its properties.
 - The types of the fields are not part of the interface and may be less visible than the record.
 - Only a `pub` record can be opaque.
+- In a text, an opaque record shows only its name: `"{password}"` is `Password`. With `impl ToText` it can define what to show, as an `Email` or a `Vector` does. This also applies to an opaque record inside of another value. All other types show their content, so nothing secret belongs into them directly.
 - An opaque record can define its own `==` with `impl Equatable`. Two maps with the same entries in a different order are equal, for example. No other type can, because everyone sees its content.
 
 ### 4.2 Unions
@@ -1313,6 +1315,7 @@ Rules the grammar does not express:
 | C-72 | `'a' == b'a'`, `'a' + 1` or `'ab'` | Compile error |
 | C-73 | `text[0]` or `for char in text` | Compile error naming `chars` and `bytes` |
 | C-74 | `b'ä'`, or a letter with a separate accent as a `Char` | Compile error |
+| C-75 | `"{user}"` with an opaque `Password` without `ToText` in a field | Shows the name `Password`, not its content |
 
 ## 15. Open points
 
@@ -1323,4 +1326,3 @@ Rules the grammar does not express:
 5. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
 6. Graphemes, what a reader sees as one character (§3.3)
 7. Failures inside of `cleanup` (§12.6)
-8. What an opaque record shows in a text. Today `"{password}"` shows its fields, also outside of its module.

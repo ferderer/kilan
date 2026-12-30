@@ -1,0 +1,24 @@
+import skl { Context, Ref, ToText, print }
+import skl.collections { Map, Set, Vector }
+
+pub opaque record Password { hash: String }
+pub opaque record Email { text: String }
+impl ToText for Email { fn to_text(self) -> String { return self.text } }
+
+record User { email: Email, password: Password, tags: Set<String> = [] }
+record Point { x: Int, y: Int }
+
+fn main() {
+    const email = Email("ada@example.org")
+    const secret = Password("secret")
+    print("{secret} {email}")
+    const user = User { email: email, password: secret, tags: ["a", "b"] }
+    print("{user}")
+    const all: Map<String, Email> = ["Ada": email]
+    const secrets = [secret, secret]
+    const point = Point { x: 1, y: 2 }
+    print("{all} {secrets} {point}")
+    const empty: Vector<Int> = []
+    const context: Context = ["limit": 5, "name": "x"]
+    print("{empty} {context} {"abc".chars().begin()} {Ref(secret)}")
+}

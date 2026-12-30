@@ -14,4 +14,16 @@ impl FromItems<Entry<String, ContextValue>> for Context {
     }
 }
 
+impl ToText for Context {
+    fn to_text(self) -> String {
+        const parts: Vector<String> = self.entries.iterator().map(entry => "{entry.key}: {entry.value}").collect()
+        return "[{parts.join(", ")}]"
+    }
+}
+
+// What an interpolation shows for an opaque record. Without it, only the name of the type appears.
+pub trait ToText {
+    fn to_text(self) -> String
+}
+
 pub foreign fn print(text: String)

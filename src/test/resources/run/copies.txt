@@ -13,4 +13,4 @@ I am dog, I am dog / pet
 meow, meow / pet
 plain pet none
 deep 5
-Vector([0, 1, 2])
+[0, 1, 2]

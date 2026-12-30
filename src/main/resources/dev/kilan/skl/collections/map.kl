@@ -1,4 +1,4 @@
-import skl { Equatable, Option }
+import skl { Equatable, Option, ToText }
 import skl.iteration { Forward, InputIterator }
 
 // Both search from the start for now. Hashing follows with the interpreter.
@@ -74,4 +74,15 @@ impl<T> Forward<T> for Set<T> {
     fn end(self) -> Position { return ItemPosition(self.items.size()) }
     fn after(self, position: Position) -> Position { return ItemPosition(position.index + 1) }
     fn at(self, position: Position) -> T { return self.items[position.index] }
+}
+
+impl<K, V> ToText for Map<K, V> {
+    fn to_text(self) -> String {
+        const parts: Vector<String> = self.iterator().map(entry => "{entry.key}: {entry.value}").collect()
+        return "[{parts.join(", ")}]"
+    }
+}
+
+impl<T> ToText for Set<T> {
+    fn to_text(self) -> String { return "{self.items}" }
 }

@@ -1,4 +1,4 @@
-import skl { Option }
+import skl { Option, ToText }
 import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess, Writable }
 import skl.memory { Buffer, buffer }
 
@@ -48,4 +48,11 @@ impl<T> RandomAccess<T> for Vector<T> {
 
 impl<T> Writable<T> for Vector<T> {
     fn place(var self, position: Position) -> var T { return self.items[position] }
+}
+
+impl<T> ToText for Vector<T> {
+    fn to_text(self) -> String {
+        const parts: Vector<String> = self.iterator().map(item => "{item}").collect()
+        return "[{parts.join(", ")}]"
+    }
 }

@@ -41,6 +41,14 @@ class ProgramTest {
         assertEquals("skl/a.kl:1:1: the directory 'skl/' belongs to the standard library", check(Map.of("skl/a.kl", "record A")));
     }
 
+    @Test
+    void reservesOwnTextsForOpaqueRecords() {
+        String impl = "import skl { ToText }\nimpl ToText for Mail { fn to_text(self) -> String { return self.text } }\n";
+        assertEquals("", check(Map.of("a.kl", impl + "pub opaque record Mail { text: String }")));
+        assertEquals("a.kl:2:1: only an opaque record can define its own text (all other types show their content)",
+            check(Map.of("a.kl", impl + "record Mail { text: String }")));
+    }
+
     /** Only keys that are known without running the program can be compared. */
     @Test
     void reportsRepeatedKeys() {

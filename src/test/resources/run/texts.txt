@@ -1,0 +1,4 @@
+Password ada@example.org
+User { email: ada@example.org, password: Password, tags: [a, b] }
+[Ada: ada@example.org] [Password, Password] Point { x: 1, y: 2 }
+[] [limit: 5, name: x] CharPosition Ref<Password>

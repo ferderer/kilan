@@ -308,10 +308,12 @@ final class Resolver {
             error(d.at(), "'" + trait.name() + "' cannot be implemented", "the compiler describes the types");
         } else if (isLibraryName(trait.name(), "Value")) {
             error(d.at(), "'Value' cannot be implemented", "every type without 'Ref' and without a resource satisfies it");
-        } else if (isLibraryName(trait.name(), "Equatable")) {
+        } else if (isLibraryName(trait.name(), "Equatable") || isLibraryName(trait.name(), "ToText")) {
             Symbol target = d.target() instanceof NamedType t ? lookup(file, t.name()) : null;
             if (target != null && !(target.declaration() instanceof RecordDeclaration r && r.opaque())) {
-                error(d.at(), "only an opaque record can define its own '=='", "all other types are compared by their content");
+                boolean text = trait.name().equals("ToText");
+                error(d.at(), "only an opaque record can define its own " + (text ? "text" : "'=='"),
+                    text ? "all other types show their content" : "all other types are compared by their content");
             }
         }
     }

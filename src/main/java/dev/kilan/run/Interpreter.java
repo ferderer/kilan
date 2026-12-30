@@ -35,6 +35,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Runs a checked program directly on its syntax tree.
@@ -148,11 +150,15 @@ public final class Interpreter {
         Function function = types.function(main);
         Scope application = new Scope(new ArrayList<>());
         List<Scope> scopes = List.of(application);
-        inside(application, () -> {
-            List<Object> services = facts.services(function.syntax()).stream().map(s -> supply(s, scopes)).toList();
-            application.values.addAll(services);
-            return call(new Code(function, main.body(), EMPTY), null, new Object[0], services, application);
-        });
+        try {
+            inside(application, () -> {
+                List<Object> services = facts.services(function.syntax()).stream().map(s -> supply(s, scopes)).toList();
+                application.values.addAll(services);
+                return call(new Code(function, main.body(), EMPTY), null, new Object[0], services, application);
+            });
+        } catch (Raised e) {
+            throw new Raised(e.error(), text(e.error()));
+        }
     }
 
     // Types
@@ -1038,7 +1044,7 @@ public final class Interpreter {
             case StringLiteral e -> e.value();
             case Interpolation e -> {
                 StringBuilder text = new StringBuilder();
-                e.parts().forEach(p -> text.append(Value.text(evaluate(p, frame))));
+                e.parts().forEach(p -> text.append(text(evaluate(p, frame))));
                 yield text.toString();
             }
             case Name e -> name(e, frame);
@@ -1449,7 +1455,7 @@ public final class Interpreter {
     }
 
     private Boolean equalByImpl(Value.Record left, Value.Record right) {
-        if (left.type.definition() != right.type.definition() || !hasOwnEquality(left.type.definition())) {
+        if (left.type.definition() != right.type.definition() || !implementsItself(left.type.definition(), "Equatable")) {
             return null;
         }
         Definition trait = types.library("skl", "Equatable");
@@ -1457,11 +1463,25 @@ public final class Interpreter {
         return (Boolean) callTrait(trait, function, environment(Map.of(trait.self(), left.type)), left, new Object[] {right});
     }
 
-    private final Map<Definition, Boolean> ownEquality = new IdentityHashMap<>();
+    private String text(Object value) {
+        return Value.text(value, this::textByImpl);
+    }
 
-    private boolean hasOwnEquality(Definition definition) {
-        return ownEquality.computeIfAbsent(definition, d -> types.impls().stream()
-            .anyMatch(i -> i.trait().definition().isFromLibrary("skl", "Equatable") && i.target() instanceof Named n && n.definition() == d));
+    private String textByImpl(Value.Record value) {
+        if (!implementsItself(value.type.definition(), "ToText")) {
+            return null;
+        }
+        Definition trait = types.library("skl", "ToText");
+        return (String) callTrait(trait, types.functions(trait).get("to_text"), environment(Map.of(trait.self(), value.type)), value, new Object[0]);
+    }
+
+    private final Map<Definition, Set<String>> ownTraits = new IdentityHashMap<>();
+
+    /** Whether an opaque record defines its '==' or its text. */
+    private boolean implementsItself(Definition definition, String trait) {
+        return ownTraits.computeIfAbsent(definition, d -> Stream.of("Equatable", "ToText").filter(name -> types.impls().stream()
+            .anyMatch(i -> i.trait().definition().isFromLibrary("skl", name) && i.target() instanceof Named n && n.definition() == d)).collect(Collectors.toSet()))
+            .contains(trait);
     }
 
     // Patterns

@@ -6,7 +6,12 @@ public final class Raised extends RuntimeException {
     private final Object error;
 
     Raised(Object error) {
-        super(Value.text(error), null, false, false);
+        this(error, null);
+    }
+
+    /** @param text what the user sees if nobody has handled the error */
+    Raised(Object error, String text) {
+        super(text, null, false, false);
         this.error = error;
     }
 

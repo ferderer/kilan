@@ -62,19 +62,19 @@ class InspectionTest {
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "print(Point.type_name()) | print(Page<Shape>.type_name()) | print(Shape.type_name()) | print(Turned.type_name())~ Point/Page<Empty | Point>/Empty | Point/Empty | Point",
         "for name in names<Point, Field<Point, Int>>() { print(name) }~ x/y",
-        "print(\"{Empty.fields().size()} {Color.fields().size()} {Code.fields()} {Failure.fields().size()}\")~ 0 0 Vector([Field(value)]) 3",
-        "print(\"{Color.variants()} {Missing.variant().name()} {enumeration(Red)}\")~ Vector([Variant(Red), Variant(Green)]) Missing 2",
+        "print(\"{Empty.fields().size()} {Color.fields().size()} {Code.fields()} {Failure.fields().size()}\")~ 0 0 [value] 3",
+        "print(\"{Color.variants()} {Missing.variant().name()} {enumeration(Red)}\")~ [Red, Green] Missing 2",
         "for v in Code.variants() { print(\"{v.value()}\") }~ Some(Fine(200))/Some(Missing(404))",
         "for v in Failure.variants() { print(\"{v.value()}\") }~ None/None",
         "const shape: Shape = Point { x: 1 } | const p = Point { x: 1 } | print(\"{is_union(shape)} {is_record(p)} {is_record(Some(1))}\")~ 2 true true",
-        "for m in Shape.members() { print(\"{m}\") }~ Member(Empty)/Member(Point)",
+        "for m in Shape.members() { print(\"{m}\") }~ Empty/Point",
         "for f in Point.fields() { print(\"{f.name()} {f.default()}\") }~ x None/y Some(7)",
         "for f in Point.fields() { if f.name() == \"x\" { print(\"{Point.create([f.value(1)])}\") } }~ Point { x: 1, y: 7 }",
         "print(\"{Point.create(Point.fields().iterator().map(f => f.value(3)).collect())} {Empty.create([])}\")~ Point { x: 3, y: 3 } Empty",
         "print(\"{Red.variant().create([])}\")~ Red",
         "for f in Failure.free_fields() { print(\"{f.name()}\") } | print(\"{Code.free_fields().size()} {Color.free_fields().size()}\")~ path/retry/0 0",
         "for f in Code.fields() { print(\"{f.get(Missing)} {f.default()}\") }~ 404 None",
-        "print(\"{Wish.fields().iterator().map(f => f.default()).collect<Vector<Option<Option<Int>>>>()}\")~ Vector([Some(None)])",
+        "print(\"{Wish.fields().iterator().map(f => f.default()).collect<Vector<Option<Option<Int>>>>()}\")~ [Some(None)]",
     })
     void describesTypes(String statements, String expected) {
         assertEquals(expected, run(statements.replace(") | ", ")\n").replace("} | ", "}\n").replace(") } | ", ") }\n")));

@@ -182,18 +182,28 @@ abstract sealed class Value {
     }
 
     /** What an interpolation shows. */
-    static String text(Object value) {
+    interface OwnText {
+        /** The text that an opaque record defines for itself, or null. */
+        String of(Record value);
+    }
+
+    /** An opaque record that does not define its text shows only its name. */
+    static String text(Object value, OwnText own) {
         return switch (value) {
             case BigDecimal v -> v.toPlainString();
             case Integer v -> Character.toString(v);
             case Byte v -> String.valueOf(Byte.toUnsignedInt(v));
-            case Record v -> v.type.definition().name() + (v.fields.length == 0 ? "" : v.fields.length == 1 ? "(" + text(v.fields[0]) + ")" : fields(v));
-            case Variant v -> v.content == null ? v.name : v.content instanceof Record r ? v.name + fields(r) : v.name + "(" + text(v.content) + ")";
+            case Record v when isOpaque(v) -> {
+                String text = own.of(v);
+                yield text != null ? text : v.type.definition().name();
+            }
+            case Record v -> v.type.definition().name() + (v.fields.length == 0 ? "" : v.fields.length == 1 ? "(" + text(v.fields[0], own) + ")" : fields(v, own));
+            case Variant v -> v.content == null ? v.name : v.content instanceof Record r && !isOpaque(r) ? v.name + fields(r, own) : v.name + "(" + text(v.content, own) + ")";
             case Reference v -> "Ref<" + v.type.arguments().getFirst() + ">";
             case Buffer v -> {
                 StringBuilder text = new StringBuilder("[");
                 for (int i = 0; i < v.length; i++) {
-                    text.append(i == 0 ? "" : ", ").append(text(v.items[i]));
+                    text.append(i == 0 ? "" : ", ").append(text(v.items[i], own));
                 }
                 yield text.append("]").toString();
             }
@@ -201,11 +211,15 @@ abstract sealed class Value {
         };
     }
 
-    private static String fields(Record value) {
+    private static boolean isOpaque(Record value) {
+        return ((RecordDeclaration) value.type.definition().syntax()).opaque();
+    }
+
+    private static String fields(Record value, OwnText own) {
         StringBuilder text = new StringBuilder(" { ");
         var names = ((RecordDeclaration) value.type.definition().syntax()).fields();
         for (int i = 0; i < value.fields.length; i++) {
-            text.append(i == 0 ? "" : ", ").append(names.get(i).name()).append(": ").append(text(value.fields[i]));
+            text.append(i == 0 ? "" : ", ").append(names.get(i).name()).append(": ").append(text(value.fields[i], own));
         }
         return text.append(" }").toString();
     }

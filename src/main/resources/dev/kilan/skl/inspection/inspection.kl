@@ -1,4 +1,4 @@
-import skl { Option }
+import skl { Option, ToText }
 import skl.collections { Vector }
 
 // The compiler describes every type. No program implements these traits.
@@ -54,3 +54,7 @@ pub opaque record Member<T, V> { name: String }
 pub fn name<T, V>(self: Member<T, V>) -> String { return self.name }
 pub foreign fn get<T, V>(self: Member<T, V>, object: T) -> Option<V>
 pub foreign fn wrap<T, V>(self: Member<T, V>, value: V) -> T
+
+impl<T, V> ToText for Field<T, V> { fn to_text(self) -> String { return self.name } }
+impl<T> ToText for Variant<T> { fn to_text(self) -> String { return self.name } }
+impl<T, V> ToText for Member<T, V> { fn to_text(self) -> String { return self.name } }
