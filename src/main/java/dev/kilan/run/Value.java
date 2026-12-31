@@ -82,7 +82,8 @@ abstract sealed class Value {
     static final class Reference extends Value {
 
         final Type.Named type;
-        Object content;
+        /** Volatile, because the content of a 'Shared' is read without its lock. */
+        volatile Object content;
         /** Whether a function is changing the object. */
         boolean busy;
 
@@ -129,7 +130,8 @@ abstract sealed class Value {
 
         interface Body {
 
-            Object call(Object[] arguments, Interpreter.Supplied supplied);
+            /** @param interpreter the one of the thread that calls the function, not of the one that has created it */
+            Object call(Interpreter interpreter, Object[] arguments, Interpreter.Supplied supplied);
         }
 
         final Body body;

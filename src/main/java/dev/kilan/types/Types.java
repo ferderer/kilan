@@ -259,7 +259,7 @@ public final class Types {
         }
     }
 
-    public List<Field> fields(Named record) {
+    public synchronized List<Field> fields(Named record) {
         if (!(record.definition().syntax() instanceof RecordDeclaration syntax)) {
             return List.of();
         }
@@ -275,7 +275,7 @@ public final class Types {
     }
 
     /** The type below an enum, or null if its values consist of their names only. */
-    public Type underlying(Definition definition) {
+    public synchronized Type underlying(Definition definition) {
         return ((EnumDeclaration) definition.syntax()).underlying().map(t -> convert(t, definition.names(), Map.of(), Reporter.SILENT)).orElse(null);
     }
 
@@ -288,7 +288,7 @@ public final class Types {
     }
 
     /** The functions that a trait declares itself, without those of its bases. */
-    public Map<String, Function> functions(Definition trait) {
+    public synchronized Map<String, Function> functions(Definition trait) {
         Map<String, Function> result = traitFunctions.get(trait);
         if (result == null) {
             result = new LinkedHashMap<>();
@@ -414,7 +414,7 @@ public final class Types {
     }
 
     /** The smallest type that contains all these. */
-    public Type union(List<Type> types, Named label) {
+    public synchronized Type union(List<Type> types, Named label) {
         Set<Type> members = new LinkedHashSet<>();
         for (Type type : types) {
             Type member = resolve(type);
@@ -526,7 +526,7 @@ public final class Types {
     }
 
     /** Follows variables everywhere, for messages and results. */
-    public Type complete(Type type) {
+    public synchronized Type complete(Type type) {
         return switch (resolve(type)) {
             case Named t -> new Named(t.definition(), t.arguments().stream().map(this::complete).toList());
             case Union t -> {
@@ -928,14 +928,14 @@ public final class Types {
     }
 
     /** The descriptions of the fields of a record, or of those of the type below an enum, in their order. */
-    public List<Type> fieldsOf(Named type) {
+    public synchronized List<Type> fieldsOf(Named type) {
         Type content = type.isEnum() ? underlying(type.definition()) : type;
         List<Type> values = content == null ? List.of() : content instanceof Named n && n.isRecord() ? fields(n).stream().map(Field::type).toList() : List.of(content);
         return values.stream().<Type>map(v -> new Named(library(INSPECTION, "Field"), List.of(type, v))).toList();
     }
 
     /** The descriptions of the members of a union. The order depends only on the type, not on how it was written. */
-    public List<Type> membersOf(Union type) {
+    public synchronized List<Type> membersOf(Union type) {
         return sorted(type).stream().<Type>map(m -> new Named(library(INSPECTION, "Member"), List.of(type, m))).toList();
     }
 
@@ -1211,7 +1211,7 @@ public final class Types {
     }
 
     /** What stands between '[' and ']' for a collection of this type, or null. */
-    public Type elementOf(Type type, Position at) {
+    public synchronized Type elementOf(Type type, Position at) {
         Definition definition = library("skl.collections", "FromItems");
         Named wanted = new Named(definition, List.of(new Variable("T", at)));
         return fits(type, wanted) ? resolve(wanted.arguments().getFirst()) : null;
