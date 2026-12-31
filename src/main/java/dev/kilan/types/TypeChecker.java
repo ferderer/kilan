@@ -40,8 +40,12 @@ import java.util.stream.Collectors;
 public final class TypeChecker {
 
     /** @param lambda number of lambdas around the declaration */
-    /** Whatever was declared below this depth of lambdas and levels of services enters the task from outside. */
-    private record Task(int lambda, int level) {}
+    /** Whatever was declared below this depth of lambdas and levels of services enters the task from outside.
+     *
+     * @param escapes the errors around the callback, to which those of the services belong that are built before the task starts
+     * @param before the services that are built before the task starts
+     */
+    private record Task(int lambda, int level, Task outer, List<Escape> escapes, List<Service> before) {}
 
     private record Entering(Position at, String name, Type type) {}
 
@@ -278,8 +282,9 @@ public final class TypeChecker {
         if (trait.isFromLibrary("skl", "Resource") && !(impl.target() instanceof Named n && n.isRecord())) {
             error(declaration.at(), "only a record can be a resource", "");
         }
-        if (trait.isFromLibrary("skl", "ThreadSafe") && !(impl.target() instanceof Named n && types.isResource(n.definition()))) {
-            error(declaration.at(), "'ThreadSafe' can be promised only for a resource", "the compiler finds it out for all other types");
+        if (trait.isFromLibrary("skl", "ThreadSafe") && !(impl.target() instanceof Named n
+                && (types.isResource(n.definition()) || n.definition().syntax() instanceof RecordDeclaration r && r.opaque()))) {
+            error(declaration.at(), "'ThreadSafe' can be promised only for a resource or an opaque record", "the compiler finds it out for all other types");
         }
         String target = types.complete(impl.target()).toString();
         for (Impl other : types.impls()) {
@@ -538,7 +543,9 @@ public final class TypeChecker {
             if (answer.problem() != null) {
                 error(at, who + " needs " + answer.problem(), answer.hint());
             } else {
-                answer.plan().providers().distinct().forEach(p -> escape(at, "'" + p.name() + "'", p.raises()));
+                Map<Function, List<Escape>> builders = new LinkedHashMap<>();
+                findBuilders(answer.plan(), builders);
+                builders.forEach((p, places) -> places.add(new Escape(at, "'" + p.name() + "'", p.raises(), "")));
             }
             result.add(answer.plan());
             if (task != null && answer.plan() != null) {
@@ -546,6 +553,36 @@ public final class TypeChecker {
             }
         }
         return result;
+    }
+
+    /** Which 'provide' functions are called, and where their errors belong. What lives outside of a task is built before it starts. */
+    private void findBuilders(Service service, Map<Function, List<Escape>> builders) {
+        switch (service) {
+            case Service.Given s -> { }
+            case Service.Spread s -> { }
+            case Service.Built s -> {
+                Task before = null;
+                for (Task t = task; t != null && s.level() < t.level(); t = t.outer()) {
+                    before = t;
+                }
+                if (before == null) {
+                    builders.putIfAbsent(s.provider(), escapes);
+                    s.inputs().forEach(i -> findBuilders(i, builders));
+                } else {
+                    before.before().add(s);
+                    for (Function provider : s.providers().toList()) {
+                        builders.putIfAbsent(provider, before.escapes());
+                    }
+                }
+            }
+            case Service.Collected s -> s.elements().forEach(e -> findBuilders(e, builders));
+        }
+    }
+
+    private Task enterTask(Expression callback, int lambda, List<Escape> outside) {
+        List<Service> before = new ArrayList<>();
+        facts.before.put(callback, before);
+        return new Task(lambda, levels.size(), task, outside, before);
     }
 
     private void checkProvided(Position at, Type type) {
@@ -1020,7 +1057,7 @@ public final class TypeChecker {
             boolean forTask = expected instanceof Type.Function f && f.task();
             if (!function.using().isEmpty()) {
                 Task outer = task;
-                task = forTask ? new Task(lambda, levels.size()) : outer;
+                task = forTask ? enterTask(name, lambda, escapes) : outer;
                 levels.add(callerOf(supplied));
                 facts.services.put(name, supply(name.at(), "'" + name.name() + "'", Services.needs(function), Set.of()));
                 levels.removeLast();
@@ -1638,7 +1675,7 @@ public final class TypeChecker {
         escapes = new ArrayList<>();
         this.lambda++;
         Task outerTask = task;
-        task = function.task() ? new Task(this.lambda, levels.size()) : outerTask;
+        task = function.task() ? enterTask(lambda, this.lambda, outerEscapes) : outerTask;
         if (!function.using().isEmpty()) {
             levels.add(callerOf(function.using()));
         }

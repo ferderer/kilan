@@ -29,7 +29,6 @@ import java.util.stream.Stream;
 /** The command line. */
 public final class Main {
 
-    private static final long STACK = 512L * 1024 * 1024;
     private static final String USAGE = """
         usage: kilan check  [<directory or file>]
                kilan run    [<directory or file>]
@@ -79,7 +78,7 @@ public final class Main {
     /** Deep recursion needs more than the usual stack. */
     private static int withDeepStack(IntSupplier content) throws InterruptedException {
         int[] status = {70};       // if the interpreter itself fails
-        Thread thread = new Thread(null, () -> status[0] = content.getAsInt(), "kilan", STACK);
+        Thread thread = new Thread(null, () -> status[0] = content.getAsInt(), "kilan", Interpreter.STACK);
         thread.start();
         thread.join();
         return status[0];

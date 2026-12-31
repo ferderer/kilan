@@ -997,8 +997,9 @@ public final class Types {
             case Type.Function t -> t.task() ? null : t;
             case Union t -> firstUnsafe(t.members().stream(), seen);
             case Named t when t.definition().isFromLibrary("skl", "Ref") -> t;
+            case Named t when t.isRecord() && isImplemented(t, new Named(library("skl", "ThreadSafe"), List.of())) -> null;
             // Everyone who has access to a resource can change it, whatever its fields are
-            case Named t when t.isRecord() && isResource(t.definition()) -> isImplemented(t, new Named(library("skl", "ThreadSafe"), List.of())) ? null : t;
+            case Named t when t.isRecord() && isResource(t.definition()) -> t;
             case Named t when t.isRecord() -> firstUnsafe(parts(t, seen), seen);
             case Named t when t.isEnum() -> underlying(t.definition()) == null ? null : unsafePart(underlying(t.definition()), seen);
             case Type t when t instanceof Type.Basic || t instanceof Special -> null;

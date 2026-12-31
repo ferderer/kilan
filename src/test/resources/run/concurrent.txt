@@ -1,0 +1,17 @@
+results [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+first failure Err(Second)
+single failures [Ok(1), Err(Second), Err(Third)]
+source Err(SourceFailed)
+before the source Err(Second)
+updates 500
+both 2997 text
+cancelled Err(Broken) -1
+inner Err(Broken) -1
+old value []
+new value [a: 1]
+open the pool
+services [2, 3, 4]
+defect: division by zero
+defect: at least 1 task must be allowed to run, not 0
+defect: this 'Shared' is updated while its own update is running
+still 500

@@ -320,7 +320,7 @@ final class Resolver {
             return;
         } else if (isLibraryName(trait.name(), "ThreadSafe", "skl") && !module.owner().foreign()) {
             error(d.at(), "'ThreadSafe' cannot be promised here",
-                "the compiler finds it out by itself; only for a resource, a package with 'foreign = true' in its module.toml can promise it");
+                "the compiler finds it out by itself; only for a resource or an opaque record, a package with 'foreign = true' in its module.toml can promise it");
         }
         String own = isLibraryName(trait.name(), "Equatable", "skl") ? "'=='" : isLibraryName(trait.name(), "ToText", "skl") ? "text"
             : isLibraryName(trait.name(), "Hashable", "skl", "collections") ? "hash code" : null;

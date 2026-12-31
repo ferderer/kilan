@@ -36,7 +36,10 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -126,6 +129,8 @@ public final class Interpreter {
     private static final String COLLECTIONS = "skl.collections";
     private static final String INSPECTION = "skl.inspection";
     private static final String ITERATION = "skl.iteration";
+    /** What a thread needs for the deepest recursion. The system reserves it, but uses only what is needed. */
+    public static final long STACK = 512L * 1024 * 1024;
     private static final int DEEPEST = 20_000;
     private static final String FAILED = "assertion failed";
     private static final Set<String> COMPARISONS = Set.of("==", "!=", "<", "<=", ">", ">=");
@@ -137,6 +142,11 @@ public final class Interpreter {
         volatile PrintStream output;
         /** The names of the 'provide' functions behind the elements of a collection of services. */
         final Map<Object, List<String>> serviceNames = Collections.synchronizedMap(new IdentityHashMap<>());
+
+        /** Whether tasks run one after another, so that the result is the same in every run. */
+        boolean sequential = false;
+        /** Those whose task has ended. They know the types of many expressions already. */
+        final Queue<Interpreter> idle = new ConcurrentLinkedQueue<>();
 
         Program(PrintStream output) {
             this.output = output;
@@ -156,20 +166,35 @@ public final class Interpreter {
     /** The innermost scope, to which new resources belong. */
     private Scope active = new Scope(List.of());
     private int depth = 0;
-    private final long seed = new SecureRandom().nextLong();
+    private final long seed;
     /** Whether a defect ends only a part of the program, so that resources must be closed. */
     private boolean confined = false;
+    /** The task that this thread runs, or null. */
+    private Group.Task task;
+    /** How many calls of 'cleanup' are running. Cancellation does not interrupt them. */
+    private int cleaning = 0;
 
     public Interpreter(TypeChecker.Result result, PrintStream output) {
         this.program = new Program(output);
         this.types = result.types();
         this.facts = result.facts();
+        this.seed = new SecureRandom().nextLong();
         types.traits().forEach(t -> types.functions(t).values().forEach(f -> traits.put(f, t)));
+    }
+
+    /** For another thread of the same program. */
+    private Interpreter(Interpreter other) {
+        this.program = other.program;
+        this.types = other.types;
+        this.facts = other.facts;
+        this.seed = other.seed;
+        this.traits.putAll(other.traits);
     }
 
     /** Runs a test. The next one can follow even after a defect. */
     public void test(TestDeclaration test, PrintStream output) {
         program.output = output;
+        program.sequential = !test.outside();
         confined = true;
         run(facts.function(test.function()), test.function());
     }
@@ -232,6 +257,7 @@ public final class Interpreter {
             case Value.Variant v -> v.type;
             case Value.Reference v -> v.type;
             case Value.Buffer v -> v.type;
+            case Value.Handle v -> v.type;
             default -> throw new IllegalStateException("no type for " + value);
         };
     }
@@ -407,10 +433,13 @@ public final class Interpreter {
             case Service.Spread s -> without(scopes.get(s.level()).values.get(s.index()), s.hidden());
             case Service.Built s -> {
                 List<Object> inputs = s.inputs().stream().map(i -> supply(i, scopes)).toList();
-                List<Instance> instances = scopes.get(s.level()).services.computeIfAbsent(s.provider(), p -> new ArrayList<>());
-                for (Instance instance : instances) {
-                    if (sameObjects(instance.inputs(), inputs)) {
-                        yield instance.value();
+                // Tasks read what was built before them, while the one that has started them can build more
+                Map<Function, List<Instance>> services = scopes.get(s.level()).services;
+                synchronized (services) {
+                    for (Instance instance : services.getOrDefault(s.provider(), List.of())) {
+                        if (sameObjects(instance.inputs(), inputs)) {
+                            yield instance.value();
+                        }
                     }
                 }
                 // What the function creates belongs to the scope of the service
@@ -422,7 +451,9 @@ public final class Interpreter {
                 } finally {
                     active = outer;
                 }
-                instances.add(new Instance(inputs, value));
+                synchronized (services) {
+                    services.computeIfAbsent(s.provider(), p -> new ArrayList<>()).add(new Instance(inputs, value));
+                }
                 yield value;
             }
             case Service.Collected s -> {
@@ -514,7 +545,7 @@ public final class Interpreter {
         T result;
         try {
             result = content.get();
-        } catch (Raised | Leave e) {
+        } catch (Raised | Leave | Cancelled e) {
             active = outer;
             close(scope);
             throw e;
@@ -526,6 +557,111 @@ public final class Interpreter {
         active = outer;
         close(scope);
         return result;
+    }
+
+    // Tasks
+
+    /** Waits for something that other threads change under the lock. This is where a cancelled task ends. */
+    private void await(Object lock, BooleanSupplier condition) {
+        synchronized (lock) {
+            while (true) {
+                if (task != null && task.cancelled && cleaning == 0) {
+                    throw new Cancelled();
+                }
+                if (condition.getAsBoolean()) {
+                    return;
+                }
+                try {
+                    lock.wait();
+                } catch (InterruptedException e) {
+                    // The task was cancelled, which the next round notices
+                }
+            }
+        }
+    }
+
+    private Object start(Group group, Named type, Value.Function action) {
+        Group.Task started = group.add();
+        if (started.ended) {
+            return new Value.Handle(type, started);
+        }
+        if (program.sequential) {
+            perform(started, action);
+        } else {
+            Interpreter idle = program.idle.poll();
+            Interpreter interpreter = idle == null ? new Interpreter(this) : idle;
+            Thread thread = new Thread(null, () -> {
+                interpreter.perform(started, action);
+                program.idle.add(interpreter);
+            }, "task", STACK);
+            thread.setDaemon(true);
+            try {
+                group.runIn(thread, started);
+            } catch (OutOfMemoryError e) {
+                group.end(started, null, new Defect("the system cannot start another thread"));
+            }
+        }
+        return new Value.Handle(type, started);
+    }
+
+    /** Whatever goes wrong is kept for the one who waits for the task. Until then the program continues, so that a defect must close resources, too. */
+    private void perform(Group.Task started, Value.Function action) {
+        Group.Task outer = task;
+        boolean outerConfined = confined;
+        task = started;
+        confined = true;
+        Object result = null;
+        Throwable failure = null;
+        try {
+            result = Value.share(inside(new Scope(List.of()), () -> action.body.call(this, new Object[0], Supplied.NOTHING)));
+        } catch (Throwable e) {
+            failure = e;
+        }
+        task = outer;
+        confined = outerConfined;
+        started.group.end(started, result, failure);
+    }
+
+    private Object resultOf(Group.Task other) {
+        await(other.group, () -> other.group.isDecided(other));
+        synchronized (other.group) {
+            switch (other.group.failureOf(other)) {
+                case null -> { return other.result; }
+                case RuntimeException e -> throw e;
+                case Throwable e -> throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    /** The lock of a 'Shared'. */
+    private static final class Lock {
+
+        Interpreter owner;
+    }
+
+    private Object update(Value.Record shared, Value.Function change) {
+        Value.Reference content = (Value.Reference) shared.fields[0];
+        Lock lock = (Lock) ((Value.Handle) shared.fields[1]).content;
+        await(lock, () -> {
+            if (lock.owner == this) {
+                throw new Defect("this 'Shared' is updated while its own update is running");
+            }
+            if (lock.owner == null) {
+                lock.owner = this;
+                return true;
+            }
+            return false;
+        });
+        try {
+            Object result = Value.share(change.body.call(this, new Object[] {content.content}, Supplied.NOTHING));
+            content.content = result;
+            return result;
+        } finally {
+            synchronized (lock) {
+                lock.owner = null;
+                lock.notifyAll();
+            }
+        }
     }
 
     /** @param success the type of the value for an action that ends without a defect */
@@ -568,7 +704,12 @@ public final class Interpreter {
         Function cleanup = types.functions(trait).get("cleanup");
         while (!scope.resources.isEmpty()) {
             Value.Record resource = scope.resources.removeLast();
-            callTrait(trait, cleanup, environment(Map.of(trait.self(), resource.type)), resource, new Object[0]);
+            cleaning++;
+            try {
+                callTrait(trait, cleanup, environment(Map.of(trait.self(), resource.type)), resource, new Object[0]);
+            } finally {
+                cleaning--;
+            }
         }
     }
 
@@ -616,6 +757,30 @@ public final class Interpreter {
                 yield null;
             }
             case "skl.guard" -> guard(ok(exact(function.result(), code.environment())), (Value.Function) arguments[0]);
+            case "skl.concurrent.group" -> new Value.Handle((Named) exact(function.result(), code.environment()), new Group((Long) arguments[0], (Boolean) arguments[1]));
+            case "skl.concurrent.has_room" -> {
+                Group group = (Group) ((Value.Handle) self).content;
+                await(group, () -> group.hasRoom() || group.hasFailed());
+                synchronized (group) {
+                    yield !group.hasFailed();
+                }
+            }
+            case "skl.concurrent.start" -> start((Group) ((Value.Handle) self).content, (Named) exact(function.result(), code.environment()), (Value.Function) arguments[0]);
+            case "skl.concurrent.stop" -> {
+                Group group = (Group) ((Value.Handle) self).content;
+                group.cancel();
+                await(group, group::isEmpty);
+                yield null;
+            }
+            case "skl.concurrent.has_ended" -> {
+                Group.Task other = (Group.Task) ((Value.Handle) self).content;
+                synchronized (other.group) {
+                    yield other.ended;
+                }
+            }
+            case "skl.concurrent.result" -> resultOf((Group.Task) ((Value.Handle) self).content);
+            case "skl.concurrent.lock" -> new Value.Handle((Named) function.result(), new Lock());
+            case "skl.concurrent.update" -> update((Value.Record) self, (Value.Function) arguments[0]);
             case "skl.environment_variable" -> {
                 String value = System.getenv((String) arguments[0]);
                 yield value == null ? none() : some(value);
@@ -1090,8 +1255,10 @@ public final class Interpreter {
 
     /** Whether a dot after the expression leads to the content. A type parameter that stands for a 'Ref' does not: its functions belong to the reference. */
     private boolean showsReference(Expression expression) {
-        return isReference(types.complete(facts.type(expression)));
+        return references.computeIfAbsent(expression, e -> isReference(types.complete(facts.type(e))));
     }
+
+    private final Map<Expression, Boolean> references = new IdentityHashMap<>();
 
     private static boolean isReference(Type type) {
         return type instanceof Named n && n.definition().isFromLibrary("skl", "Ref");
@@ -1206,6 +1373,7 @@ public final class Interpreter {
         Resolved function = resolve(name, facts.target(name), frame.environment);
         List<Service> services = facts.services(name);
         List<Scope> scopes = frame.scopes;
+        facts.before(name).forEach(s -> supply(s, scopes));
         return new Value.Function((interpreter, arguments, supplied) -> {
             List<Scope> all = services.isEmpty() ? scopes : with(scopes, supplied);
             return interpreter.call(function, null, arguments, services.stream().map(s -> interpreter.supply(s, all)).toList());
@@ -1333,6 +1501,7 @@ public final class Interpreter {
             }
         }
         List<Scope> scopes = frame.scopes;
+        facts.before(lambda).forEach(s -> supply(s, scopes));
         Environment environment = frame.environment;
         return new Value.Function((interpreter, arguments, supplied) -> {
             Frame inner = new Frame(frame.names, environment, false);

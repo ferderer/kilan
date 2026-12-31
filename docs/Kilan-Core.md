@@ -12,7 +12,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); tests (§12.7) |
-| **Stage 3** | Tasks (§12.8). In the prototype: `ThreadSafe`, `task fn` and `guard`; the rest is decided |
+| **Stage 3** | Tasks (§12.8) |
 | **Later** | Language blocks, `spec`, `catch` for blocks |
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
@@ -1305,8 +1305,8 @@ pub fn parallel_map<T: ThreadSafe, U, E, F, I: InputIterator<T, E>>(
 pub fn parallel_each<T: ThreadSafe, E, F, I: InputIterator<T, E>>(
     items: I, limit: Int, action: task fn(T) raises F) raises E | F
 
-pub fn both<A, B, E, F>(
-    first: task fn() -> A raises E, second: task fn() -> B raises F) -> Both<A, B> raises E | F
+pub fn both<A, B, E>(
+    first: task fn() -> A raises E, second: task fn() -> B raises E) -> Both<A, B> raises E
 ```
 
 ```kl
@@ -1329,10 +1329,12 @@ fn extract_all(entries: Vector<String>) -> Vector<Entry> using (llm: LlmClient) 
 | `task fn` | yes |
 | `Ref<T>`, any other function | no |
 | Resource | only with an `impl` |
+| Opaque record | also with an `impl` |
 
 - A trait demands it for the types that implement it: `trait LlmClient: ThreadSafe`. The error then appears at the `impl` that contains a `Ref`. In `using`, it cannot be demanded in addition.
 - Only a service that is passed into a task needs it, not one that is built inside of it.
-- A resource can be changed by everyone who has access to it, whatever its fields are. `impl ThreadSafe for Pool {}` promises that its functions allow this from several tasks at once. The compiler cannot check it, so it is possible only for resources and only in a package with `foreign = true`.
+- A resource can be changed by everyone who has access to it, whatever its fields are. `impl ThreadSafe for Pool {}` promises that its functions allow this from several tasks at once. The compiler cannot check it, so it is possible only in a package with `foreign = true`.
+- An opaque record can promise it as well, because only its own module reaches its content. `Shared` does so and needs no privilege.
 - It excludes that two tasks change the same memory at once, but not a wrong order of steps: after `if !repo.exists(id)`, another task can be faster.
 
 **`task fn`** is the type of a function that has captured only what is `ThreadSafe`, services included. The compiler checks this where a lambda or a function is passed on as a `task fn`. What the function calls needs no check, because without module state it reaches only what it was given. A `task fn` fits wherever the same type without `task` is expected, but not the other way round. `task` is an ordinary name everywhere else.
@@ -1344,10 +1346,10 @@ pub record Route {
 }
 ```
 
-- Services that a task needs are built before it starts.
+- Services that live longer than the task are built where the `task fn` is created. Their errors belong to this place.
 - A `task fn` is a scope. Its result can contain everything except a resource that was created inside, also a `Ref`: nobody else knows it.
 
-**Errors.** `parallel_map` and `parallel_each` fail like a loop. If a task fails, no new one starts, those of later items are cancelled, those of earlier items run to their end, and the error of the first item in the order of the input leaves the call. An error of the iterator stands behind all items read before. Results have the order of the input. With `both`, a failure of one side cancels the other at once. To keep single failures, the program uses `capture` inside of the task.
+**Errors.** `parallel_map` and `parallel_each` raise the same error as a `for` loop that handles one item after another: the one of the first item that fails in the order of the input, not the one that happens first. If a task fails, no new one starts, those of later items are cancelled, those of earlier items run to their end, because one of them can still fail. An error of the iterator stands behind all items read before. Results have the order of the input. With `both`, a failure of one side cancels the other at once. To keep single failures, the program uses `capture` inside of the task. The order also counts for defects, so that a program ends in the same way in every run.
 
 **Cancellation** ends a task whose result nobody needs any more. It is neither an error nor a defect: no signature mentions it, and nothing can stop it. It takes effect only where a task waits, such as for input and output, for a `Shared` or for its inner tasks. Scopes are cleaned up, and `cleanup` itself is not interrupted.
 
@@ -1569,7 +1571,7 @@ Rules the grammar does not express:
 | C-89 | Lambda that captures a `Ref`, passed as a `task fn` | Compile error naming the variable |
 | C-90 | Function type without `task` where a `task fn` is expected, and the reverse | Compile error; the reverse is accepted |
 | C-91 | `impl` of a trait that builds on `ThreadSafe`, for a record with a `Ref` | Compile error naming the field |
-| C-92 | `impl ThreadSafe` in a package without `foreign = true`, or for a record that is no resource | Compile error |
+| C-92 | `impl ThreadSafe` in a package without `foreign = true`, or for a record that is neither a resource nor opaque | Compile error |
 | C-93 | `parallel_map` where the third item fails first and the second one later | The error of the second item |
 | C-94 | `parallel_map` with `capture` in the task and one failure | All results, one of them an `Err` |
 | C-95 | Defect inside of `guard` with an open resource | The resource is cleaned up, the result is an `Err` |
@@ -1588,6 +1590,11 @@ Rules the grammar does not express:
 | C-108 | One month after 31 January 2026 | 28 February 2026 |
 | C-109 | One day after 31 December 9999 | Defect |
 | C-110 | `parse_date_time("2026-12-31 10:00:00")` | Accepted; its text has a `T` |
+| C-111 | `both` where one side fails while the other never ends | The other is cancelled, its resources are cleaned up |
+| C-112 | `provide` function that can fail, used only inside of a `task fn` | Its error belongs to the place where the `task fn` is created |
+| C-113 | `parallel_each` over an endless iterator, one task fails | Ends; at most `limit` items more were read |
+| C-114 | `test` with several tasks that change a `Shared` | The same result in every run |
+| C-115 | `update` inside of an `update` of the same `Shared`, or a `limit` of 0 | Defect |
 
 ## 15. Open points
 

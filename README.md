@@ -8,7 +8,7 @@ A general-purpose programming language for human and AI-assisted software engine
 - [Generics](docs/Generics.md) — the model of generics and how it was chosen, with a [comparison of languages](docs/Generics-Models.md)
 - [Memory model](docs/Memory-Model.md) — values, references and resources
 - [Texts, characters and bytes](docs/Text-Models.md) — comparison of languages and decision
-- [Concurrency](docs/Concurrency.md) — tasks and common state; what may enter a task is in the prototype, the rest is decided
+- [Concurrency](docs/Concurrency.md) — tasks and common state
 - [Backends](docs/Backends.md) — working paper, mostly not decided
 - [Roadmap](docs/Roadmap.md) — content of the library and work packages
 - [Language design specification](docs/Kilan-Specification-v0.1-draft.md) — the first draft with the goals; older than Core
