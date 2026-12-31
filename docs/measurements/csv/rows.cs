@@ -1,0 +1,2 @@
+using CsvHelper;using System.Globalization;
+foreach(var f in Directory.GetFiles("in").OrderBy(x=>x)){string r;try{using var c=new CsvReader(new StreamReader(f),new CsvHelper.Configuration.CsvConfiguration(CultureInfo.InvariantCulture));r=string.Join(" ",c.GetRecords<dynamic>().Select(x=>System.Text.Json.JsonSerializer.Serialize((object)x)));}catch(Exception e){r="ERR "+e.GetType().Name+" "+e.Message.Split('\n')[0];}Console.WriteLine($"{Path.GetFileName(f)} {r}");}

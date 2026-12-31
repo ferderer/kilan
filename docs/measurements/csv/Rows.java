@@ -1,0 +1,4 @@
+import java.nio.file.*;import java.util.*;import org.apache.commons.csv.*;import com.fasterxml.jackson.dataformat.csv.*;
+class T{public static void main(String[] a)throws Exception{var l=new ArrayList<Path>();try(var s=Files.list(Path.of("in"))){s.sorted().forEach(l::add);}
+for(var f:l){String r;try(var p=CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).build().parse(Files.newBufferedReader(f))){var o=new ArrayList<Object>();for(var x:p)o.add(x.toMap()+"/"+x.size());r=o.toString();}catch(Exception e){r="ERR "+e.getMessage();}System.out.println("commons "+f.getFileName()+" "+r);
+try{var it=new CsvMapper().readerFor(Map.class).with(CsvSchema.emptySchema().withHeader()).readValues(f.toFile());r=it.readAll().toString();}catch(Exception e){r="ERR "+e.getMessage().replace("\n"," ");}System.out.println("jackson "+f.getFileName()+" "+r);}}}

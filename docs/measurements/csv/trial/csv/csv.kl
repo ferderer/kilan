@@ -1,0 +1,198 @@
+import skl { None, Option, Some }
+import skl.collections { Map, Vector }
+import skl.files { TextError }
+import skl.inspection { Field, FieldValue, RecordInfo }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer, buffer }
+
+pub enum CsvError: CsvPlace { WrongQuote, WrongCount, MissingColumn, RepeatedColumn, WrongValue }
+pub record CsvPlace { line: Int, column: String = "" }
+
+pub record CsvRow { line: Int, fields: Vector<String> }
+
+pub fn csv_rows<E, I: InputIterator<Buffer<Byte>, E>>(pieces: I, separator: Byte) -> CsvRows<I> {
+    return CsvRows { pieces: pieces, separator: separator, piece: buffer<Byte>(0), position: 0, line: 1, is_start: true }
+}
+
+pub opaque record CsvRows<I> { pieces: I, separator: Byte, piece: Buffer<Byte>, position: Int, line: Int, is_start: Bool }
+
+impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<CsvRow, E | TextError | CsvError> for CsvRows<I> {
+    fn next(var self) -> Option<CsvRow> raises E | TextError | CsvError {
+        if self.is_start { self.skip_mark() }
+        if !self.has_byte() { return None }
+        const line = self.line
+        var fields: Vector<String> = []
+        while true {
+            fields.add(self.field())
+            if !self.has_byte() { break }
+            const byte = self.piece[self.position]
+            self.position += 1
+            if byte == b'\n' {
+                self.line += 1
+                break
+            }
+        }
+        return Some(CsvRow { line: line, fields: fields })
+    }
+}
+
+fn has_byte<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> Bool raises E {
+    while self.position == self.piece.length() {
+        match self.pieces.next() {
+            Some(piece) => {
+                self.piece = piece
+                self.position = 0
+            }
+            None => { return false }
+        }
+    }
+    return true
+}
+
+fn skip_mark<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) raises E {
+    self.is_start = false
+    var start: Vector<Buffer<Byte>> = []
+    var length = 0
+    while length < 3 && self.has_byte() {
+        start.add(self.piece)
+        length += self.piece.length()
+        self.position = self.piece.length()
+    }
+    self.piece = joined(start)
+    self.position = length >= 3 && self.piece[0] == b'\xEF' && self.piece[1] == b'\xBB' && self.piece[2] == b'\xBF' ? 3 : 0
+}
+
+fn field<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> String raises E | TextError | CsvError {
+    if self.has_byte() && self.piece[self.position] == b'"' { return self.quoted() }
+    var parts: Vector<Buffer<Byte>> = []
+    while self.has_byte() {
+        const piece = self.piece
+        const separator = self.separator
+        const length = piece.length()
+        var end = self.position
+        while end < length {
+            const byte = piece[end]
+            if byte == separator || byte == b'\n' || byte == b'"' { break }
+            end += 1
+        }
+        parts.add(self.piece.slice(self.position, end))
+        self.position = end
+        if end < self.piece.length() {
+            if self.piece[end] == b'"' { raise WrongQuote { line: self.line } }
+            break
+        }
+    }
+    const text = decoded(parts)
+    if !text.ends_with("\r") || self.has_byte() && self.piece[self.position] != b'\n' { return text }
+    const chars = text.chars()
+    return chars.slice(chars.begin(), chars.before(chars.end()))
+}
+
+fn quoted<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> String raises E | TextError | CsvError {
+    const line = self.line
+    self.position += 1
+    var parts: Vector<Buffer<Byte>> = []
+    while true {
+        if !self.has_byte() { raise WrongQuote { line: line } }
+        var end = self.position
+        while end < self.piece.length() && self.piece[end] != b'"' {
+            if self.piece[end] == b'\n' { self.line += 1 }
+            end += 1
+        }
+        parts.add(self.piece.slice(self.position, end))
+        self.position = end
+        if end == self.piece.length() { continue }
+        self.position += 1
+        if !self.has_byte() || self.piece[self.position] != b'"' { break }
+        parts.add(self.piece.slice(self.position, self.position + 1))
+        self.position += 1
+    }
+    if self.has_byte() && self.piece[self.position] == b'\r' { self.position += 1 }
+    if self.has_byte() && self.piece[self.position] != self.separator && self.piece[self.position] != b'\n' { raise WrongQuote { line: self.line } }
+    return decoded(parts)
+}
+
+fn decoded(parts: Vector<Buffer<Byte>>) -> String raises TextError {
+    return match joined(parts).to_string() {
+        Some(text) => text
+        None => raise TextError.NotUtf8
+    }
+}
+
+fn joined(parts: Vector<Buffer<Byte>>) -> Buffer<Byte> {
+    if parts.size() == 1 { return parts[0] }
+    var result = buffer<Byte>(parts.iterator().fold(0, (sum, part) => sum + part.length()))
+    for part in parts { for byte in part { result.push(byte) } }
+    return result
+}
+
+pub trait FromCsv { fn from_csv(text: String) -> Option<Self> }
+impl FromCsv for String { fn from_csv(text: String) -> Option<String> { return Some(text) } }
+impl FromCsv for Int { fn from_csv(text: String) -> Option<Int> { return text.to_int() } }
+impl FromCsv for Decimal { fn from_csv(text: String) -> Option<Decimal> { return text.to_decimal() } }
+impl<V: FromCsv> FromCsv for Option<V> {
+    fn from_csv(text: String) -> Option<Option<V>> {
+        if text.is_empty() { return Some(None) }
+        return match V.from_csv(text) {
+            Some(value) => Some(Some(value))
+            None => None
+        }
+    }
+}
+
+pub trait ReadableColumn<T> {
+    fn position(self, header: CsvRow, column_of: fn(String) -> String) -> Option<Int> raises CsvError
+    fn read(self, position: Option<Int>, row: CsvRow, column_of: fn(String) -> String) -> FieldValue<T> raises CsvError
+}
+impl<T, V: FromCsv> ReadableColumn<T> for Field<T, V> {
+    fn position(self, header: CsvRow, column_of: fn(String) -> String) -> Option<Int> raises CsvError {
+        const column = column_of(self.name())
+        var found: Option<Int> = None
+        for index in 0..header.fields.size() {
+            if header.fields[index] == column {
+                if found.is_some() { raise RepeatedColumn { line: header.line, column: column } }
+                found = Some(index)
+            }
+        }
+        if found.is_none() && self.default().is_none() { raise MissingColumn { line: header.line, column: column } }
+        return found
+    }
+    fn read(self, position: Option<Int>, row: CsvRow, column_of: fn(String) -> String) -> FieldValue<T> raises CsvError {
+        const value = match position {
+            Some(index) => V.from_csv(row.fields[index])
+            None => self.default()
+        }
+        return match value {
+            Some(found) => self.value(found)
+            None => raise WrongValue { line: row.line, column: column_of(self.name()) }
+        }
+    }
+}
+
+pub fn read_csv<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<Buffer<Byte>, E>>(
+    pieces: I, separator: Byte, column_of: fn(String) -> String) -> CsvRecords<T, I> raises E | TextError | CsvError {
+    var rows = csv_rows(pieces, separator)
+    const header = match rows.next() {
+        Some(row) => row
+        None => CsvRow { line: 1, fields: [] }
+    }
+    const positions: Vector<Option<Int>> = T.fields().iterator().map(f => f.position(header, column_of)).collect()
+    return CsvRecords { rows: rows, size: header.fields.size(), positions: positions, column_of: column_of }
+}
+
+pub opaque record CsvRecords<T, I> { rows: CsvRows<I>, size: Int, positions: Vector<Option<Int>>, column_of: fn(String) -> String }
+
+impl<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<Buffer<Byte>, E>> InputIterator<T, E | TextError | CsvError> for CsvRecords<T, I> {
+    fn next(var self) -> Option<T> raises E | TextError | CsvError {
+        while true {
+            const row = match self.rows.next() {
+                Some(row) => row
+                None => return None
+            }
+            if row.fields == [""] && self.size > 1 { continue }
+            if row.fields.size() != self.size { raise WrongCount { line: row.line } }
+            const values: Vector<FieldValue<T>> = T.fields().iterator().zip(self.positions.iterator()).map(pair => pair.first.read(pair.second, row, self.column_of)).collect()
+            return Some(T.create(values))
+        }
+    }
+}
