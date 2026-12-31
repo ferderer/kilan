@@ -203,7 +203,7 @@ impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { r
 ⚙ The traits and descriptions are in `skl.inspection`. The module `skl.json` uses them for records, nested and optional fields, enums and unions:
 
 - `parse_json(text) -> Json` follows RFC 8259 and raises `JsonSyntaxError` with line and column. A repeated key is an error.
-- A number without a point and an exponent is an `Int` if it fits, all others are a `Decimal`. A field of type `Decimal` also accepts an `Int`.
+- A number without a point and an exponent is an `Int` if it fits, all others are a `Decimal`. A field of type `Decimal` also accepts an `Int`, one of type `Float` both.
 - `JsonError` names the place of a wrong value, such as `lines[1].price`.
 - `format_json(json) -> String` writes the shortest form.
 

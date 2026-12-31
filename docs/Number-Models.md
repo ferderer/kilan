@@ -1,18 +1,18 @@
 # Models of Numbers
 
-**Working paper · 2026-12-31 · comparison and proposal for package A4; nothing here is decided yet**
+**Working paper · 2026-12-31 · the variants marked in bold are decided and work in the prototype; `Kilan-Core.md` §3.4 has the rules**
 
 Questions: which types for numbers with a point does Kilan need, what does `10.0 / 3.0` yield, when and how does a `Decimal` round, and which functions does the library need?
 
-✔ marks what was tried with a real implementation (Java 21, .NET 8, Python 3.13, Ruby 3.3, Node 22, Go 1.27, Rust 1.100, PHP 8.3, PostgreSQL 16, GCC 13). The rest comes from the sources at the end.
+✔ marks what was tried with a real implementation (Java 21, .NET 8, Python 3.13, Ruby 3.3, Node 22, Go 1.27, Rust 1.100, PHP 8.3, PostgreSQL 16, GCC 13). The rest comes from the sources at the end. The programs behind the measurements are in `docs/measurements`.
 
-## 1. What the prototype does today
+## 1. Where it started
 
-Addition, subtraction and multiplication are exact, without a limit. Division rounds to 34 digits. This was never decided and has three consequences ✔:
+The first prototype had only `Decimal`. Addition, subtraction and multiplication were exact, without a limit; division rounded to 34 digits. This was never decided and had three consequences ✔:
 
-1. **Numbers grow.** Multiplying 1.01 with itself ten times in a row, as in `x = x * x`, gives a number with 2,053 digits.
-2. **Equal values behave differently.** `1.10 == 1.1` holds, but `"{1.10}"` and `"{1.1}"` are different texts. In a `Set`, the one that was added first decides what is shown.
-3. **A `Decimal` can look like an `Int`.** `6.0 / 2.0` is shown as `3`.
+1. **Numbers grow.** Multiplying 1.01 with itself ten times in a row, as in `x = x * x`, gave a number with 2,053 digits.
+2. **Equal values behave differently.** `1.10 == 1.1` held, but `"{1.10}"` and `"{1.1}"` were different texts. In a `Set`, the one that was added first decided what was shown.
+3. **A `Decimal` could look like an `Int`.** `6.0 / 2.0` was shown as `3`.
 
 ## 2. The languages
 
@@ -91,11 +91,9 @@ One million amounts with two places, time per operation ✔:
 
 - For amounts this is enough: a million of them take 0.04 s.
 - Zeros need not be removed after each step, only when a number is shown or hashed.
-- A Decimal128 takes 16 bytes. The JVM has the arithmetic in `BigDecimal` with `MathContext.DECIMAL128`, but the limits of the exponent must be checked. For QBE and WASM there are libraries in C.
+- A Decimal128 takes 16 bytes. `BigDecimal` of the JVM does not know the limits of the exponent, and rounding first to 34 digits and then to the smallest exponent can give another result than rounding once. The interpreter therefore rounds once. In 400,000 random calculations, 6,174 of them near the smallest number, it agrees with the Decimal128 of Python ⚙. For QBE and WASM there are libraries in C.
 
 ## 5. Decimal, binary or both
-
-Until now, Kilan has only `Decimal`. The first version of Core listed it as a built-in type without an alternative and without marking it as a candidate. This section makes up for the comparison.
 
 ### 5.1 The languages
 
@@ -142,16 +140,14 @@ Finding the most similar of 10,000 vectors with 1,536 entries, a usual size for 
 | C | Both, `1.5` is a `Float`, as in C# | Familiar | Whoever forgets the suffix gets the errors of §5.2 |
 | D | Only `Float`, decimal in a library | Small language | Amounts without operators, because Kilan does not let types define any |
 
-**Recommendation: B.** Kilan has no literal with an exponent yet, so the form is free. Alternatively a suffix, `1.5f`: shorter, but a new sign, and in Java and C# it means 32 bits.
+**Decided: B.** A suffix, `1.5f`, would be shorter, but in Java and C# it means 32 bits.
 
-Rules for `Float`:
+Reasons for the rules:
 
 1. It has 64 bits as in IEEE 754, and each operation rounds as defined there. The compiler neither reorders nor joins operations, so all backends agree. The price in C: 19 ms instead of 11 ms for the search, whose results differ in the 14th digit ✔.
 2. **It is always a finite number.** An operation that would yield infinity or "not a number" is a defect, as division by zero is for `Int`. Then `==`, sorting and keys work without exceptions. The check costs 24 % in Java (23 to 29 ms) and 53 % in C (18 to 28 ms) ✔. `-0.0` is shown as `0.0`.
-3. Nothing changes its type by itself. `price.to_float()` and `weight.to_decimal()` have names, and `1.5 + 1.5e0` is a compile error.
+3. Nothing changes its type by itself. `price.to_float()` and `weight.to_decimal()` have names. The first returns an `Option`, because a `Decimal` can be larger than any `Float`: JSON from outside may contain `1e400`.
 4. Functions such as the sine need one implementation for all backends. The square root comes first, the others with a program that needs them.
-
-It changes the type checker, on which package C1 is working. `Float` therefore becomes a package of its own, after C1. All other points here do not depend on it.
 
 ## 6. Variants for `Decimal`
 
@@ -164,56 +160,16 @@ It changes the type checker, on which package C1 is working. `Float` therefore b
 | Rates, factors | exact, but long | 34 digits | too few places, or a type for each number of places |
 | Same result everywhere | yes | yes | yes |
 
-**Recommendation: B, without the zeros and without the special values of the standard.** C would need numbers as type arguments, which Kilan does not have.
+**Decided: B, without the zeros and without the special values of the standard.** C would need numbers as type arguments, which Kilan does not have.
 
-## 7. Proposal
+## 7. Reasons for the functions
 
-### 7.1 `Decimal`
-
-1. A `Decimal` has up to 34 digits and an exponent, as in Decimal128. Every operation yields the exact result, rounded to 34 digits; exactly half-way, to the even digit. `10.0 / 3.0` is `3.333333333333333333333333333333333`.
-2. There is no infinity, no "not a number" and no negative zero. Division by zero and a result that is too large are defects, as with `Int`.
-3. **Equal values cannot be distinguished.** `1.10` and `1.1` are the same number and shown as `1.1`. The text always contains a point, as the literal does: `20.0`.
-4. A literal with more than 34 digits is a compile error. `to_decimal` returns `None` for such a text ⚙. Rounding happens only when calculating, never when reading.
-
-The price of rule 3: `"{19.90}"` is `19.9`. Whoever shows an amount must say so, see `with_places`.
-
-### 7.2 Functions
-
-```kl
-pub enum Rounding { HalfUp, HalfEven, Up, Down }
-
-const tax = (net * 0.19).round(2, HalfUp)
-const text = tax.with_places(2)
-const pieces = (length / 0.3).round(0, Down).to_int()
-```
-
-| Function | Meaning |
-|---|---|
-| `x.round(places, rounding)` | The rule is always stated. `HalfUp`, `Up` and `Down` look at the amount without its sign, so that a refund mirrors its invoice: −2.5 becomes −3 |
-| `x.with_places(2)` | Text with at least two places: `20.00`. It never rounds: `1.234` stays `1.234` |
-| `x.to_int()` | `Option<Int>`: `None` if there are digits after the point or the number is too large. The name `round` says how they disappear |
-| `n.to_decimal()` | Exists. An `Int` always fits |
-| `x.abs()` | For `Int` and `Decimal`. The smallest `Int` has no counterpart: defect |
-| `min(a, b)`, `max(a, b)` | For every `Comparable` |
-
-Left out: `clamp`, which is `max(low, min(x, high))`, powers, roots, and `%` for `Decimal`, until a program needs them. Commas and separators of thousands depend on the language of the reader and belong to a later package.
-
-### 7.3 `Int`
-
-What the prototype does becomes a rule: `/` rounds towards zero and `%` has the sign of the left side, so `-7 / 2` is −3 and `-7 % 2` is −1. It is the behaviour of nearly all languages in §3.5, and `(a / b) * b + a % b == a` holds.
-
-### 7.4 Bits: not yet
-
-No program needs them today. The first ones are hashes such as SHA-256, or a random number generator. Then, as functions instead of operators: `bit_and`, `bit_or`, `bit_xor`, `shift_left`, `shift_right`. A shift by less than 0 or more than 63 is a defect, `shift_right` fills with zeros, and literals such as `0xFF` join them.
-
-## 8. To decide
-
-1. `Decimal` with 34 digits, half-way to even (§7.1, 1 and 2)
-2. Trailing zeros are not kept, and the text always has a point (§7.1, 3)
-3. `round` always with a rule, `with_places` for output (§7.2)
-4. `clamp` and bits are left out for now (§7.2, §7.4)
-5. `Float` as a second type, with the point for `Decimal` and the exponent for `Float` (§5.4)
-6. A `Float` is always a finite number (§5.4)
+- **`round` always states its rule,** because of §3.4. The four rules look at the amount without its sign, so that a refund mirrors its invoice.
+- **`with_places` never rounds.** A text that hides digits would look like the value. The price of dropping the zeros is that whoever shows an amount must call it: `"{19.90}"` is `19.9`.
+- **`to_int` returns `None` if there are digits after the point.** `round` says how they disappear.
+- **Rounding happens only when calculating, never when reading.** A literal or a text with more than 34 digits is an error or `None`.
+- **Left out until a program needs them:** `clamp`, which is `max(low, min(x, high))`, powers, sine and logarithm, `%` for `Decimal` and `Float`, and reading a `Float` from a text, which is `text.to_decimal()` and then `to_float()`. Commas and separators of thousands depend on the language of the reader.
+- **Bits, too.** The first programs that need them are hashes such as SHA-256, or a random number generator. Then, as functions instead of operators because of §3.5: `bit_and`, `bit_or`, `bit_xor`, `shift_left`, `shift_right`. A shift by less than 0 or more than 63 would be a defect.
 
 ## Sources
 

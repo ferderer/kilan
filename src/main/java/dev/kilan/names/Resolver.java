@@ -21,7 +21,7 @@ import java.util.stream.Stream;
  */
 final class Resolver {
 
-    private static final Set<String> BASIC_TYPES = Set.of("Bool", "Int", "Decimal", "Char", "Byte", "String");
+    private static final Set<String> BASIC_TYPES = Set.of("Bool", "Int", "Decimal", "Float", "Char", "Byte", "String");
 
     private final SourceFile file;
     private final Module module;
@@ -502,7 +502,8 @@ final class Resolver {
         return switch (key) {
             case StringLiteral e -> "\"" + e.value() + "\"";
             case IntegerLiteral e -> String.valueOf(e.value());
-            case DecimalLiteral e -> e.value().stripTrailingZeros().toPlainString();
+            case DecimalLiteral e -> e.value().toPlainString();
+            case FloatLiteral e -> String.valueOf(e.value());
             case BooleanLiteral e -> String.valueOf(e.value());
             case CharLiteral e -> "Char '" + Character.toString(e.value()) + "'";
             case ByteLiteral e -> "Byte " + Byte.toUnsignedInt(e.value());
@@ -640,6 +641,7 @@ final class Resolver {
         switch (expression) {
             case IntegerLiteral e -> { }
             case DecimalLiteral e -> { }
+            case FloatLiteral e -> { }
             case BooleanLiteral e -> { }
             case CharLiteral e -> { }
             case ByteLiteral e -> { }
@@ -808,6 +810,7 @@ final class Resolver {
         return switch (expression) {
             case IntegerLiteral e -> null;
             case DecimalLiteral e -> null;
+            case FloatLiteral e -> null;
             case BooleanLiteral e -> null;
             case CharLiteral e -> null;
             case ByteLiteral e -> null;

@@ -297,6 +297,7 @@ final class Flow {
             case TypeName e -> { }
             case IntegerLiteral e -> { }
             case DecimalLiteral e -> { }
+            case FloatLiteral e -> { }
             case BooleanLiteral e -> { }
             case CharLiteral e -> { }
             case ByteLiteral e -> { }

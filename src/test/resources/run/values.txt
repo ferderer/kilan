@@ -12,6 +12,6 @@ nothing
 3 404
 too big: 11 7 NotFound { status: Missing(404), text: too big: 11, id: 7 }
 Err(NotFound { status: Missing(404), text: too big: 12, id: 7 })
-3.300 2.5 Greater
+3.3 2.5 Greater
 n1
 n3

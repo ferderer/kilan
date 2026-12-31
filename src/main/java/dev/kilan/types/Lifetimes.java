@@ -294,6 +294,7 @@ final class Lifetimes {
             case Catch e -> bound(e.expression()).and(arms(e.arms(), new Bound(current(), true)));
             case IntegerLiteral e -> Bound.FREE;
             case DecimalLiteral e -> Bound.FREE;
+            case FloatLiteral e -> Bound.FREE;
             case BooleanLiteral e -> Bound.FREE;
             case CharLiteral e -> Bound.FREE;
             case ByteLiteral e -> Bound.FREE;

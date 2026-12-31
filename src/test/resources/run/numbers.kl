@@ -1,0 +1,81 @@
+import skl { Option, Rounding, max, min, print }
+import skl.algorithms { sort }
+import skl.collections { Set, Vector }
+import skl.json { FromJson, Json, JsonError, format_json, parse_json }
+
+fn main() raises JsonError {
+    decimals()
+    rounding()
+    floats()
+    json()
+    print("{most_similar([[1e0, 0e0, 0e0], [6e-1, 8e-1, 0e0], [0e0, 5e-1, 5e-1]], [1e0, 1e0, 0e0])}")
+}
+
+fn decimals() {
+    print("{10.0 / 3.0} {10.0 / 3.0 * 3.0} {2.0 / 3.0} {6.0 / 2.0} {0.1 + 0.2 == 0.3}")
+    print("{1.10} {1.10 == 1.1} {19.90} {20.0} {0.0} {-0.0} {1.20 * 1.30} {1000.0 * 1000.0}")
+    const same: Set<Decimal> = [1.0 + 0.10, 1.1, 2.2 / 2.0]
+    print("{same}")
+    var amounts = 0.0
+    for _ in 0..1_000 { amounts += 0.01 }
+    print("{amounts}")
+    var growing = 1.01
+    for _ in 0..10 { growing = growing * growing }
+    print("{growing}")
+    for text in ["1e6144", "1e6145", "1e-6176", "1e-6177", "1234567890123456789012345678901234", "12345678901234567890123456789012345", "1e", "1e99999999999", "-1.50"] {
+        print("{text}: {text.to_decimal().or(-1.0) != -1.0}")
+    }
+    print("{1.5.abs()} {(-1.5).abs()} {(-3).abs()} {min(2.0, 1.0)} {max(2, 1)} {-7 / 2} {-7 % 2}")
+}
+
+fn rounding() {
+    for rule in rules() {
+        const numbers: Vector<Decimal> = [2.5, -2.5, 3.5, 2.4, 2.6, -2.6].iterator().map(x => x.round(0, rule)).collect()
+        print("{numbers} {1.005.round(2, rule)} {1250.0.round(-2, rule)} {1.0.round(-9_000, HalfUp)}")
+    }
+    const tax = (10.50 * 0.19).round(2, HalfUp)
+    print("{tax.with_places(2)} {20.0.with_places(2)} {1.234.with_places(2)} {20.0.with_places(0)} {(-0.5).with_places(3)}")
+    print("{20.0.to_int()} {20.5.to_int()} {20.5.round(0, Down).to_int()} {9223372036854775807.0.to_int()} {9223372036854775808.0.to_int()}")
+}
+
+fn rules() -> Vector<Rounding> { return [HalfUp, HalfEven, Up, Down] }
+
+fn floats() {
+    print("{1e-1 + 2e-1} {1e-1 + 2e-1 == 3e-1} {1.5e0} {2e0} {1e20} {1e21} {1.5e-6} {1.5e-7} {1.7976931348623157e308} {-0e0} {-0e0 == 0e0}")
+    const same: Set<Float> = [0e0, -0e0, 1e0, 10e-1]
+    var numbers = [3e0, -1e0, 2.5e0]
+    sort(var numbers)
+    print("{same} {numbers} {max(1e0, 2e0)} {(-2e0).abs()} {2e0.square_root()}")
+    print("{0.1.to_float()} {1e-1.to_decimal()} {(1e-1 + 2e-1).to_decimal()} {"1e400".to_decimal().or(0.0).to_float()} {3.to_float()} {9_007_199_254_740_993.to_float()}")
+    print(name(2e0))
+}
+
+fn name(number: Float) -> String {
+    return match number {
+        1e0 => "one"
+        2e0 => "two"
+        _ => "many"
+    }
+}
+
+fn json() raises JsonError {
+    const parsed = parse_json("[0.1, 2, 1e3]") catch _ => raise WrongType
+    const numbers = read<Vector<Float>>(parsed)
+    print("{numbers} {format_json(parsed)}")
+    print(format_json((1e0 / 3e0).to_decimal()))
+}
+
+fn read<T: FromJson>(json: Json) -> T raises JsonError { return T.from_json(json) }
+
+// The index of the vector with the smallest angle to 'wanted'
+fn most_similar(vectors: Vector<Vector<Float>>, wanted: Vector<Float>) -> Option<Int> {
+    const best = vectors.iterator().with_index().max_by(v => product(v.value, wanted) / product(v.value, v.value).square_root())
+    return match best {
+        Some(found) => Some(found.index)
+        None => None
+    }
+}
+
+fn product(a: Vector<Float>, b: Vector<Float>) -> Float {
+    return a.iterator().zip(b.iterator()).fold(0e0, (sum, pair) => sum + pair.first * pair.second)
+}

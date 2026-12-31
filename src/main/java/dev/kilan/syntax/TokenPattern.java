@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 enum TokenPattern {
     WHITESPACE("[ \\t]+", null),
     COMMENT("//.*", null),
+    FLOAT("[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?[eE][+-]?[0-9]+", TokenType.FLOAT),
     DECIMAL("[0-9][0-9_]*\\.[0-9][0-9_]*", TokenType.DECIMAL),
     INTEGER("[0-9][0-9_]*", TokenType.INTEGER),
     CHARACTER("b?'(?:\\\\u\\{[^}']*\\}|\\\\.|[^'\\\\])*'", TokenType.CHARACTER),

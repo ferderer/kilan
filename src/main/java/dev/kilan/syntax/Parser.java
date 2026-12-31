@@ -597,7 +597,7 @@ public final class Parser {
         Token token = current();
         Position at = token.at();
         return switch (token.type()) {
-            case INTEGER, DECIMAL, CHARACTER, STRING, STRING_START -> literal();
+            case INTEGER, DECIMAL, FLOAT, CHARACTER, STRING, STRING_START -> literal();
             case NAME -> new Name(at, next().text());
             case TYPE_NAME -> {
                 String name = next().text();
@@ -643,7 +643,24 @@ public final class Parser {
                     throw new SyntaxError(new Diagnostic(at, "the number is too large for 'Int'", ""));
                 }
             }
-            case DECIMAL -> new DecimalLiteral(at, new BigDecimal(token.text().replace("_", "")));
+            case DECIMAL -> {
+                BigDecimal value = new BigDecimal(token.text().replace("_", "")).stripTrailingZeros();
+                if (value.precision() > DecimalLiteral.DIGITS) {
+                    throw new SyntaxError(new Diagnostic(at, "a 'Decimal' has at most " + DecimalLiteral.DIGITS + " digits", ""));
+                }
+                yield new DecimalLiteral(at, value);
+            }
+            case FLOAT -> {
+                String text = token.text().replace("_", "");
+                if (text.contains("E")) {
+                    throw new SyntaxError(new Diagnostic(at, "the exponent of a number is written with a small 'e'", "write '" + token.text().replace('E', 'e') + "'"));
+                }
+                double value = Double.parseDouble(text);
+                if (Double.isInfinite(value) || value == 0 && new BigDecimal(text.substring(0, text.indexOf('e'))).signum() != 0) {
+                    throw new SyntaxError(new Diagnostic(at, "the number is too " + (value == 0 ? "small" : "large") + " for a 'Float'", ""));
+                }
+                yield new FloatLiteral(at, value);
+            }
             case CHARACTER -> token.text().startsWith("b") ? byteLiteral(token) : characterLiteral(token);
             case STRING -> new StringLiteral(at, unescape(token.text().substring(1, token.text().length() - 1), at, "\"\\{}"));
             case STRING_START -> string(at);
@@ -779,7 +796,7 @@ public final class Parser {
             expect(")");
             return new CasePattern(at, qualifier, name, Optional.of(content));
         }
-        if (at(TokenType.INTEGER) || at(TokenType.DECIMAL) || at(TokenType.CHARACTER) || at(TokenType.STRING_START) || at("true") || at("false")) {
+        if (at(TokenType.INTEGER) || at(TokenType.DECIMAL) || at(TokenType.FLOAT) || at(TokenType.CHARACTER) || at(TokenType.STRING_START) || at("true") || at("false")) {
             Expression literal = literal();
             if (literal instanceof Interpolation) {
                 throw new SyntaxError(new Diagnostic(at, "a pattern cannot contain expressions", ""));

@@ -15,6 +15,7 @@ public sealed interface Type {
     Type BOOL = new Basic("Bool");
     Type INT = new Basic("Int");
     Type DECIMAL = new Basic("Decimal");
+    Type FLOAT = new Basic("Float");
     /** A Unicode scalar value. */
     Type CHAR = new Basic("Char");
     Type BYTE = new Basic("Byte");

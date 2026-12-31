@@ -32,6 +32,7 @@ impl ToJson for Json { fn to_json(self) -> Json { return self } }
 impl ToJson for Bool { fn to_json(self) -> Json { return self } }
 impl ToJson for Int { fn to_json(self) -> Json { return self } }
 impl ToJson for Decimal { fn to_json(self) -> Json { return self } }
+impl ToJson for Float { fn to_json(self) -> Json { return self.to_decimal() } }
 impl ToJson for String { fn to_json(self) -> Json { return self } }
 impl ToJson for None { fn to_json(self) -> Json { return JsonNull } }
 impl<V: ToJson> ToJson for Some<V> { fn to_json(self) -> Json { return self.value.to_json() } }
@@ -74,6 +75,15 @@ impl FromJson for Decimal {
             number: Decimal => number
             number: Int => number.to_decimal()
             _ => raise WrongType
+        }
+    }
+}
+
+impl FromJson for Float {
+    fn from_json(json: Json) -> Float raises JsonError {
+        return match Decimal.from_json(json).to_float() {
+            Some(number) => number
+            None => raise WrongType
         }
     }
 }
