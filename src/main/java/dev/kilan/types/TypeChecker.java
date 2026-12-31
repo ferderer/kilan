@@ -1528,10 +1528,11 @@ public final class TypeChecker {
         List<Type.Parameter> own = function.syntax().typeParameters().stream()
             .map(p -> function.typeParameters().stream().filter(t -> t.toString().equals(p.name())).findFirst().orElseThrow()).toList();
         if (!call.typeArguments().isEmpty()) {
-            if (call.typeArguments().size() != own.size()) {
+            if (call.typeArguments().size() > own.size()) {
                 error(call.at(), "'" + function.name() + "' has " + Types.count(own.size(), "type parameter"), "");
+                substitution.values().forEach(t -> types.unify(t, Special.UNKNOWN));
             } else {
-                for (int i = 0; i < own.size(); i++) {
+                for (int i = 0; i < call.typeArguments().size(); i++) {
                     types.unify(substitution.get(own.get(i)), written(call.typeArguments().get(i)));
                 }
             }
