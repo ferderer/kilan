@@ -122,7 +122,7 @@ city.roads.add(other)
 
 ### 3.3 Texts, characters and bytes
 
-A `String` is a text in Unicode. A `Char` is one code point, a `Byte` a value from 0 to 255 that stands for data. `Kilan-Text-Models.md` in the project compares this with other languages.
+A `String` is a text in Unicode. A `Char` is one code point, a `Byte` a value from 0 to 255 that stands for data. `Text-Models.md` compares this with other languages.
 
 ```kl
 fn first_word(text: String) -> String {
