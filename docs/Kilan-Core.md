@@ -149,6 +149,18 @@ fn first_word(text: String) -> String {
 - `Char` and `Byte` can be compared among themselves but are not numbers. Conversions have names: `char.code()`, `number.to_char()`, `char.digit()`, `byte.to_int()`, `number.to_byte()`.
 - A `Char` is never one of the surrogates U+D800 to U+DFFF. Those are halves of UTF-16 and no characters.
 - `==` compares code points. An `é` made of one or of two code points is not the same text.
+- **Searching and splitting** compare whole texts, not conditions; for those there is `text.chars().iterator()`. `contains`, `starts_with`, `ends_with`, `replace(old, new)` and `trim()` return a value, `split(separator)` and `lines()` an iterator:
+
+```kl
+fn fields(row: String) -> Vector<String> {
+    return row.split(";").map(field => field.trim()).collect()
+}
+```
+
+- `split` keeps empty parts, so there is always at least one. An empty separator is a defect, also as the first argument of `replace`.
+- A line ends with `\n` or `\r\n`. An end of line at the end of the text starts no further line.
+- `trim` removes the characters for which `char.is_space()` holds: the property White_Space of Unicode.
+- **Upper and lower case, not available yet:** the default mapping of Unicode, the same for every language: `"straße"` becomes `"STRASSE"`. It never reads a setting of the system. It needs the tables of Unicode and comes with the graphemes.
 - **Candidate:** `text.graphemes()` for what a reader sees as one character, with `String` elements, as they have no fixed size. It needs the tables of Unicode and comes later.
 
 A native implementation stores UTF-8, so that `bytes()` copies nothing. Others may store a text differently, which must not be observable.
@@ -1541,6 +1553,8 @@ Rules the grammar does not express:
 | C-102 | `1.5 + 1.5e0`, or `1.5 == 1.5e0` | Compile error |
 | C-103 | `1e308 * 10e0`, or `0e0 / 0e0` | Defect |
 | C-104 | `2.5.round(0, rule)` and `-2.5` with the same rule | The same digits for each of the four rules |
+| C-105 | `",a,".split(",")` and `"a\r\nb\n".lines()` | Three parts, two of them empty; two lines |
+| C-106 | `text.split("")` | Defect |
 
 ## 15. Open points
 

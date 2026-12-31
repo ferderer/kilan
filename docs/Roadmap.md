@@ -85,13 +85,13 @@ Text and JSON use ISO 8601.
 
 | Module | Content |
 |---|---|
-| **`skl`, texts** | The largest gap: a `String` has only `is_empty`, `bytes`, `chars`, `to_int` and `to_decimal`. Missing: `contains`, `starts_with`, `ends_with`, `split`, `lines`, `trim`, `replace`, upper and lower case |
+| **`skl`, texts** | ✓ `contains`, `starts_with`, `ends_with`, `split`, `lines`, `trim`, `replace`. Upper and lower case come with the graphemes, because both need the tables of Unicode |
 | **`skl`, numbers** | Done, except for operations on bits as functions. They come with the first program that needs them, such as SHA-256 (`Number-Models.md` §7) |
-| **`skl`, `Option`** | `map`, and a way to get the value or raise an error |
+| **`skl`, `Option`** | ✓ `map`. No function that returns the value or raises an error: `match` calculates the error only when needed |
 | **`skl.csv`** | Reading and writing records through `RecordInfo`, like `skl.json` |
 | **`skl`, `System`** | Arguments of the program, standard input and output, number of processors |
 | **`skl.random`** | Service `Random`, also needed for identifiers such as UUIDs |
-| Later | Hashes such as SHA-256, Base64, graphemes, regular expressions |
+| Later | Hashes such as SHA-256, Base64, graphemes with upper and lower case, regular expressions |
 
 ## 2. Work packages
 
@@ -99,8 +99,8 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 ### Group A: can start at once, independent of each other
 
-**A1 Texts.** Functions of §1.8, `Option` included. Decide: do they work on `Char` and accept only text, or also conditions; how upper and lower case treat `ß`.
-*Done when* the JSON writer and the CSV reader need no loops over characters for simple tasks.
+**A1 Texts.** Functions of §1.8, `Option` included.
+*Done when* a field of a CSV file is split, trimmed and quoted without a loop over characters. The JSON writer keeps its loop, which is about three times as fast (`Text-Models.md` §8.5).
 
 **A2 Iterators and algorithms.** §1.4 and §1.5.
 *Done when* `sort` of 10,000 elements is stable and tested against a simple reference, and every function in `skl.algorithms` states the weakest trait that it needs.
@@ -156,7 +156,7 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 ### Later
 
-Blocks for HTML and SQL, `spec`, time zones, graphemes, `Array<T, 7>`, `BitSet`, `AtomicInt`, incremental `check`.
+Blocks for HTML and SQL, `spec`, time zones, graphemes, upper and lower case, `Array<T, 7>`, `BitSet`, `AtomicInt`, incremental `check`.
 
 ### Small decisions without a package
 
@@ -186,6 +186,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 
 | Package | State |
 |---|---|
+| A1 | Done; Core §3.3, reasons in `Text-Models.md` §8 |
 | A2 | Done; Core §8.1 and §8.3 |
 | A3 | Done; Core §5 and §4.1 |
 | A4 | Done; Core §3.4, reasons in `Number-Models.md` |

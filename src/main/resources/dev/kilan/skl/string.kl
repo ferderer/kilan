@@ -1,3 +1,5 @@
+import skl.collections { Vector }
+import skl.iteration { InputIterator }
 import skl.memory { Buffer }
 
 pub fn is_empty(self: String) -> Bool { return self == "" }
@@ -6,6 +8,101 @@ pub fn is_empty(self: String) -> Bool { return self == "" }
 pub pure foreign fn bytes(self: String) -> Buffer<Byte>
 
 pub fn chars(self: String) -> Chars { return Chars(self) }
+
+pub fn contains(self: String, text: String) -> Bool { return text.is_empty() || self.split(text).skip(1).any(_ => true) }
+
+pub fn starts_with(self: String, text: String) -> Bool {
+    const chars = self.chars()
+    return position_after(chars, chars.begin(), text).is_some()
+}
+
+pub fn ends_with(self: String, text: String) -> Bool {
+    const chars = self.chars()
+    const wanted = text.chars()
+    var position = chars.end()
+    var wanted_position = wanted.end()
+    while wanted_position != wanted.begin() {
+        if position == chars.begin() { return false }
+        position = chars.before(position)
+        wanted_position = wanted.before(wanted_position)
+        if chars[position] != wanted[wanted_position] { return false }
+    }
+    return true
+}
+
+// Replaces 'old' at all places, from left to right. An empty 'old' is a defect.
+pub fn replace(self: String, old: String, new: String) -> String {
+    const parts: Vector<String> = self.split(old).collect()
+    return parts.join(new)
+}
+
+// Without the spaces at both ends.
+pub fn trim(self: String) -> String {
+    const chars = self.chars()
+    var first = chars.begin()
+    var last = chars.end()
+    while first != last && chars[first].is_space() { first = chars.after(first) }
+    while first != last && chars[chars.before(last)].is_space() { last = chars.before(last) }
+    return chars.slice(first, last)
+}
+
+// The parts between the separators, empty ones included, so there is at least one. An empty separator is a defect.
+pub fn split(self: String, separator: String) -> SplitIterator {
+    assert(separator != "")
+    const chars = self.chars()
+    return SplitIterator { chars: chars, start: Some(chars.begin()), separator: separator }
+}
+
+// 'start' is where the next part begins, None after the last one.
+pub opaque record SplitIterator { chars: Chars, start: Option<CharPosition>, separator: String }
+
+impl InputIterator<String, none> for SplitIterator {
+    fn next(var self) -> Option<String> {
+        match self.start {
+            Some(start) => { return Some(self.part_from(start)) }
+            None => { return None }
+        }
+    }
+}
+
+fn part_from(var self: SplitIterator, start: CharPosition) -> String {
+    var position = start
+    while position != self.chars.end() {
+        const next = position_after(self.chars, position, self.separator)
+        if next.is_some() {
+            self.start = next
+            return self.chars.slice(start, position)
+        }
+        position = self.chars.after(position)
+    }
+    self.start = None
+    return self.chars.slice(start, position)
+}
+
+// Where the text ends that stands at the position. None if another one stands there.
+fn position_after(chars: Chars, position: CharPosition, text: String) -> Option<CharPosition> {
+    var current = position
+    for char in text.chars() {
+        if current == chars.end() || chars[current] != char { return None }
+        current = chars.after(current)
+    }
+    return Some(current)
+}
+
+// A line ends with '\n' or '\r\n', which is not part of it. After the last end of a line, no further line begins.
+pub fn lines(self: String) -> LineIterator { return LineIterator { parts: self.split("\n") } }
+
+pub opaque record LineIterator { parts: SplitIterator }
+
+impl InputIterator<String, none> for LineIterator {
+    fn next(var self) -> Option<String> {
+        const line = self.parts.next().or("")
+        if self.parts.start.is_none() { return line.is_empty() ? None : Some(line) }
+        if !line.ends_with("\r") { return Some(line) }
+        const chars = line.chars()
+        return Some(chars.slice(chars.begin(), chars.before(chars.end())))
+    }
+}
 
 // The number that the whole text states, such as "-12". None if it is not a number or does not fit.
 pub fn to_int(self: String) -> Option<Int> {

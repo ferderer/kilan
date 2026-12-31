@@ -1,0 +1,14 @@
+[<>, <a>, <>, <b>, <>] [<>] [<a>, <b>, <>] [<>, <a>]
+[<a>, <b>, <>, <c>]
+[]
+[<>]
+[<aCRbCR>]
+true false true false
+true false true
+true false true
+ba say ""ä"" ac
+[a b] [] [] [2]
+25
+Some(8) None
+Some(80) None
+true

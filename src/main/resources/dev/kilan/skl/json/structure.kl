@@ -75,18 +75,12 @@ pub trait ReadableMember<T> { fn read(self, members: Map<String, Json>) -> Optio
 
 impl<T, V: ToJson> WritableMember<T> for Member<T, V> {
     fn write(self, object: T) -> Option<Json> {
-        return match self.get(object) {
-            Some(value) => Some(JsonObject([self.name(): value.to_json()]))
-            None => None
-        }
+        return self.get(object).map(value => JsonObject([self.name(): value.to_json()]))
     }
 }
 impl<T, V: FromJson> ReadableMember<T> for Member<T, V> {
     fn read(self, members: Map<String, Json>) -> Option<T> raises JsonError {
-        return match members.get(self.name()) {
-            Some(json) => Some(self.wrap(V.from_json(json) catch error => raise error.within(self.name())))
-            None => None
-        }
+        return members.get(self.name()).map(json => self.wrap(V.from_json(json) catch error => raise error.within(self.name())))
     }
 }
 
