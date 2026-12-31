@@ -28,4 +28,4 @@ impl FromItems<Char> for String {
     }
 }
 
-foreign fn text_of(chars: Buffer<Char>) -> String
+pure foreign fn text_of(chars: Buffer<Char>) -> String

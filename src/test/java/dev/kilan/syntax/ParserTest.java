@@ -219,6 +219,12 @@ class ParserTest {
     }
 
     @Test
+    void readsPureForeignFunctions() {
+        assertEquals("", errors("pub pure foreign fn f(n: Int) -> Int\nforeign fn g()\nfn pure() { }"));
+        assertEquals("1:6: only a foreign function states 'pure' (the compiler finds it out for all others)", errors("pure fn f() { }"));
+    }
+
+    @Test
     void readsAssignmentsToFields() {
         assertEquals("self.address.city", show(((Assignment) statements("self.address.city = name").getFirst()).target()));
         assertEquals("order.lines[(i + 1)].quantity", show(((Assignment) statements("order.lines[i + 1].quantity = 3").getFirst()).target()));

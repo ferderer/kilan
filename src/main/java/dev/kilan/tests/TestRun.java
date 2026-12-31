@@ -8,6 +8,7 @@ import dev.kilan.run.Raised;
 import dev.kilan.syntax.Ast.Declaration;
 import dev.kilan.syntax.Ast.FunctionDeclaration;
 import dev.kilan.syntax.Ast.TestDeclaration;
+import dev.kilan.types.Reach;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -95,7 +96,7 @@ public final class TestRun {
             report.println("there is no '" + (options.outside() ? "verify" : "test") + "'" + (options.filter().isEmpty() ? "" : " in '" + options.filter() + "'"));
             return 2;
         }
-        Reach reach = new Reach(program);
+        Reach reach = new Reach(program.files(), program.types());
         Interpreter interpreter = new Interpreter(program.types(), report);
         Map<String, Count> modules = new TreeMap<>();
         Count total = new Count();

@@ -1,15 +1,15 @@
 pub fn to_decimal(self: Int) -> Decimal { return "{self}".to_decimal().or(0.0) }
 
 // None if there is no character with this number. The halves of UTF-16 are not characters.
-pub foreign fn to_char(self: Int) -> Option<Char>
+pub pure foreign fn to_char(self: Int) -> Option<Char>
 
 // None if the number is not from 0 to 255.
-pub foreign fn to_byte(self: Int) -> Option<Byte>
+pub pure foreign fn to_byte(self: Int) -> Option<Byte>
 
-pub foreign fn to_int(self: Byte) -> Int
+pub pure foreign fn to_int(self: Byte) -> Int
 
 // The number of the character in Unicode.
-pub foreign fn code(self: Char) -> Int
+pub pure foreign fn code(self: Char) -> Int
 
 // The value of a digit from '0' to '9'.
 pub fn digit(self: Char) -> Option<Int> {

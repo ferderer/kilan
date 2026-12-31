@@ -26,8 +26,8 @@ pub fn slice(self: Chars, first: CharPosition, last: CharPosition) -> String { r
 pub fn count(self: Chars) -> Int { return self.distance(self.begin(), self.end()) }
 
 // What an index counts depends on how the platform stores a text.
-foreign fn last_index(text: String) -> Int
-foreign fn index_after(text: String, index: Int) -> Int
-foreign fn index_before(text: String, index: Int) -> Int
-foreign fn char_at(text: String, index: Int) -> Char
-foreign fn part(text: String, first: Int, last: Int) -> String
+pure foreign fn last_index(text: String) -> Int
+pure foreign fn index_after(text: String, index: Int) -> Int
+pure foreign fn index_before(text: String, index: Int) -> Int
+pure foreign fn char_at(text: String, index: Int) -> Char
+pure foreign fn part(text: String, first: Int, last: Int) -> String

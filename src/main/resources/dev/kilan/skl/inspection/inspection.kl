@@ -32,10 +32,10 @@ pub trait UnionInfo<M>: TypeInfo {
 pub opaque record Field<T, V> { name: String }
 
 pub fn name<T, V>(self: Field<T, V>) -> String { return self.name }
-pub foreign fn get<T, V>(self: Field<T, V>, object: T) -> V
+pub pure foreign fn get<T, V>(self: Field<T, V>, object: T) -> V
 // What the declaration of the field states
-pub foreign fn default<T, V>(self: Field<T, V>) -> Option<V>
-pub foreign fn value<T, V>(self: Field<T, V>, value: V) -> FieldValue<T>
+pub pure foreign fn default<T, V>(self: Field<T, V>) -> Option<V>
+pub pure foreign fn value<T, V>(self: Field<T, V>, value: V) -> FieldValue<T>
 
 // The value of one field for a new object. Only a field creates it, so that both belong together.
 // The type of 'content' is that of the field, which 'T' contains.
@@ -45,15 +45,15 @@ pub opaque record Variant<T> { name: String }
 
 pub fn name<T>(self: Variant<T>) -> String { return self.name }
 // The value, if the variant predefines all fields
-pub foreign fn value<T>(self: Variant<T>) -> Option<T>
+pub pure foreign fn value<T>(self: Variant<T>) -> Option<T>
 // Needs values for the free fields, with the same rules as for a record
-pub foreign fn create<T>(self: Variant<T>, values: Vector<FieldValue<T>>) -> T
+pub pure foreign fn create<T>(self: Variant<T>, values: Vector<FieldValue<T>>) -> T
 
 pub opaque record Member<T, V> { name: String }
 
 pub fn name<T, V>(self: Member<T, V>) -> String { return self.name }
-pub foreign fn get<T, V>(self: Member<T, V>, object: T) -> Option<V>
-pub foreign fn wrap<T, V>(self: Member<T, V>, value: V) -> T
+pub pure foreign fn get<T, V>(self: Member<T, V>, object: T) -> Option<V>
+pub pure foreign fn wrap<T, V>(self: Member<T, V>, value: V) -> T
 
 impl<T, V> ToText for Field<T, V> { fn to_text(self) -> String { return self.name } }
 impl<T> ToText for Variant<T> { fn to_text(self) -> String { return self.name } }

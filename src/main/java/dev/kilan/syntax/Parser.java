@@ -117,6 +117,12 @@ public final class Parser {
             }
             return provided(exported, Visibility.PROVIDED_BY_DEFAULT);
         }
+        if (acceptName("pure")) {
+            if (!at("foreign")) {
+                throw error("only a foreign function states 'pure'", "the compiler finds it out for all others");
+            }
+            return foreign(at, exported, true);
+        }
         if (at(TokenType.NAME) && (current().text().equals("test") || current().text().equals("verify"))) {
             if (exported) {
                 throw error("a test cannot be 'pub'", "nothing can call it");
@@ -163,19 +169,21 @@ public final class Parser {
                 yield new ImplDeclaration(at, typeParameters, trait, simpleType(), body(this::implItem));
             }
             case "fn" -> function(exported ? Visibility.EXPORTED : Visibility.PRIVATE);
-            case "foreign" -> {
-                next();
-                Signature signature = signature();
-                if (at("{")) {
-                    throw error("a foreign function has no body", "");
-                }
-                yield new FunctionDeclaration(at, exported ? Visibility.EXPORTED : Visibility.PRIVATE, signature, Optional.empty());
-            }
+            case "foreign" -> foreign(at, exported, false);
             case "provide" -> provided(exported, Visibility.PROVIDED);
             case "const" -> new ValueDeclaration(at, exported, binding());
             case "var" -> throw error("a module has no variables", "use 'const', or pass the value to the functions that need it");
             default -> throw error("expected a declaration, found " + current().describe(), "");
         };
+    }
+
+    private FunctionDeclaration foreign(Position at, boolean exported, boolean pure) {
+        expect("foreign");
+        Signature signature = signature();
+        if (at("{")) {
+            throw error("a foreign function has no body", "");
+        }
+        return new FunctionDeclaration(at, exported ? Visibility.EXPORTED : Visibility.PRIVATE, pure, signature, Optional.empty());
     }
 
     private TestDeclaration test(Position at, boolean outside) {
@@ -184,7 +192,7 @@ public final class Parser {
             throw error("expected '{' after the name of the test, found " + current().describe(), "a test has only a name and a body");
         }
         Signature signature = new Signature(at, name, List.of(), List.of(), List.of(), Optional.empty(), false, Optional.empty());
-        return new TestDeclaration(at, outside, new FunctionDeclaration(at, Visibility.PRIVATE, signature, Optional.of(block())));
+        return new TestDeclaration(at, outside, new FunctionDeclaration(at, Visibility.PRIVATE, false, signature, Optional.of(block())));
     }
 
     private FunctionDeclaration provided(boolean exported, Visibility visibility) {
@@ -233,7 +241,7 @@ public final class Parser {
     }
 
     private FunctionDeclaration function(Visibility visibility) {
-        return new FunctionDeclaration(here(), visibility, signature(), Optional.of(block()));
+        return new FunctionDeclaration(here(), visibility, false, signature(), Optional.of(block()));
     }
 
     private Signature signature() {

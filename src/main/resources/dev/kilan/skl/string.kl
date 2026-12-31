@@ -3,7 +3,7 @@ import skl.memory { Buffer }
 pub fn is_empty(self: String) -> Bool { return self == "" }
 
 // The text in UTF-8.
-pub foreign fn bytes(self: String) -> Buffer<Byte>
+pub pure foreign fn bytes(self: String) -> Buffer<Byte>
 
 pub fn chars(self: String) -> Chars { return Chars(self) }
 
@@ -27,4 +27,4 @@ pub fn to_int(self: String) -> Option<Int> {
 }
 
 // Also accepts an exponent, as in "1.5e3". None if more than 34 digits would be needed.
-pub foreign fn to_decimal(self: String) -> Option<Decimal>
+pub pure foreign fn to_decimal(self: String) -> Option<Decimal>

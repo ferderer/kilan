@@ -86,21 +86,45 @@ class TestRunTest {
         assertEquals(expected, check(source));
     }
 
-    @Test
-    void keepsTheRealSystemOutOfTests() {
-        String source = """
-            import skl { Option, System }
+    /** Only foreign functions lead outside, unless they are 'pure'. The compiler finds the way to them. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "greet()~ 'greet' -> 'config' -> 'system' -> 'System' for 'OperatingSystem' -> 'environment_variable'",
+        "tick()~ 'tick' -> 'clock' -> 'Clock' for 'RealClock' -> 'read_clock'",
+        "read_clock()~ 'read_clock'",
+        "const f = read_clock | f()~ 'read_clock'",
+        "with (system: System) { system.env(\"A\") }~ 'system' -> 'System' for 'OperatingSystem' -> 'environment_variable'",
+        "twice(1)~ ``",
+        "with (NoSystem) { greet() }~ ``",
+        "with (Config(None)) { greet() }~ ``",
+        "with (FixedClock(3)) { tick() }~ ``",
+    })
+    void findsTheWayOutside(String body, String way) {
+        String declarations = """
+            import skl { Option, System, print }
             record Config { user: Option<String> }
             provide fn config() -> Config using (system: System) { return Config(system.env("USER")) }
-            fn f() using (config: Config) { }
-            fn g() using (system: System) { }
+            fn greet() using (config: Config) { print("{config}") }
             record NoSystem
             impl System for NoSystem { fn env(self, name: String) -> Option<String> { return Some(name) } }
+            trait Clock { fn now(self) -> Int }
+            record RealClock
+            record FixedClock { time: Int }
+            impl Clock for RealClock { fn now(self) -> Int { return read_clock() } }
+            impl Clock for FixedClock { fn now(self) -> Int { return self.time } }
+            provide fn clock() -> Clock { return RealClock }
+            fn tick() -> Int using (clock: Clock) { return clock.now() + twice(1) }
+            foreign fn read_clock() -> Int
+            pure foreign fn twice(n: Int) -> Int
             """;
-        String hint = " (give a replacement with 'with', or write 'verify' instead of 'test')";
-        assertEquals("a.kl:8:10: 'f' needs 'config', which needs the real 'System'" + hint, check(source + "test a { f() }"));
-        assertEquals("a.kl:8:10: 'g' needs the real 'System'" + hint, check(source + "test a { g() }"));
-        assertEquals("", check(source + "test a { with (NoSystem) { f() } }\nverify b { f() }\nfn main() { f() }"));
+        String block = " a {\n" + body.replace(" | ", "\n") + "\n}";
+        String expected = way.isEmpty() ? "" : "a.kl:16:1: 'a' reaches the outside world: " + way + " (give a replacement with 'with', or write 'verify' instead of 'test')";
+        assertEquals(expected, findings(declarations + "test" + block));
+        assertEquals("", findings(declarations + "verify" + block));
+    }
+
+    private static String findings(String source) {
+        return Program.check(Map.of("a.kl", source, "module.toml", "foreign = true")).stream().map(Object::toString).collect(Collectors.joining("\n"));
     }
 
     @Test

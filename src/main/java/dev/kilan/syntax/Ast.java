@@ -56,8 +56,12 @@ public sealed interface Ast {
         }
     }
 
-    /** Only foreign functions have no body. */
-    record FunctionDeclaration(Position at, Visibility visibility, Signature signature, Optional<Block> body) implements Declaration, ImplItem {}
+    /**
+     * Only foreign functions have no body.
+     *
+     * @param pure whether a foreign function promises to depend on nothing but its arguments, and to change nothing else. For others the compiler finds it out
+     */
+    record FunctionDeclaration(Position at, Visibility visibility, boolean pure, Signature signature, Optional<Block> body) implements Declaration, ImplItem {}
 
     /**
      * {@code test} or {@code verify}. The function has neither parameters nor a result, and any error can leave it.

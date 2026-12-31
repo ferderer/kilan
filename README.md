@@ -32,9 +32,9 @@ java -jar target/kilan.jar test example
 | `syntax`: `Parser` | Recursive descent, binding strengths for operators, recovery after errors |
 | `syntax`: `Ast` | Syntax tree |
 | `names`: `Program`, `Module`, `Package`, `ModuleSettings`, `Resolver` | Modules, `module.toml`, visibility and the meaning of names |
-| `types`: `Types`, `TypeChecker`, `Coverage`, `Services`, `Flow`, `Lifetimes` | Which type fits where, the types of all expressions, cases that a `match` leaves out, where services come from, which changes are lost, which iterators are used up, what would outlive a resource |
+| `types`: `Types`, `TypeChecker`, `Coverage`, `Services`, `Flow`, `Lifetimes`, `Reach` | Which type fits where, the types of all expressions, cases that a `match` leaves out, where services come from, which changes are lost, which iterators are used up, what would outlive a resource, what can influence a test |
 | `run`: `Interpreter`, `Value`, `Place` | Runs the syntax tree; copies a value only when somebody changes it while others still hold it |
-| `tests`: `TestRun`, `Reach`, `GreenTests` | Runs tests, finds what can influence them, remembers which were green |
+| `tests`: `TestRun`, `GreenTests` | Runs tests and remembers which were green |
 | `skl` (resources) | Standard Kilan Library, written in Kilan |
 
 `SpecificationTest` parses every example in the specification, so the document and the parser cannot drift apart.

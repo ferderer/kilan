@@ -4,16 +4,16 @@ import skl.iteration { Bidirectional, Forward, RandomAccess, Writable }
 // A sequence of values with a fixed capacity. All collections are built on it.
 pub opaque record Buffer<T>
 
-pub foreign fn buffer<T>(capacity: Int) -> Buffer<T>
+pub pure foreign fn buffer<T>(capacity: Int) -> Buffer<T>
 
-pub foreign fn capacity<T>(self: Buffer<T>) -> Int
-pub foreign fn length<T>(self: Buffer<T>) -> Int
-pub foreign fn at<T>(self: Buffer<T>, index: Int) -> T
-pub foreign fn place<T>(var self: Buffer<T>, index: Int) -> var T
+pub pure foreign fn capacity<T>(self: Buffer<T>) -> Int
+pub pure foreign fn length<T>(self: Buffer<T>) -> Int
+pub pure foreign fn at<T>(self: Buffer<T>, index: Int) -> T
+pub pure foreign fn place<T>(var self: Buffer<T>, index: Int) -> var T
 
 // Adding to a full buffer and removing from an empty one are defects.
-pub foreign fn push<T>(var self: Buffer<T>, value: T)
-pub foreign fn pop<T>(var self: Buffer<T>) -> T
+pub pure foreign fn push<T>(var self: Buffer<T>, value: T)
+pub pure foreign fn pop<T>(var self: Buffer<T>) -> T
 
 impl<T> Forward<T> for Buffer<T> {
     type Position = Int
@@ -52,4 +52,4 @@ pub fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> Buffer<T> {
 }
 
 // Reads UTF-8. None if the bytes are not valid.
-pub foreign fn to_string(self: Buffer<Byte>) -> Option<String>
+pub pure foreign fn to_string(self: Buffer<Byte>) -> Option<String>

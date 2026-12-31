@@ -653,14 +653,14 @@ All collections are written in Kilan on top of one type, `Buffer<T>` from `skl.m
 ```kl
 pub opaque record Buffer<T>
 
-pub foreign fn buffer<T>(capacity: Int) -> Buffer<T>
+pub pure foreign fn buffer<T>(capacity: Int) -> Buffer<T>
 
-pub foreign fn capacity<T>(self: Buffer<T>) -> Int
-pub foreign fn length<T>(self: Buffer<T>) -> Int
-pub foreign fn at<T>(self: Buffer<T>, index: Int) -> T
-pub foreign fn place<T>(var self: Buffer<T>, index: Int) -> var T
-pub foreign fn push<T>(var self: Buffer<T>, value: T)
-pub foreign fn pop<T>(var self: Buffer<T>) -> T
+pub pure foreign fn capacity<T>(self: Buffer<T>) -> Int
+pub pure foreign fn length<T>(self: Buffer<T>) -> Int
+pub pure foreign fn at<T>(self: Buffer<T>, index: Int) -> T
+pub pure foreign fn place<T>(var self: Buffer<T>, index: Int) -> var T
+pub pure foreign fn push<T>(var self: Buffer<T>, value: T)
+pub pure foreign fn pop<T>(var self: Buffer<T>) -> T
 ```
 
 - Only elements that were added can be read. There are no uninitialised values.
@@ -903,6 +903,7 @@ pub foreign fn print(text: String)
 ```
 
 - The compiler checks calls like any others, but has to trust the signature: types, `raises` and effects are a promise. This is the only place where the guarantees of the language end.
+- **Every foreign function counts as access to the outside world, unless it states `pure`.** `pure foreign fn` promises that its result and what it changes depend only on its arguments. For all other functions the compiler finds out whether they reach the outside world. Reading a clock counts as well.
 - A package that declares foreign functions states `foreign = true` at the top of its `module.toml`; for the application itself, the root directory does. What is foreign in a program can therefore be found without reading the code.
 - The SKL uses the same mechanism and has no privileges. It needs foreign functions only for `Buffer`, for access to the content of a `String`, for converting between basic types and for access to the operating system.
 - **Open:** how a foreign function is connected to its implementation on each platform, and which types its signature may contain.
@@ -1171,14 +1172,15 @@ A test has a name and a body, no parameters and no result. It stands beside the 
 | | `test` | `verify` |
 |---|---|---|
 | Command | `kilan test` | `kilan verify` |
-| `System` | only a replacement given with `with`, otherwise a compile error | the real one |
-| Result depends on | the program | also on the world outside |
+| Outside world | not within reach, otherwise a compile error | allowed |
+| Result depends on | the program | also on the outside world |
 | Green and unchanged | is skipped | runs again, unless `--changed` is stated |
 
 - `assert(condition)` of the SKL is a defect if the condition does not hold. If the condition is a comparison, the message shows both sides: `assertion failed: 3 == 4`.
 - An error that nobody handles makes the test red. Tests therefore have no `raises`.
 - A defect ends only its test. The scopes of the test are cleaned up, because the program continues.
-- A foreign function that reaches the outside world without requiring `System` escapes the rule for `test`. **Open:** with the connection of foreign functions (§11).
+- The compiler names the way to the foreign function (§11) that leads outside: `'greet' -> 'config' -> 'system' -> 'System' for 'OperatingSystem' -> 'environment_variable'`. A service that is replaced with `with` is not on it. Code that a `test` could reach but does not run counts, too.
+- `print` is allowed for now, because the output is caught.
 
 **What runs again.** Not the changes since the last run count, but what is not known to be green in the present state. Two hashes answer this:
 
@@ -1199,7 +1201,7 @@ name        = lname | uname ;
 declaration = [ "pub" ] ( record | union | enum | trait | function | foreign | constant )
             | "pub" "opaque" record | [ "default" ] "provide" function | impl | test ;
 test        = ( "test" | "verify" ) lname block ;
-foreign     = "foreign" signature ;
+foreign     = [ "pure" ] "foreign" signature ;
 constant    = "const" lname [ ":" type ] "=" expr ;
 record      = "record" uname [ type_params ] [ "{" list(field) "}" ] ;
 field       = lname ":" type [ "=" expr ] ;
@@ -1352,13 +1354,14 @@ Rules the grammar does not express:
 | C-73 | `text[0]` or `for char in text` | Compile error naming `chars` and `bytes` |
 | C-74 | `b'ä'`, or a letter with a separate accent as a `Char` | Compile error |
 | C-75 | `"{user}"` with an opaque `Password` without `ToText` in a field | Shows the name `Password`, not its content |
-| C-76 | `test` that needs the real `System`, also through a `provide` function | Compile error; accepted in `verify` or with a replacement |
+| C-76 | `test` that reaches a foreign function without `pure`, also through a `provide` function | Compile error showing the way; accepted in `verify` or with a replacement |
 | C-77 | `assert(a == b)` that does not hold | The message shows both values |
 | C-78 | Defect in a test with an open resource | The resource is cleaned up, the next test runs |
 | C-79 | Change a function that only one of two green tests reaches | Only this test runs |
 | C-80 | Change only a comment, or go back to an earlier state | No `test` runs |
 | C-81 | `items[next()] += 1` | `next` runs once |
 | C-82 | `count++` | Compile error suggesting `+= 1` |
+| C-83 | `pure` before a function with a body | Compile error |
 
 ## 15. Open points
 

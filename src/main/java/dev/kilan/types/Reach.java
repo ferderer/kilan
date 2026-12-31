@@ -1,25 +1,25 @@
-package dev.kilan.tests;
+package dev.kilan.types;
 
 import dev.kilan.names.Names;
-import dev.kilan.names.Program;
 import dev.kilan.names.Symbol;
 import dev.kilan.syntax.Ast;
 import dev.kilan.syntax.Ast.*;
 import dev.kilan.syntax.Position;
-import dev.kilan.types.Facts;
 import dev.kilan.types.Facts.Case;
 import dev.kilan.types.Facts.Target;
-import dev.kilan.types.Function;
-import dev.kilan.types.Service;
-import dev.kilan.types.Type;
-import dev.kilan.types.Types;
 import dev.kilan.types.Types.Impl;
 import java.lang.reflect.RecordComponent;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HexFormat;
 import java.util.IdentityHashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,30 +27,39 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Finds every declaration that can influence a test.
+ * Finds every declaration that can influence a test, and whether the outside world can.
  *
  * <p>Two hashes answer two questions. The one of a declaration says whether it was changed itself; comments, layout and its place in the file do not
  * count. The one of a test covers all declarations within its reach: as long as it stays the same, so does the result.
  *
  * <p>The reach is rather too large than too small: an 'impl' belongs to it as soon as its type does.
  */
-final class Reach {
+public final class Reach {
 
     /** @param references the declarations that it names, directly or through what the compiler has chosen */
-    private record Content(String hash, Set<Declaration> references) {}
+    private record Content(String hash, List<Reference> references) {}
+
+    /** @param because the function that needs the declaration as a service, or null. It is itself an earlier reference */
+    private record Reference(Declaration declaration, Declaration because) {}
+
+    /** What the compiler and foreign functions create without a name in the program, such as the range in {@code 0..10}. */
+    private static final Map<String, List<String>> CREATED = Map.of("skl", List.of("Some", "None"), "skl.iteration", List.of("Range", "Steps"),
+        "skl.collections", List.of("Vector", "Entry"), "skl.memory", List.of("Buffer"), "skl.inspection", List.of("Field", "Member", "Variant", "FieldValue"));
 
     private final Types types;
     private final Facts facts;
     private final Map<Declaration, Names> files = new IdentityHashMap<>();
     private final Map<Signature, Declaration> owners = new IdentityHashMap<>();
     private final Map<Declaration, Content> contents = new IdentityHashMap<>();
+    /** What every test reaches. */
+    private Map<Declaration, Declaration> always;
 
-    Reach(Program.Analysis program) {
-        types = program.types().types();
-        facts = program.types().facts();
-        for (Names names : program.files()) {
+    public Reach(List<Names> files, TypeChecker.Result program) {
+        types = program.types();
+        facts = program.facts();
+        for (Names names : files) {
             for (Declaration declaration : names.file().syntax().declarations()) {
-                files.put(declaration, names);
+                this.files.put(declaration, names);
                 switch (declaration) {
                     case FunctionDeclaration d -> owners.put(d.signature(), d);
                     case ImplDeclaration d -> d.items().forEach(i -> {
@@ -71,38 +80,90 @@ final class Reach {
         }
     }
 
-    Set<Declaration> of(TestDeclaration test) {
-        Set<Declaration> reached = Collections.newSetFromMap(new IdentityHashMap<>());
-        Deque<Declaration> open = new ArrayDeque<>(List.of(test));
+    public Set<Declaration> of(TestDeclaration test) {
+        return origins(test).keySet();
+    }
+
+    /** Everything within reach, each with the declaration through which it was found first. */
+    private Map<Declaration, Declaration> origins(TestDeclaration test) {
+        if (always == null) {
+            always = extend(new IdentityHashMap<>(), CREATED.entrySet().stream()
+                .flatMap(e -> e.getValue().stream().map(name -> types.library(e.getKey(), name).syntax())).toList());
+        }
+        return extend(new IdentityHashMap<>(always), List.of(test));
+    }
+
+    /** @param roots their own origins */
+    private Map<Declaration, Declaration> extend(Map<Declaration, Declaration> origins, List<Declaration> roots) {
+        roots.forEach(r -> origins.put(r, r));
+        Deque<Declaration> open = new ArrayDeque<>(roots);
         while (!open.isEmpty()) {
-            Declaration next = open.pop();
-            if (reached.add(next)) {
-                open.addAll(content(next).references());
+            Declaration next = open.remove();
+            for (Reference found : content(next).references()) {
+                if (origins.putIfAbsent(found.declaration(), found.because() != null ? found.because() : next) == null) {
+                    open.add(found.declaration());
+                }
             }
             if (open.isEmpty()) {
-                types.impls().stream().filter(i -> !reached.contains(i.syntax()) && concerns(i.target(), reached)).map(Impl::syntax).forEach(open::add);
+                for (Impl impl : types.impls()) {
+                    if (!origins.containsKey(impl.syntax()) && concerns(impl.target(), origins)) {
+                        origins.put(impl.syntax(), impl.target() instanceof Type.Named n ? n.definition().syntax() : impl.syntax());
+                        open.add(impl.syntax());
+                    }
+                }
             }
         }
-        return reached;
+        return origins;
+    }
+
+    /** The functions that lead from the test to a foreign one that is not 'pure', or null. The run of the tests catches what 'print' writes. */
+    List<String> wayOutside(TestDeclaration test) {
+        Map<Declaration, Declaration> origins = origins(test);
+        List<String> shortest = null;
+        for (Declaration declaration : origins.keySet()) {
+            if (declaration instanceof FunctionDeclaration f && f.body().isEmpty() && !f.pure()
+                && !(f.signature().name().equals("print") && files.get(f).moduleName().equals("skl"))) {
+                LinkedList<String> way = new LinkedList<>();
+                for (Declaration step = declaration; step != null; step = origins.get(step) == step ? null : origins.get(step)) {
+                    if (step instanceof FunctionDeclaration s) {
+                        way.addFirst("'" + s.signature().name() + "'");
+                    } else if (step instanceof ImplDeclaration i && i.trait() instanceof NamedType trait && i.target() instanceof NamedType type) {
+                        way.addFirst("'" + trait.name() + "' for '" + type.name() + "'");
+                    }
+                }
+                if (shortest == null || way.size() < shortest.size() || way.size() == shortest.size() && way.toString().compareTo(shortest.toString()) < 0) {
+                    shortest = way;
+                }
+            }
+        }
+        return shortest;
     }
 
     /** @param compiler changes with everything that belongs to the compiler, including the standard library */
-    String hash(TestDeclaration test, String compiler) {
-        return Hash.of(compiler + of(test).stream().filter(d -> !isLibrary(files.get(d)))
+    public String hash(TestDeclaration test, String compiler) {
+        return hash(compiler + of(test).stream().filter(d -> !isLibrary(files.get(d)))
             .map(d -> files.get(d).moduleName() + ":" + content(d).hash()).sorted().collect(Collectors.joining("\n", "\n", "")));
     }
 
-    static boolean isLibrary(Names names) {
+    public static boolean isLibrary(Names names) {
         return names.moduleName().equals("skl") || names.moduleName().startsWith("skl.");
     }
 
-    /** Whether there can be a value of the type. What the library declares can be created without being named. */
-    private boolean concerns(Type target, Set<Declaration> reached) {
+    /** Whether there can be a value of the type. */
+    private static boolean concerns(Type target, Map<Declaration, Declaration> origins) {
         return switch (target) {
-            case Type.Named n -> isLibrary(n.definition().names()) || reached.contains(n.definition().syntax());
-            case Type.Union u -> u.members().stream().anyMatch(m -> concerns(m, reached));
+            case Type.Named n -> origins.containsKey(n.definition().syntax());
+            case Type.Union u -> u.members().stream().anyMatch(m -> concerns(m, origins));
             default -> true;
         };
+    }
+
+    private static String hash(String text) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);        // every Java platform has it
+        }
     }
 
     private Content content(Declaration declaration) {
@@ -110,7 +171,7 @@ final class Reach {
         if (known == null) {
             Description description = new Description(files.get(declaration));
             description.add(declaration);
-            known = new Content(Hash.of(description.text.toString()), description.references);
+            known = new Content(hash(description.text.toString()), description.references);
             contents.put(declaration, known);
         }
         return known;
@@ -120,7 +181,9 @@ final class Reach {
     private final class Description {
 
         final StringBuilder text = new StringBuilder();
-        final Set<Declaration> references = Collections.newSetFromMap(new IdentityHashMap<>());
+        final List<Reference> references = new ArrayList<>();
+        private final Set<Declaration> known = Collections.newSetFromMap(new IdentityHashMap<>());
+        private Declaration because;
         private final Names names;
 
         Description(Names names) {
@@ -169,7 +232,9 @@ final class Reach {
             if (found != null) {
                 refer(found.definition().syntax(), found.name());
             }
+            because = node instanceof Expression e && facts.target(e) != null ? owners.get(facts.target(e).function().syntax()) : null;
             facts.services(node).forEach(this::service);
+            because = null;
             switch (node) {
                 case Name n when names.find(n.name()) != null && names.find(n.name()).declaration() instanceof ValueDeclaration -> named(n.name());
                 case TypeName n -> named(n.name());
@@ -204,7 +269,10 @@ final class Reach {
                 case Service.Built s -> {
                     text.append("built ").append(s.level());
                     function(s.provider());
+                    Declaration outer = because;
+                    because = owners.get(s.provider().syntax());
                     s.inputs().forEach(this::service);
+                    because = outer;
                 }
                 case Service.Collected s -> {
                     text.append("all ").append(s.level()).append(' ').append(s.elements().size());
@@ -214,7 +282,9 @@ final class Reach {
         }
 
         private void refer(Declaration declaration, String name) {
-            references.add(declaration);
+            if (known.add(declaration)) {
+                references.add(new Reference(declaration, because));
+            }
             text.append("->").append(files.get(declaration).moduleName()).append('.').append(name).append(';');
         }
     }

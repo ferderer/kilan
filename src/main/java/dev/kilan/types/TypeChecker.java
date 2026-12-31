@@ -81,8 +81,8 @@ public final class TypeChecker {
     private List<Level> levels = new ArrayList<>();
     /** Whether every service can be built here. */
     private boolean root = false;
-    /** The test whose body is being checked, or null. */
-    private TestDeclaration test;
+    /** Whether the body of a test is being checked. */
+    private boolean inTest = false;
     private int lambda = 0;
     private boolean leavesLoop = false;
 
@@ -118,7 +118,28 @@ public final class TypeChecker {
             Lifetimes lifetimes = new Lifetimes(types, facts);
             files.forEach(f -> diagnostics.get(f.file().name()).addAll(lifetimes.check(f)));
         }
-        return new Result(types, facts);
+        Result result = new Result(types, facts);
+        if (diagnostics.values().stream().allMatch(List::isEmpty)) {
+            checkTests(files, result, diagnostics);
+        }
+        return result;
+    }
+
+    /** A 'test' depends only on the program, so that its result stays valid until something in the program changes. */
+    private static void checkTests(List<Names> files, Result program, Map<String, List<Diagnostic>> diagnostics) {
+        Reach reach = null;
+        for (Names file : files) {
+            for (Declaration declaration : file.file().syntax().declarations()) {
+                if (declaration instanceof TestDeclaration t && !t.outside()) {
+                    reach = reach == null ? new Reach(files, program) : reach;
+                    List<String> way = reach.wayOutside(t);
+                    if (way != null) {
+                        diagnostics.get(file.file().name()).add(new Diagnostic(t.at(), "'" + t.name() + "' reaches the outside world: " + String.join(" -> ", way),
+                            "give a replacement with 'with', or write 'verify' instead of 'test'"));
+                    }
+                }
+            }
+        }
     }
 
     private void run() {
@@ -175,9 +196,9 @@ public final class TypeChecker {
             case TestDeclaration d -> {
                 Function function = types.function(names, d.function().signature(), d.function().visibility(), Map.of(), List.of());
                 facts.functions.put(d.function(), function);
-                test = d;
+                inTest = true;
                 body(function, d.function().body().orElseThrow());
-                test = null;
+                inTest = false;
             }
             case ValueDeclaration d -> {
                 d.binding().type().ifPresent(this::written);
@@ -461,7 +482,7 @@ public final class TypeChecker {
             enter(function);
             boolean completes = block(body);
             blocks.pop();
-            if (test == null) {
+            if (!inTest) {
                 checkEscapes(function.raises(), "'" + function.name() + "'");
             }
             if (completes && result != Special.NOTHING) {
@@ -481,9 +502,9 @@ public final class TypeChecker {
     private void enter(Function function) {
         Level own = new Level();
         Services.needs(function).forEach(n -> own.entries.add(new Entry(n.name(), n.type(), n.all())));
-        root = test != null || function.name().equals("main") && names.file().directory().isEmpty() && function.receiver() == null;
+        root = inTest || function.name().equals("main") && names.file().directory().isEmpty() && function.receiver() == null;
         levels = new ArrayList<>();
-        if (root && test == null) {
+        if (root && !inTest) {
             // Nobody calls 'main', so the program itself provides what it needs
             levels.add(new Level());
             facts.services.put(function.syntax(), supply(function.syntax().at(), "'main'", Services.needs(function), Set.of()));
@@ -504,22 +525,11 @@ public final class TypeChecker {
             if (answer.problem() != null) {
                 error(at, who + " needs " + answer.problem(), answer.hint());
             } else {
-                if (test != null && !test.outside()) {
-                    checkOutside(at, who, answer.plan());
-                }
                 answer.plan().providers().distinct().forEach(p -> escape(at, "'" + p.name() + "'", p.raises()));
             }
             result.add(answer.plan());
         }
         return result;
-    }
-
-    /** A 'test' depends only on the program, so that its result stays valid until something in the program changes. */
-    private void checkOutside(Position at, String who, Service service) {
-        if (service.providers().anyMatch(p -> p.names().moduleName().equals("skl") && p.name().equals("system"))) {
-            String first = service instanceof Service.Built b && !b.provider().name().equals("system") ? "'" + b.provider().name() + "', which needs " : "";
-            error(at, who + " needs " + first + "the real 'System'", "give a replacement with 'with', or write 'verify' instead of 'test'");
-        }
     }
 
     private void checkProvided(Position at, Type type) {
