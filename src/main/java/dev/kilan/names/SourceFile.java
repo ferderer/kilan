@@ -1,10 +1,11 @@
 package dev.kilan.names;
 
 import dev.kilan.syntax.Ast;
+import dev.kilan.syntax.SourceText;
 import java.util.List;
 
 /** @param name path from the root directory, such as policy/creation/validation.kl */
-public record SourceFile(String name, Ast.File syntax) {
+public record SourceFile(String name, Ast.File syntax, SourceText text) {
 
     public List<String> directory() {
         return directoryOf(name);

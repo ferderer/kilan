@@ -7,8 +7,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 
 /**
@@ -18,7 +20,7 @@ import java.util.function.Supplier;
 public final class Parser {
 
     /** The tree lacks everything that could not be parsed. */
-    public record Result(File file, List<Diagnostic> diagnostics) {}
+    public record Result(File file, SourceText text, List<Diagnostic> diagnostics) {}
 
     private static final Map<String, Integer> BINDING_STRENGTH = Map.ofEntries(
         Map.entry("||", 1),
@@ -69,6 +71,8 @@ public final class Parser {
     final Map<Position, Role> roles = new HashMap<>();
     /** The '{' of functions, statements and types, each with the start of what it belongs to. */
     final Map<Position, Position> bodies = new HashMap<>();
+    /** What stands on lines of its own, such as a declaration with its 'pub': where it starts and where it ends. */
+    final NavigableMap<Position, Position> ends = new TreeMap<>();
 
     Parser(List<Token> tokens, List<Diagnostic> diagnostics) {
         this.tokens = tokens;
@@ -77,11 +81,12 @@ public final class Parser {
 
     public static Result parse(String source) {
         List<Diagnostic> diagnostics = new ArrayList<>();
-        File file = new Parser(Lexer.tokenize(source, diagnostics), diagnostics).file();
+        Parser parser = new Parser(Lexer.tokenize(source, diagnostics), diagnostics);
+        File file = parser.file();
         diagnostics.sort((a, b) -> a.at().line() != b.at().line()
             ? Integer.compare(a.at().line(), b.at().line())
             : Integer.compare(a.at().column(), b.at().column()));
-        return new Result(file, List.copyOf(diagnostics));
+        return new Result(file, new SourceText(Lexer.lines(source), parser.ends, parser.bodies), List.copyOf(diagnostics));
     }
 
     // Declarations
@@ -924,6 +929,8 @@ public final class Parser {
             int start = index;
             try {
                 items.add(item.get());
+                Token last = tokens.get(index - 1);
+                ends.put(tokens.get(start).at(), new Position(last.at().line(), last.at().column() + last.text().length()));
                 if (at(TokenType.NEWLINE)) {
                     next();
                 } else if (!at(TokenType.END) && !(end != null && at(end))) {

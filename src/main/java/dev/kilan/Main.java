@@ -1,5 +1,8 @@
 package dev.kilan;
 
+import dev.kilan.api.Interface;
+import dev.kilan.api.Modules;
+import dev.kilan.api.Uses;
 import dev.kilan.names.Program;
 import dev.kilan.run.Defect;
 import dev.kilan.run.Interpreter;
@@ -36,9 +39,10 @@ public final class Main {
                kilan run    [<directory or file> [<argument>...]]
                kilan test   [--unreached] [<directory or file> [<module or test>]]
                kilan verify [--changed] [--unreached] [<directory or file> [<module or test>]]
+               kilan api    [--uses] [<directory or file> [<module>]]
                kilan format [--check] [<directory or file>]""";
     private static final Map<String, List<String>> COMMANDS = Map.of("check", List.of(), "run", List.of(), "test", List.of("--unreached"),
-        "verify", List.of("--changed", "--unreached"), "format", List.of("--check"));
+        "verify", List.of("--changed", "--unreached"), "api", List.of("--uses"), "format", List.of("--check"));
 
     private Main() {}
 
@@ -50,7 +54,7 @@ public final class Main {
         List<String> options = own.stream().filter(a -> a.startsWith("--")).toList();
         List<String> names = own.stream().filter(a -> !a.startsWith("--")).toList();
         boolean tests = command.equals("test") || command.equals("verify");
-        if (!COMMANDS.containsKey(command) || !COMMANDS.get(command).containsAll(options) || names.size() > (tests ? 2 : 1)) {
+        if (!COMMANDS.containsKey(command) || !COMMANDS.get(command).containsAll(options) || names.size() > (tests || command.equals("api") ? 2 : 1)) {
             System.err.println(USAGE);
             System.exit(2);
         }
@@ -64,8 +68,15 @@ public final class Main {
         }
         Program.Analysis program = Program.analyse(read(root));
         program.findings().forEach(command.equals("check") ? System.out::println : System.err::println);
+        if (command.equals("api") && options.isEmpty()) {
+            // It is also needed while something is still wrong
+            System.exit(print(new Interface(program), names));
+        }
         if (!program.findings().isEmpty() || command.equals("check")) {
             System.exit(program.findings().isEmpty() ? 0 : 1);
+        }
+        if (command.equals("api")) {
+            System.exit(print(new Uses(program), names));
         }
         if (tests) {
             TestRun.Options chosen = new TestRun.Options(command.equals("verify"), command.equals("test") || options.contains("--changed"),
@@ -82,6 +93,19 @@ public final class Main {
             System.exit(2);
         }
         System.exit(withDeepStack(() -> run(program, main, given)));
+    }
+
+    /** @param names the directory and, if stated, the module */
+    private static int print(Modules modules, List<String> names) {
+        String text = modules.print(names.size() > 1 ? names.get(1) : null);
+        if (text == null) {
+            System.err.println("there is no module '" + names.get(1) + "'");
+            return 2;
+        }
+        PrintStream output = new PrintStream(new FileOutputStream(FileDescriptor.out), false, StandardCharsets.UTF_8);
+        output.print(text);
+        output.flush();
+        return 0;
     }
 
     /** Names every file that is not in the form of the {@link Formatter}, and changes it unless it is only to be checked. */

@@ -162,6 +162,12 @@ public final class Types {
         return definitions.get(declaration);
     }
 
+    /** The type that a record declares, with the same argument for each of its parameters. */
+    public Type typeOf(RecordDeclaration record, Type argument) {
+        Definition definition = definition(record);
+        return new Named(definition, definition.parameters().stream().map(p -> argument).toList());
+    }
+
     /** A declaration of the library that the language itself uses. */
     public Definition library(String module, String name) {
         return definitions.values().stream().filter(d -> d.isFromLibrary(module, name)).findFirst().orElseThrow();
@@ -675,7 +681,7 @@ public final class Types {
     }
 
     /** The single errors of a set. Contains variables that are not known yet. */
-    List<Type> errors(Type raised) {
+    public List<Type> errors(Type raised) {
         Type type = resolve(raised);
         return type instanceof Union union ? union.members().stream().flatMap(m -> resolve(m) == m ? java.util.stream.Stream.of(m) : errors(m).stream()).toList() : List.of(type);
     }
