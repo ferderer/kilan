@@ -77,6 +77,18 @@ class InterpreterTest {
         assertEquals(parts[0].substring(parts[0].indexOf("4 new")), parts[1]);
     }
 
+    /** Otherwise, a long run fills the memory. */
+    @Test
+    void keepsNothingOfTheTypesThatItFindsOut() {
+        Program.Analysis program = Program.analyse(Map.of("main.kl", IMPORTS + "fn main() { for n in 0..100 { const items = [n] } }"));
+        assertEquals(List.of(), program.findings());
+        int before = program.types().types().mark();
+        FunctionDeclaration main = (FunctionDeclaration) program.files().stream().filter(n -> n.file().name().equals("main.kl")).findFirst().orElseThrow()
+            .file().syntax().declarations().getLast();
+        new Interpreter(program.types(), System.out, List.of()).run(main);
+        assertEquals(before, program.types().types().mark());
+    }
+
     private static final String WRITE = """
         import skl { Result, System, capture, print }
         import skl.files { Files }
