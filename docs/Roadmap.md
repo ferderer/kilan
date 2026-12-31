@@ -20,14 +20,15 @@ State: ✓ exists · ◐ exists, but incomplete · ○ missing
 
 | Candidate | State | Proposal |
 |---|---|---|
-| `Vector<T>` | ◐ | Has `remove_repeated`. Add `insert`, `remove`, `first`, `last`, `clear`, `slice` |
-| `Map<K: Hashable, V>` | ✓ | With hashing, `contains` and `remove` (package A3) |
-| `Set<T: Hashable>` | ✓ | The same, and `union`, `intersection`, `difference` |
-| `Deque<T>` | ○ | Yes, a ring in a `Buffer`; `RandomAccess` |
-| `SortedMap<K: Comparable, V>` | ○ | Yes, as a B+ tree. Suits values: a change after a copy creates only the nodes along one path. Its reason to exist are ranges: `from(key)`, `between(a, b)` |
-| `SortedSet<T: Comparable>` | ○ | Yes, a thin layer over `SortedMap` |
-| `PriorityQueue<T: Comparable>` | ○ | Yes, the smallest first. For the reverse order, a record `Reversed<T>` ⚙, not a function in a field: with one, the queue would be no `Value` |
+| `Vector<T>` | ✓ | With `insert`, `remove`, `add_all`, `slice`, `remove_repeated`. No `clear`: `items = []` |
+| `Map<K: Hashable, V>`, `Set<T: Hashable>` | ✓ | Hashing; `Set` with `union`, `intersection`, `difference` |
+| `Deque<T>` | ✓ | Two vectors, back to back, instead of a ring: a `Buffer` has no free places that a ring could leave, and removed items would stay in memory |
+| `SortedMap<K: Comparable, V>` | ✓ | B+ tree with up to 32 entries per node. A change after a copy renews only the nodes on one path. Ranges through positions: `between`, `lower_bound`, `upper_bound` |
+| `SortedSet<T: Comparable>` | ✓ | The keys of a `SortedMap` |
+| `PriorityQueue<T: Comparable>` | ✓ | Smallest first, equal ones as added. `Reversed<T>` for the opposite order |
 | `BitSet` | ○ | Later. Kilan has no operations on bits yet |
+
+`first`, `last`, `is_empty` and `between` are functions of `Forward` and `Bidirectional`, so every collection has them.
 
 **Hashing.** The key needs more than `Equatable`: `Map<K: Hashable, V>`.
 
@@ -188,6 +189,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | A2 | Done; Core §8.1 and §8.3 |
 | A3 | Done; Core §5 and §4.1 |
 | A5 | Done; Core §12.8, reasons in `Concurrency.md` |
+| B1 | Done; Core §8.2 and §8.5 |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

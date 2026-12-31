@@ -6,8 +6,6 @@ pub opaque record Vector<T> { items: Buffer<T> }
 
 pub fn size<T>(self: Vector<T>) -> Int { return self.items.length() }
 
-pub fn is_empty<T>(self: Vector<T>) -> Bool { return self.items.length() == 0 }
-
 pub fn add<T>(var self: Vector<T>, value: T) {
     if self.items.length() == self.items.capacity() {
         self.items = self.items.resized(self.items.capacity() * 2 + 4)
@@ -19,6 +17,32 @@ pub fn remove_last<T>(var self: Vector<T>) -> Option<T> {
     if self.is_empty() { return None }
     return Some(self.items.pop())
 }
+
+// Everything from the index on moves up by one. The size as the index adds at the end.
+pub fn insert<T>(var self: Vector<T>, index: Int, value: T) {
+    self.add(value)
+    var free = self.size() - 1
+    while free > index {
+        self.items[free] = self.items[free - 1]
+        free -= 1
+    }
+    self.items[index] = value
+}
+
+// Everything behind the index moves down by one.
+pub fn remove<T>(var self: Vector<T>, index: Int) -> T {
+    const removed = self.items[index]
+    for next in index + 1..self.size() { self.items[next - 1] = self.items[next] }
+    self.items.pop()
+    return removed
+}
+
+pub fn add_all<T, R: Forward<T>>(var self: Vector<T>, items: R) {
+    for item in items { self.add(item) }
+}
+
+// A copy of the items from 'first' up to, but not including 'last'.
+pub fn slice<T>(self: Vector<T>, first: Int, last: Int) -> Vector<T> { return Vector(self.items.slice(first, last)) }
 
 // Leaves only one of equal neighbours. After sorting, no item occurs twice.
 pub fn remove_repeated<T: Equatable>(var self: Vector<T>) {

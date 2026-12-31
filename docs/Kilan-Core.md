@@ -542,8 +542,13 @@ pub trait Forward<T> {
         return steps
     }
 
-    // One pass from the first position to the last
-    fn iterator(self) -> Steps<T, Self> { return Steps { items: self, position: self.begin() } }
+    // One pass over all items, or over those from 'first' up to, but not including 'last'
+    fn iterator(self) -> Steps<T, Self> { return self.between(self.begin(), self.end()) }
+    fn between(self, first: Position, last: Position) -> Steps<T, Self> {
+        return Steps { items: self, position: first, last: last }
+    }
+
+    // also is_empty and first, and last in Bidirectional
 }
 
 pub trait Bidirectional<T>: Forward<T> {
@@ -570,12 +575,12 @@ pub trait Writable<T>: Forward<T> {
 | `InputIterator` | One pass; may fail | CSV reader, database cursor | `map`, `filter`, `fold` |
 | `Forward` | Several passes, positions can be kept | Singly linked list, `Map`, `Set` | `for`, `find`, `is_sorted` |
 | `Bidirectional` | Also backwards | Doubly linked list, `Chars` | `reverse` |
-| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Buffer`, `Range` | Fast binary search |
+| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Buffer`, `Deque`, `SortedMap`, `Range` | Fast binary search |
 | `Writable` | Elements can be replaced; combines with any row from `Forward` on | `Vector`, lists | `sort`, `fill`, `partition` |
 
 Contract:
 
-- Each operation takes constant time, amortised for `after` and `before`. Only `distance` may count steps; a type with `RandomAccess` replaces it.
+- Each operation takes constant time, amortised for `after` and `before`. There are two exceptions: `distance` may count steps, unless the type is `RandomAccess` and replaces it, and `at` of a sorted collection takes logarithmic time.
 - Changing an element through `place` keeps all positions valid.
 - After insertion or removal, older positions are stale unless the container promises more. Using a stale position, or one from another container, yields some element or stops the program as a defect. It never accesses foreign memory.
 - `at(end)` and moving beyond either end are defects.
@@ -676,6 +681,23 @@ pub pure foreign fn pop<T>(var self: Buffer<T>) -> T
 - Only elements that were added can be read. There are no uninitialised values.
 - An index outside of the length, `push` to a full buffer and `pop` from an empty one are defects.
 - Like every value, a buffer behaves like a copy when it is assigned. All functions except `buffer` take constant time as long as no other variable holds the same value.
+
+### 8.5 Collections
+
+| Collection | Order | Suits |
+|---|---|---|
+| `Vector<T>` | As added | The normal case; access by index |
+| `Deque<T>` | As added | Adding and removing at both ends |
+| `Map<K, V>`, `Set<T>` | As added | Finding by key |
+| `SortedMap<K, V>`, `SortedSet<T>` | By key | Ranges of keys, smallest and largest |
+| `PriorityQueue<T>` | Smallest first | Always taking the next one; equal items in the order in which they were added |
+
+```kl
+const cheap = prices.between(prices.begin(), prices.lower_bound(10.0))
+```
+
+- All are values. `==` compares the items, for a `PriorityQueue` in the order in which it returns them. How a collection stores them does not matter.
+- `Map` and `Set` need `Hashable`, the sorted ones and `PriorityQueue` need `Comparable`. `Reversed(x)` turns an order around.
 
 ## 9. Traits and generics
 
@@ -1472,6 +1494,7 @@ Rules the grammar does not express:
 | C-95 | Defect inside of `guard` with an open resource | The resource is cleaned up, the result is an `Err` |
 | C-96 | Error in the function of `update` | The old value stays |
 | C-97 | `cleanup` with a call that can fail, without `catch` | Compile error naming the error |
+| C-98 | Compare two sorted maps with the same entries, added in different order | Equal |
 
 ## 15. Open points
 

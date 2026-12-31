@@ -19,15 +19,25 @@ pub trait Forward<T> {
         return steps
     }
 
-    fn iterator(self) -> Steps<T, Self> { return Steps { items: self, position: self.begin() } }
+    fn iterator(self) -> Steps<T, Self> { return self.between(self.begin(), self.end()) }
+
+    // The items from 'first' up to, but not including 'last'.
+    fn between(self, first: Position, last: Position) -> Steps<T, Self> { return Steps { items: self, position: first, last: last } }
+
+    fn is_empty(self) -> Bool { return self.begin() == self.end() }
+
+    fn first(self) -> Option<T> {
+        if self.is_empty() { return None }
+        return Some(self.at(self.begin()))
+    }
 }
 
 // One pass over the positions, from the first to the last.
-pub opaque record Steps<T, R: Forward<T>> { items: R, position: R.Position }
+pub opaque record Steps<T, R: Forward<T>> { items: R, position: R.Position, last: R.Position }
 
 impl<T, R: Forward<T>> InputIterator<T, none> for Steps<T, R> {
     fn next(var self) -> Option<T> {
-        if self.position == self.items.end() { return None }
+        if self.position == self.last { return None }
         const item = self.items[self.position]
         self.position = self.items.after(self.position)
         return Some(item)
@@ -36,6 +46,11 @@ impl<T, R: Forward<T>> InputIterator<T, none> for Steps<T, R> {
 
 pub trait Bidirectional<T>: Forward<T> {
     fn before(self, position: Position) -> Position
+
+    fn last(self) -> Option<T> {
+        if self.is_empty() { return None }
+        return Some(self.at(self.before(self.end())))
+    }
 }
 
 // Replaces 'distance', so that it takes constant time.

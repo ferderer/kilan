@@ -1,0 +1,80 @@
+import skl { Equatable, Option, ToText }
+import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess, Writable }
+
+// A sequence that grows and shrinks quickly at both ends.
+//
+// 'front' contains the first items in reverse order, 'back' the others. If one runs empty, it takes half of the other,
+// so that each operation takes constant time on average.
+pub opaque record Deque<T> { front: Vector<T>, back: Vector<T> }
+
+pub fn size<T>(self: Deque<T>) -> Int { return self.front.size() + self.back.size() }
+
+pub fn add_first<T>(var self: Deque<T>, value: T) { self.front.add(value) }
+
+pub fn add_last<T>(var self: Deque<T>, value: T) { self.back.add(value) }
+
+pub fn remove_first<T>(var self: Deque<T>) -> Option<T> {
+    if self.front.is_empty() { move_half(var self.back, var self.front) }
+    return self.front.remove_last()
+}
+
+pub fn remove_last<T>(var self: Deque<T>) -> Option<T> {
+    if self.back.is_empty() { move_half(var self.front, var self.back) }
+    return self.back.remove_last()
+}
+
+// The items at the beginning of 'source' are the ones that the empty 'target' needs, at least one of them.
+fn move_half<T>(var source: Vector<T>, var target: Vector<T>) {
+    const count = (source.size() + 1) / 2
+    for index in 0..count { target.add(source[count - 1 - index]) }
+    source = source.slice(count, source.size())
+}
+
+impl<T> FromItems<T> for Deque<T> {
+    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E { return Deque { front: [], back: items.collect() } }
+}
+
+impl<T: Equatable> Equatable for Deque<T> {
+    fn equals(self, other: Self) -> Bool { return items_of(self) == items_of(other) }
+}
+
+impl<T: Hashable> Hashable for Deque<T> {
+    fn hash(self) -> HashCode { return hash_of(items_of(self)) }
+}
+
+fn items_of<T, R: Forward<T>>(items: R) -> Vector<T> { return items.iterator().collect() }
+
+impl<T> Forward<T> for Deque<T> {
+    type Position = Int
+
+    fn begin(self) -> Position { return 0 }
+    fn end(self) -> Position { return self.size() }
+    fn after(self, position: Position) -> Position { return position + 1 }
+
+    fn at(self, position: Position) -> T {
+        const count = self.front.size()
+        return position < count ? self.front[count - 1 - position] : self.back[position - count]
+    }
+
+    fn distance(self, first: Position, last: Position) -> Int { return last - first }
+}
+
+impl<T> Bidirectional<T> for Deque<T> {
+    fn before(self, position: Position) -> Position { return position - 1 }
+}
+
+impl<T> RandomAccess<T> for Deque<T> {
+    fn advance(self, position: Position, steps: Int) -> Position { return position + steps }
+}
+
+impl<T> Writable<T> for Deque<T> {
+    fn place(var self, position: Position) -> var T {
+        const count = self.front.size()
+        if position < count { return self.front[count - 1 - position] }
+        return self.back[position - count]
+    }
+}
+
+impl<T> ToText for Deque<T> {
+    fn to_text(self) -> String { return "{items_of(self)}" }
+}

@@ -1,0 +1,249 @@
+import skl { Comparable, Equatable, None, Option, Ordering, ToText }
+import skl.algorithms { lower_bound, upper_bound }
+import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess }
+
+// Keeps its entries in the order of their keys. A range of keys lies between two positions:
+// prices.between(prices.lower_bound(from), prices.lower_bound(to))
+//
+// A B+ tree: all entries are in the leaves, and all leaves have the same depth. A change after a copy renews only the nodes on one path.
+pub opaque record SortedMap<K, V> { root: Node<K, V> }
+
+// A leaf has a value for each key and no children. Any other node has a key between each two children:
+// the keys of a child are less than the key behind it and not less than the key before it.
+record Node<K, V> { keys: Vector<K>, values: Vector<V>, children: Vector<Node<K, V>>, size: Int }
+
+record Split<K, V> { key: K, node: Node<K, V> }
+
+// The largest number of values or children in one node. Apart from the root, none has less than half of it.
+const most = 32
+
+pub fn size<K, V>(self: SortedMap<K, V>) -> Int { return self.root.size }
+
+pub fn contains<K: Comparable, V>(self: SortedMap<K, V>, key: K) -> Bool { return self.get(key).is_some() }
+
+pub fn get<K: Comparable, V>(self: SortedMap<K, V>, key: K) -> Option<V> {
+    var node = self.root
+    while !node.is_leaf() { node = node.children[upper_bound(node.keys, key)] }
+    const index = lower_bound(node.keys, key)
+    return node.has(index, key) ? Some(node.values[index]) : None
+}
+
+pub fn put<K: Comparable, V>(var self: SortedMap<K, V>, key: K, value: V) {
+    self.root.put(key, value)
+    if self.root.is_too_large() {
+        const split = self.root.split()
+        self.root = Node { keys: [split.key], values: [], children: [self.root, split.node], size: self.root.size + split.node.size }
+    }
+}
+
+pub fn remove<K: Comparable, V>(var self: SortedMap<K, V>, key: K) -> Option<V> {
+    const removed = self.root.remove(key)
+    if self.root.children.size() == 1 { self.root = self.root.children[0] }
+    return removed
+}
+
+// The position of the first entry whose key is not less than the given one.
+pub fn lower_bound<K: Comparable, V>(self: SortedMap<K, V>, key: K) -> ItemPosition { return self.position(key, keys => lower_bound(keys, key)) }
+
+// The position of the first entry whose key is greater than the given one.
+pub fn upper_bound<K: Comparable, V>(self: SortedMap<K, V>, key: K) -> ItemPosition { return self.position(key, keys => upper_bound(keys, key)) }
+
+fn position<K: Comparable, V>(self: SortedMap<K, V>, key: K, in_leaf: fn(Vector<K>) -> Int) -> ItemPosition {
+    var node = self.root
+    var before = 0
+    while !node.is_leaf() {
+        const index = upper_bound(node.keys, key)
+        for child in 0..index { before += node.children[child].size }
+        node = node.children[index]
+    }
+    return ItemPosition(before + in_leaf(node.keys))
+}
+
+fn is_leaf<K, V>(self: Node<K, V>) -> Bool { return self.children.is_empty() }
+
+fn is_too_large<K, V>(self: Node<K, V>) -> Bool { return self.width() > most }
+
+fn width<K, V>(self: Node<K, V>) -> Int { return self.is_leaf() ? self.size : self.children.size() }
+
+fn has<K: Comparable, V>(self: Node<K, V>, index: Int, key: K) -> Bool {
+    return index < self.keys.size() && self.keys[index].compare(key) == Equal
+}
+
+fn put<K: Comparable, V>(var self: Node<K, V>, key: K, value: V) {
+    if self.is_leaf() {
+        const index = lower_bound(self.keys, key)
+        if self.has(index, key) {
+            self.values[index] = value
+        } else {
+            self.keys.insert(index, key)
+            self.values.insert(index, value)
+            self.size += 1
+        }
+        return
+    }
+    const index = upper_bound(self.keys, key)
+    const before = self.children[index].size
+    self.children[index].put(key, value)
+    self.size += self.children[index].size - before
+    if self.children[index].is_too_large() { self.split_child(index) }
+}
+
+fn split_child<K, V>(var self: Node<K, V>, index: Int) {
+    const split = self.children[index].split()
+    self.keys.insert(index, split.key)
+    self.children.insert(index + 1, split.node)
+}
+
+// Keeps the first half and returns the second one, with the key between them.
+fn split<K, V>(var self: Node<K, V>) -> Split<K, V> {
+    const node = self
+    const middle = node.width() / 2
+    if node.is_leaf() {
+        self = Node { keys: node.keys.slice(0, middle), values: node.values.slice(0, middle), children: [], size: middle }
+        return Split {
+            key: node.keys[middle],
+            node: { keys: node.keys.slice(middle, node.size), values: node.values.slice(middle, node.size), children: [], size: node.size - middle },
+        }
+    }
+    const kept = node.children.slice(0, middle)
+    const size = kept.iterator().fold(0, (sum, child) => sum + child.size)
+    self = Node { keys: node.keys.slice(0, middle - 1), values: [], children: kept, size: size }
+    return Split {
+        key: node.keys[middle - 1],
+        node: { keys: node.keys.slice(middle, node.keys.size()), values: [], children: node.children.slice(middle, node.children.size()), size: node.size - size },
+    }
+}
+
+fn remove<K: Comparable, V>(var self: Node<K, V>, key: K) -> Option<V> {
+    if self.is_leaf() {
+        const index = lower_bound(self.keys, key)
+        if !self.has(index, key) { return None }
+        self.keys.remove(index)
+        self.size -= 1
+        return Some(self.values.remove(index))
+    }
+    const index = upper_bound(self.keys, key)
+    const removed = self.children[index].remove(key)
+    if removed.is_some() { self.size -= 1 }
+    if self.children[index].width() < most / 2 { self.join(index == 0 ? 0 : index - 1) }
+    return removed
+}
+
+// Joins the child with the next one. If this is too much for one node, both get half of it.
+fn join<K, V>(var self: Node<K, V>, index: Int) {
+    const next = self.children.remove(index + 1)
+    const key = self.keys.remove(index)
+    if !next.is_leaf() { self.children[index].keys.add(key) }
+    self.children[index].keys.add_all(next.keys)
+    self.children[index].values.add_all(next.values)
+    self.children[index].children.add_all(next.children)
+    self.children[index].size += next.size
+    if self.children[index].is_too_large() { self.split_child(index) }
+}
+
+impl<K: Comparable, V> FromItems<Entry<K, V>> for SortedMap<K, V> {
+    fn from_items<E, I: InputIterator<Entry<K, V>, E>>(items: I) -> Self raises E {
+        var result: SortedMap<K, V> = SortedMap(Node { keys: [], values: [], children: [], size: 0 })
+        for item in items { result.put(item.key, item.value) }
+        return result
+    }
+}
+
+// The nodes depend on the order of the changes, so only the entries count.
+impl<K: Equatable, V: Equatable> Equatable for SortedMap<K, V> {
+    fn equals(self, other: Self) -> Bool {
+        return self.size() == other.size() && self.iterator().zip(other.iterator()).all(pair => pair.first == pair.second)
+    }
+}
+
+impl<K: Hashable, V: Hashable> Hashable for SortedMap<K, V> {
+    fn hash(self) -> HashCode {
+        const entries: Vector<Entry<K, V>> = self.iterator().collect()
+        return hash_of(entries)
+    }
+}
+
+impl<K, V> Forward<Entry<K, V>> for SortedMap<K, V> {
+    type Position = ItemPosition
+
+    fn begin(self) -> Position { return ItemPosition(0) }
+    fn end(self) -> Position { return ItemPosition(self.size()) }
+    fn after(self, position: Position) -> Position { return ItemPosition(position.index + 1) }
+
+    fn at(self, position: Position) -> Entry<K, V> {
+        var node = self.root
+        var rest = position.index
+        while !node.is_leaf() {
+            var child = 0
+            while rest >= node.children[child].size {
+                rest -= node.children[child].size
+                child += 1
+            }
+            node = node.children[child]
+        }
+        return Entry { key: node.keys[rest], value: node.values[rest] }
+    }
+
+    fn distance(self, first: Position, last: Position) -> Int { return last.index - first.index }
+}
+
+impl<K, V> Bidirectional<Entry<K, V>> for SortedMap<K, V> {
+    fn before(self, position: Position) -> Position { return ItemPosition(position.index - 1) }
+}
+
+impl<K, V> RandomAccess<Entry<K, V>> for SortedMap<K, V> {
+    fn advance(self, position: Position, steps: Int) -> Position { return ItemPosition(position.index + steps) }
+}
+
+impl<K, V> ToText for SortedMap<K, V> {
+    fn to_text(self) -> String {
+        const parts: Vector<String> = self.iterator().map(entry => "{entry.key}: {entry.value}").collect()
+        return "[{parts.join(", ")}]"
+    }
+}
+
+// The keys of a sorted map.
+pub opaque record SortedSet<T> { items: SortedMap<T, None> }
+
+pub fn size<T>(self: SortedSet<T>) -> Int { return self.items.size() }
+
+pub fn contains<T: Comparable>(self: SortedSet<T>, value: T) -> Bool { return self.items.contains(value) }
+
+pub fn add<T: Comparable>(var self: SortedSet<T>, value: T) { self.items.put(value, None) }
+
+pub fn remove<T: Comparable>(var self: SortedSet<T>, value: T) { self.items.remove(value) }
+
+pub fn lower_bound<T: Comparable>(self: SortedSet<T>, value: T) -> ItemPosition { return self.items.lower_bound(value) }
+
+pub fn upper_bound<T: Comparable>(self: SortedSet<T>, value: T) -> ItemPosition { return self.items.upper_bound(value) }
+
+impl<T: Comparable> FromItems<T> for SortedSet<T> {
+    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E {
+        return SortedSet(items.map(item => Entry { key: item, value: None }).collect())
+    }
+}
+
+impl<T> Forward<T> for SortedSet<T> {
+    type Position = ItemPosition
+
+    fn begin(self) -> Position { return self.items.begin() }
+    fn end(self) -> Position { return self.items.end() }
+    fn after(self, position: Position) -> Position { return self.items.after(position) }
+    fn at(self, position: Position) -> T { return self.items[position].key }
+    fn distance(self, first: Position, last: Position) -> Int { return last.index - first.index }
+}
+
+impl<T> Bidirectional<T> for SortedSet<T> {
+    fn before(self, position: Position) -> Position { return self.items.before(position) }
+}
+
+impl<T> RandomAccess<T> for SortedSet<T> {
+    fn advance(self, position: Position, steps: Int) -> Position { return self.items.advance(position, steps) }
+}
+
+impl<T> ToText for SortedSet<T> {
+    fn to_text(self) -> String {
+        const items: Vector<T> = self.iterator().collect()
+        return "{items}"
+    }
+}
