@@ -107,7 +107,7 @@ fn found(name: String) -> Ref<City> {
 - The content can be changed even if the variable is `const` or a parameter.
 - Copying and `==` end at a `Ref`: two of them are equal if they are the same object. `snapshot(city)` returns the content as a value.
 - A `Ref` keeps its object alive and always refers to one.
-- **Candidate:** a `Ref<City>` does not fit where a `City` is expected. `replace(city, value)` exchanges the whole content.
+- A `Ref<City>` does not fit where a `City` is expected. `replace(city, value)` exchanges the whole content.
 
 ### 3.2 Places
 
@@ -145,7 +145,7 @@ fn first_word(text: String) -> String {
 | `text.chars()` | `Chars`, which is `Bidirectional` | `Char` |
 
 - `Chars` is not `RandomAccess`, because characters have different sizes in UTF-8. A position always lies between two characters. It is opaque, so nobody can calculate one. `chars.count()` goes through the whole text.
-- **Candidate:** `bytes.to_string()` returns an `Option<String>`, because not all bytes are a text. `collect` builds a `String` from characters.
+- `bytes.to_string()` returns an `Option<String>`, because not all bytes are a text. `collect` builds a `String` from characters.
 - `Char` and `Byte` can be compared among themselves but are not numbers. Conversions have names: `char.code()`, `number.to_char()`, `char.digit()`, `byte.to_int()`, `number.to_byte()`.
 - A `Char` is never one of the surrogates U+D800 to U+DFFF. Those are halves of UTF-16 and no characters.
 - `==` compares code points. An `é` made of one or of two code points is not the same text.
@@ -346,7 +346,7 @@ fn check_limit(amount: Decimal, limit: Decimal) raises PaymentError {
 - Predefined values are constant, like those of a module-level `const`.
 - Fields can be read without `match`: `error.status`. If the underlying type is not a record, the value is `status.value`. Nothing can be changed.
 - `match` looks only at the name. `==` compares name and value. Two variants with equal values are therefore different.
-- An enum satisfies the traits of its underlying type and has its functions, except where they take `var self` or use `Self` elsewhere. **Candidate:** an `impl` for the enum itself takes precedence.
+- An enum satisfies the traits of its underlying type and has its functions, except where they take `var self` or use `Self` elsewhere. An `impl` for the enum itself takes precedence.
 - An enum value is not a value of the underlying type: `NotFound` cannot be passed as an `Int`.
 
 `Context` is a library collection from names to simple values. It accompanies an error into logs and responses. A value that the program itself needs gets a field of its own.
@@ -412,7 +412,7 @@ pub trait FromItems<T> {
 }
 ```
 
-An empty literal needs an expected type. Two keys that are written alike, such as `["a": 1, "a": 2]`, are a compile error. **Candidate:** if equal keys turn up only at run time, the last entry counts.
+An empty literal needs an expected type. Two keys that are written alike, such as `["a": 1, "a": 2]`, are a compile error. If equal keys turn up only at run time, the last entry counts.
 
 **Keys.** `Map` and `Set` find their entries through hash codes. A key must be `Hashable`, which the compiler adds to every type that is `Equatable`, except to an opaque record with its own `==` (§4.1).
 
@@ -434,7 +434,7 @@ pub fn total(self: Order) -> Int {
 ```
 
 - A value is returned only with `return`. A function without `->` returns nothing.
-- **Candidate:** a local name must differ from the other local names in scope. It may hide a name of the module.
+- A local name must differ from the other local names in scope. It may hide a name of the module.
 - There is no overloading: a name denotes one function per file, together with the `pub` functions of the directory, or one per type if the function has `self`.
 - A function with `self` is called only as `order.total()`, all others only as `rename(customer, "Bob")`.
 - Outside of `trait` and `impl`, `self` states its type, and the function must be in the module that declares that type. The type cannot be a type parameter. Everything that is not part of a type, such as an algorithm for many collections, is a function without `self`, which any module can declare.
@@ -447,7 +447,7 @@ const by_name = customers.iterator().map(c => c.name)
 const sum = numbers.iterator().fold(0, (a, b) => a + b)
 ```
 
-**Candidate:** a lambda captures copies of outer variables and cannot change them. What is behind a captured `Ref` can be changed.
+A lambda captures copies of outer variables and cannot change them. What is behind a captured `Ref` can be changed.
 
 ### 6.1 Functions that change something
 
@@ -1076,7 +1076,7 @@ fn create(draft: PolicyDraft) using (db: Database, repo: PolicyRepo) raises Data
 
 **Hiding.** Inside the block, a named value hides outer values of the same type and name. A value without a name hides all outer values of a type it satisfies. A service that is built for the block (§12.3) hides outer values of its type, unless they have the name of another `provide` function. After `with (user = admin)`, no call in the block can therefore receive a repository that was built for the previous user.
 
-**Candidate:** only records and values of a trait can be provided, not numbers, strings, collections or functions. The type of a bare number says nothing about its meaning; `record PageLimit { value: Int }` does.
+Only records and values of a trait can be provided, not numbers, strings, collections or functions. The type of a bare number says nothing about its meaning; `record PageLimit { value: Int }` does.
 
 ### 12.3 Building services: `provide`
 

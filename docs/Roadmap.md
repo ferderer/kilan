@@ -162,16 +162,7 @@ Open: `<` for every `Comparable`, not only for built-in types. Two dates now nee
 
 ### Small decisions without a package
 
-These rules in Core are still candidates and have worked in the prototype. They could be confirmed together:
-
-- A lambda captures copies and cannot change outer variables (§6).
-- A local name differs from the other local names in scope (§6).
-- A `Ref<City>` does not fit where a `City` is expected; `replace` exchanges the content (§3.1).
-- An `impl` for an enum takes precedence over the one of its underlying type (§4.3).
-- Only records and values of a trait can be provided, no bare numbers or texts (§12.2).
-- `bytes.to_string()` returns an `Option<String>` (§3.3).
-- If two equal keys turn up at run time, the last entry counts (§5).
-- The rules for modules (§11), whose condition, a library written in Kilan, is met.
+The rules for modules (Core §11) are still a candidate. Their condition, a library written in Kilan, is met; they are confirmed after C3, which can still change them.
 
 ## 3. Order and state
 

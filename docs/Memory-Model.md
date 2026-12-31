@@ -13,7 +13,7 @@ Kilan has values, one reference type, one marker for functions that change somet
 
 A program states no lifetimes and no owners. Section 2 defines the model, section 3 its implementation. Sections 4 to 6 give the reasons: the alternatives, the errors to prevent, and what remains of them.
 
-Rules are decided unless marked **Candidate** (a proposal not yet confirmed). Section 7 lists the open questions.
+The rules are decided. Section 7 lists the open questions.
 
 ## 1. Starting point
 
@@ -86,7 +86,7 @@ fn print_neighbours(city: Ref<City>) {
 - `==` between two `Ref` values asks whether they are the same object. `snapshot(city)` returns the content as a value, which `==` compares by content.
 - A `Ref` always refers to an existing object. It keeps the object alive.
 - A `Ref` is not constant. It can stand neither in a constant of a module nor in the default value of a field, because everyone would share its object.
-- **Candidate:** a `Ref<City>` does not fit where a `City` is expected; `snapshot` makes the copy visible. `replace(city, value)` exchanges the whole content, for example of a `Ref<Int>`.
+- A `Ref<City>` does not fit where a `City` is expected; `snapshot` makes the copy visible. `replace(city, value)` exchanges the whole content, for example of a `Ref<Int>`.
 
 `City` remains an ordinary record. Sharing is visible at every place where it happens, in fields as well as in signatures.
 
