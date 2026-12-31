@@ -1,4 +1,6 @@
-import skl.iteration { Bidirectional, Writable }
+import skl { Comparable, Option, Ordering }
+import skl.collections { Vector }
+import skl.iteration { Bidirectional, Forward, Writable }
 
 pub fn swap<T>(var a: T, var b: T) {
     const old = a
@@ -22,3 +24,92 @@ pub fn reverse<T, R: Bidirectional<T> & Writable<T>>(var items: R) {
         left = items.after(left)
     }
 }
+
+pub fn fill<T, R: Writable<T>>(var items: R, value: T) {
+    var position = items.begin()
+    while position != items.end() {
+        items[position] = value
+        position = items.after(position)
+    }
+}
+
+// Moves the accepted items to the front and returns the position after them. The others lose their order.
+pub fn partition<T, E, R: Writable<T>>(var items: R, accepts: fn(T) -> Bool raises E) -> R.Position raises E {
+    var border = items.begin()
+    var position = items.begin()
+    while position != items.end() {
+        if accepts(items[position]) {
+            swap_elements(var items, border, position)
+            border = items.after(border)
+        }
+        position = items.after(position)
+    }
+    return border
+}
+
+pub fn is_sorted<T: Comparable, R: Forward<T>>(items: R) -> Bool {
+    var position = items.begin()
+    if position == items.end() { return true }
+    var next = items.after(position)
+    while next != items.end() {
+        if items[next].compare(items[position]) == Less { return false }
+        position = next
+        next = items.after(next)
+    }
+    return true
+}
+
+// All three are stable: equal items keep their order. If 'key' or 'compare' fails, the items remain as they were.
+pub fn sort<T: Comparable, R: Writable<T>>(var items: R) { sort_with(var items, (a, b) => a.compare(b)) }
+
+pub fn sort_by<T, K: Comparable, E, R: Writable<T>>(var items: R, key: fn(T) -> K raises E) raises E {
+    const keyed: Vector<Keyed<K, T>> = items.iterator().map(item => Keyed { key: key(item), value: item }).collect()
+    put_back(var items, merge_sorted(keyed, (a, b) => a.key.compare(b.key)).iterator().map(item => item.value).collect())
+}
+
+pub fn sort_with<T, E, R: Writable<T>>(var items: R, compare: fn(T, T) -> Ordering raises E) raises E {
+    put_back(var items, merge_sorted(items.iterator().collect(), compare))
+}
+
+record Keyed<K, T> { key: K, value: T }
+
+fn put_back<T, R: Writable<T>>(var items: R, sorted: Vector<T>) {
+    var position = items.begin()
+    for item in sorted {
+        items[position] = item
+        position = items.after(position)
+    }
+}
+
+// Merges sorted runs of doubling length.
+fn merge_sorted<T, E>(items: Vector<T>, compare: fn(T, T) -> Ordering raises E) -> Vector<T> raises E {
+    var source = items
+    var length = 1
+    while length < source.size() {
+        var target: Vector<T> = []
+        var first = 0
+        while first < source.size() {
+            const middle = smaller(first + length, source.size())
+            const last = smaller(middle + length, source.size())
+            var left = first
+            var right = middle
+            while left < middle && right < last {
+                if compare(source[right], source[left]) == Less {
+                    target.add(source[right])
+                    right += 1
+                } else {
+                    target.add(source[left])
+                    left += 1
+                }
+            }
+            for index in left..middle { target.add(source[index]) }
+            for index in right..last { target.add(source[index]) }
+            first = last
+        }
+        source = target
+        length *= 2
+    }
+    return source
+}
+
+fn smaller(a: Int, b: Int) -> Int { return a < b ? a : b }

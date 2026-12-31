@@ -1,4 +1,4 @@
-import skl { Option }
+import skl { Comparable, Option, Ordering }
 import skl.collections { FromItems }
 
 // One pass that can fail, such as reading a file. What allows several passes is a 'Forward'.
@@ -20,6 +20,62 @@ pub trait InputIterator<T, E> {
     }
 
     fn collect<C: FromItems<T>>(self) -> C raises E { return C.from_items(self) }
+
+    // 'any' and 'all' stop as soon as the answer is known.
+    fn any<F>(self, accepts: fn(T) -> Bool raises F) -> Bool raises E | F {
+        for item in self { if accepts(item) { return true } }
+        return false
+    }
+
+    fn all<F>(self, accepts: fn(T) -> Bool raises F) -> Bool raises E | F {
+        for item in self { if !accepts(item) { return false } }
+        return true
+    }
+
+    fn count(self) -> Int raises E {
+        var result = 0
+        for _ in self { result += 1 }
+        return result
+    }
+
+    // The item with the smallest key, the first of several.
+    fn min_by<K: Comparable, F>(self, key: fn(T) -> K raises F) -> Option<T> raises E | F { return best(self, key, Less) }
+
+    // The item with the largest key, the first of several.
+    fn max_by<K: Comparable, F>(self, key: fn(T) -> K raises F) -> Option<T> raises E | F { return best(self, key, Greater) }
+
+    fn take(self, count: Int) -> TakeIterator<Self> { return TakeIterator { source: self, left: count } }
+
+    fn skip(self, count: Int) -> SkipIterator<Self> { return SkipIterator { source: self, left: count } }
+
+    // Ends with the shorter of the two.
+    fn zip<U, F, J: InputIterator<U, F>>(self, other: J) -> ZipIterator<Self, J> { return ZipIterator { first: self, second: other } }
+
+    // The items of all iterators that 'f' returns, one after the other.
+    fn flat_map<U, F, G, J: InputIterator<U, G>>(self, f: fn(T) -> J raises F) -> FlatMapIterator<Self, T, J, F> {
+        return FlatMapIterator { source: self, f: f }
+    }
+
+    fn with_index(self) -> IndexIterator<Self> { return IndexIterator { source: self } }
+}
+
+fn best<T, E, F, K: Comparable, I: InputIterator<T, E>>(items: I, key: fn(T) -> K raises F, wanted: Ordering) -> Option<T> raises E | F {
+    var source = items
+    match source.next() {
+        None => { return None }
+        Some(first) => {
+            var result = first
+            var result_key = key(first)
+            for item in source {
+                const item_key = key(item)
+                if item_key.compare(result_key) == wanted {
+                    result = item
+                    result_key = item_key
+                }
+            }
+            return Some(result)
+        }
+    }
 }
 
 pub opaque record MapIterator<I, T, U, E, F> { source: I, f: fn(T) -> U raises F }
@@ -42,6 +98,81 @@ impl<T, E, F, I: InputIterator<T, E>> InputIterator<T, E | F> for FilterIterator
                 Some(value) => { if self.accepts(value) { return Some(value) } }
                 None => { return None }
             }
+        }
+    }
+}
+
+pub opaque record TakeIterator<I> { source: I, left: Int }
+
+impl<T, E, I: InputIterator<T, E>> InputIterator<T, E> for TakeIterator<I> {
+    fn next(var self) -> Option<T> raises E {
+        if self.left <= 0 { return None }
+        self.left -= 1
+        return self.source.next()
+    }
+}
+
+pub opaque record SkipIterator<I> { source: I, left: Int }
+
+impl<T, E, I: InputIterator<T, E>> InputIterator<T, E> for SkipIterator<I> {
+    fn next(var self) -> Option<T> raises E {
+        while self.left > 0 {
+            self.left -= 1
+            self.source.next()
+        }
+        return self.source.next()
+    }
+}
+
+pub record Pair<A, B> { first: A, second: B }
+
+pub opaque record ZipIterator<I, J> { first: I, second: J }
+
+impl<T, U, E, F, I: InputIterator<T, E>, J: InputIterator<U, F>> InputIterator<Pair<T, U>, E | F> for ZipIterator<I, J> {
+    fn next(var self) -> Option<Pair<T, U>> raises E | F {
+        return match self.first.next() {
+            None => None
+            Some(first) => match self.second.next() {
+                None => None
+                Some(second) => Some(Pair { first: first, second: second })
+            }
+        }
+    }
+}
+
+pub opaque record FlatMapIterator<I, T, J, F> { source: I, f: fn(T) -> J raises F, current: Option<J> = None }
+
+impl<T, U, E, F, G, I: InputIterator<T, E>, J: InputIterator<U, G>> InputIterator<U, E | F | G> for FlatMapIterator<I, T, J, F> {
+    fn next(var self) -> Option<U> raises E | F | G {
+        while true {
+            match self.current {
+                Some(current) => {
+                    var items = current
+                    const item = items.next()
+                    self.current = Some(items)
+                    if item.is_some() { return item }
+                }
+                None => { }
+            }
+            match self.source.next() {
+                Some(value) => { self.current = Some(self.f(value)) }
+                None => { return None }
+            }
+        }
+    }
+}
+
+pub record Indexed<T> { index: Int, value: T }
+
+pub opaque record IndexIterator<I> { source: I, index: Int = 0 }
+
+impl<T, E, I: InputIterator<T, E>> InputIterator<Indexed<T>, E> for IndexIterator<I> {
+    fn next(var self) -> Option<Indexed<T>> raises E {
+        const index = self.index
+        self.index += 1
+        return match self.source.next() {
+            Some(value) => Some(Indexed { index: index, value: value })
+            None => None
         }
     }
 }

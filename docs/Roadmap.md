@@ -20,7 +20,7 @@ State: ✓ exists · ◐ exists, but incomplete · ○ missing
 
 | Candidate | State | Proposal |
 |---|---|---|
-| `Vector<T>` | ◐ | Add `insert`, `remove`, `first`, `last`, `clear`, `slice` |
+| `Vector<T>` | ◐ | Has `remove_repeated`. Add `insert`, `remove`, `first`, `last`, `clear`, `slice` |
 | `Map<K: Hashable, V>` | ✓ | With hashing, `contains` and `remove` (package A3) |
 | `Set<T: Hashable>` | ✓ | The same, and `union`, `intersection`, `difference` |
 | `Deque<T>` | ○ | Yes, a ring in a `Buffer`; `RandomAccess` |
@@ -41,33 +41,20 @@ Complete (✓): `TypeInfo`, `RecordInfo`, `EnumInfo`, `UnionInfo`, `Field`, `Fie
 
 ### 1.4 `skl.iteration`
 
-These need only one pass, so they become functions of `InputIterator`:
+Complete (✓). These need only one pass, so they are functions of `InputIterator`: `map`, `filter`, `fold`, `collect`, `any`, `all`, `count`, `min_by`, `max_by`, `take`, `skip`, `zip`, `flat_map`, `with_index`.
 
-| Candidate | State | Proposal |
-|---|---|---|
-| `fold` / `accumulate` | ✓ | Only `fold` |
-| `map`, `filter`, `collect` | ✓ | |
-| `any`, `all` | ○ | Yes; they stop at the first answer |
-| `count` | ○ | Yes, without an argument |
-| `none`, `count_if` | – | Leave out (rule 3) |
-| `min_element`, `max_element` | ○ | As `min_by(key)` and `max_by(key)` ⚙. A plain `min()` cannot be a function of the trait, because that would have to require more of `T` than the trait does ⚙ |
-| `minmax_element` | – | Leave out; it only saves comparisons |
-| `take`, `skip`, `zip`, `flat_map`, `with_index` | ○ | Missing in the list, needed often |
+- `any` and `all` stop at the first answer, `zip` ends with the shorter iterator, `min_by` and `max_by` return the first of several.
+- Left out by rule 3: `none`, `count_if`, `minmax_element`.
+- A plain `min()` cannot be a function of the trait, because it would have to require more of `T` than the trait does ⚙. `min_by(n => n)` does the same.
 
 ### 1.5 `skl.algorithms`
 
-| Candidate | State | Proposal |
-|---|---|---|
-| `find`, `lower_bound`, `swap`, `swap_elements`, `reverse` | ✓ | |
-| `find_if` | ○ | Yes |
-| `upper_bound`, `binary_search` | ○ | Yes. `binary_search` returns the position as an `Option` |
-| `equal_range` | – | Leave out: `lower_bound` and `upper_bound` |
-| `sort`, `sort_by`, `is_sorted` | ○ | Yes. **`sort` is stable**, so there is no second one. `sort_by(var items, c => c.name)` takes a key |
-| `sort_with` | ○ | Takes a comparison, for several keys. Needs `Ordering.then(...)` |
-| `partition` | ○ | Yes, `sort` can use it as well |
-| `fill` | ○ | Yes |
-| `unique` | ○ | Yes, as `remove_repeated` for a `Vector`: in C++, the function leaves rubbish at the end |
-| `rotate`, `stable_partition`, `nth_element` | – | When an example needs them |
+Complete (✓). These need positions: `find`, `find_if`, `lower_bound`, `upper_bound`, `binary_search`, `swap`, `swap_elements`, `reverse`, `fill`, `partition`, `is_sorted`, `sort`, `sort_by`, `sort_with`.
+
+- All sorting is stable, so there is no second function for it. It needs only `Writable`, not `RandomAccess`: a stable sort works on a copy in any case.
+- `unique` is `remove_repeated` of `Vector`: in C++, the function leaves rubbish at the end.
+- `ordering.then(next)` joins several keys.
+- When an example needs them: `rotate`, `stable_partition`, `nth_element`, `equal_range`.
 
 ### 1.6 `skl.time`
 
@@ -114,7 +101,7 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **A1 Texts.** Functions of §1.8, `Option` included. Decide: do they work on `Char` and accept only text, or also conditions; how upper and lower case treat `ß`.
 *Done when* the JSON writer and the CSV reader need no loops over characters for simple tasks.
 
-**A2 Iterators and algorithms.** §1.4 and §1.5, `sort` included.
+**A2 Iterators and algorithms.** §1.4 and §1.5.
 *Done when* `sort` of 10,000 elements is stable and tested against a simple reference, and every function in `skl.algorithms` states the weakest trait that it needs.
 
 **A3 Hashing.** `Hashable` in the compiler; `Map` and `Set` with hashing, order of insertion and `remove`.
@@ -196,6 +183,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 
 | Package | State |
 |---|---|
+| A2 | Done; Core §8.1 and §8.3 |
 | A3 | Done; Core §5 and §4.1 |
 | A5 | Analysis exists, decisions open |
 | All others | Not started |

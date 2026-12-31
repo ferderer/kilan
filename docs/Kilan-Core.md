@@ -472,9 +472,8 @@ pub trait InputIterator<T, E> {
 
     fn collect<C: FromItems<T>>(self) -> C raises E { return C.from_items(self) }
 
-    // also filter and fold
+    // also filter, fold, any, all, count, min_by, max_by, take, skip, zip, flat_map and with_index
 }
-
 ```
 
 A collection offers one with `iterator()`, which it receives from `Forward` (§8.2).
@@ -501,7 +500,7 @@ while true {
 - **Whoever passes on an `InputIterator` cannot use it afterwards.** It may read from a file, where a second pass is impossible. Assigning it, storing it, passing it as an argument, calling `map` or `collect` on it and using it in `for` count as passing on; calling `next` does not. An algorithm takes it as an ordinary parameter and advances its own copy.
 - Errors of `next` propagate like those of any call.
 - `0..10` creates a library value that yields 0 to 9.
-- `map` and `filter` are lazy: they return an iterator that does the work in `next`. `collect()` builds the expected collection through `FromItems`.
+- Functions such as `map`, `filter` or `take` are lazy: they return an iterator that does the work in `next`. `collect()` builds the expected collection through `FromItems`.
 
 ```kl
 const names: Set<String> = customers.iterator()
@@ -566,11 +565,11 @@ pub trait Writable<T>: Forward<T> {
 
 | Capability | Guarantee | Examples | Enables |
 |---|---|---|---|
-| `InputIterator` | One pass; may fail | CSV reader, database cursor | `map`, `filter`, `reduce` |
-| `Forward` | Several passes, positions can be kept | Singly linked list, `Map`, `Set` | `for`, `find`, `adjacent_find` |
+| `InputIterator` | One pass; may fail | CSV reader, database cursor | `map`, `filter`, `fold` |
+| `Forward` | Several passes, positions can be kept | Singly linked list, `Map`, `Set` | `for`, `find`, `is_sorted` |
 | `Bidirectional` | Also backwards | Doubly linked list, `Chars` | `reverse` |
-| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Buffer`, `Range` | `sort`, fast binary search |
-| `Writable` | Elements can be replaced; combines with any row from `Forward` on | `Vector`, lists | In-place algorithms |
+| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Buffer`, `Range` | Fast binary search |
+| `Writable` | Elements can be replaced; combines with any row from `Forward` on | `Vector`, lists | `sort`, `fill`, `partition` |
 
 Contract:
 
@@ -646,12 +645,14 @@ pub fn lower_bound<T: Comparable, R: RandomAccess<T>>(items: R, target: T) -> R.
     return first
 }
 
-pub fn sort<T: Comparable, R: RandomAccess<T> & Writable<T>>(var items: R) {
-    sort_range(var items, items.begin(), items.end())
-}
+pub fn sort<T: Comparable, R: Writable<T>>(var items: R) { sort_with(var items, (a, b) => a.compare(b)) }
 ```
 
 They are independent of the collections: any module can add an algorithm for all of them, or a collection for all algorithms.
+
+**What needs one pass is a function of `InputIterator`, what needs positions an algorithm.** Nothing exists in both.
+
+**Sorting.** `sort(var items)` uses `Comparable`, `sort_by(var items, c => c.name)` a key, `sort_with(var items, (a, b) => ...)` a comparison. All three are stable: equal items keep their order. They sort a copy and write the result back, so `Forward` and `Writable` are enough. If the key or the comparison raises an error, the items remain as they were.
 
 ### 8.4 Memory
 
@@ -700,7 +701,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A trait can build on others: `trait Bidirectional<T>: Forward<T>`. A type that implements it must also implement those.
 - A trait can declare an associated type, which each `impl` defines: `type Position = Int`. For a type parameter `R` it is written `R.Position`.
 - A type argument is used where the caller or context chooses a type, an associated type where the implementing type determines it. `T` in `Forward<T>` stays an argument so that signatures can name the element type directly.
-- Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`.
+- Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`. The other arguments and the bounds determine the parameters of a lambda: in `find_if(customers, c => c.is_active)`, `c` is a `Customer`, because a `Vector<Customer>` is a `Forward<Customer>`.
 - Type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. Only `Option` and `Result` fit if their content does: an `Option<Circle>` fits an `Option<Shape>`, and a `Result<Int, IoError>` a `Result<Int, IoError | ParseError>`. Other types are converted by the program, for example with `match`.
 - A trait stands only after the colon of a type parameter, in an `impl`, and in `using` and `provide`, where the compiler knows the one type that is meant. It cannot be the type of a field, a variable or a type argument: a record that contains a service has a type parameter for it, `record PolicyService<R> { repo: R }`. Several types that are chosen at run time are a union.
 - A function in a trait can have a body, which can use only what the trait and those it builds on promise. Without `default` it is fixed: no `impl` can replace it. With `default` it applies to every type whose `impl` does not define the function itself. Functions without a body must be implemented.
@@ -1372,6 +1373,8 @@ Rules the grammar does not express:
 | C-84 | Opaque record with its own `==`, but without `Hashable`, as a key | Compile error naming `Hashable` |
 | C-85 | Remove a key and add it again | It stands at the end |
 | C-86 | Record with a function inside of an `Option`, compared with `==` | Compile error |
+| C-87 | `sort_by` with a key that raises an error for one item | The items are unchanged |
+| C-88 | `find_if(customers, c => c.age > 30)` without a type for `c` | Accepted; the bound of the first parameter determines it |
 
 ## 15. Open points
 

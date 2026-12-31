@@ -1,0 +1,139 @@
+import skl { Comparable, Option, Ordering, print }
+import skl.algorithms { binary_search, fill, find_if, is_sorted, lower_bound, partition, sort, sort_by, sort_with, upper_bound }
+import skl.collections { Set, Vector }
+import skl.iteration { Forward, Indexed, Writable }
+
+enum Failure { Odd }
+record Person { name: String, age: Int, tags: Vector<String> = [] }
+
+// Offers the least that 'sort' needs
+pub opaque record Chain<T> { items: Vector<T> }
+pub opaque record Link { index: Int }
+
+impl<T> Forward<T> for Chain<T> {
+    type Position = Link
+    fn begin(self) -> Position { return Link(0) }
+    fn end(self) -> Position { return Link(self.items.size()) }
+    fn after(self, position: Position) -> Position { return Link(position.index + 1) }
+    fn at(self, position: Position) -> T { return self.items[position.index] }
+}
+impl<T> Writable<T> for Chain<T> {
+    fn place(var self, position: Position) -> var T { return self.items[position.index] }
+}
+
+fn main() {
+    const people: Vector<Person> = [{ name: "Eve", age: 30, tags: ["x", "y"] }, { name: "Bob", age: 25 }, { name: "Ada", age: 30, tags: ["z"] }]
+    one_pass(people)
+    order(people)
+    positions()
+    print("{sorts_like_insertion()} {is_stable(random_numbers(10_000, 100))}")
+}
+
+fn one_pass(people: Vector<Person>) {
+    const none: Vector<Int> = []
+    print("{people.iterator().any(p => p.age > 29)} {people.iterator().all(p => p.age > 29)} {none.iterator().any(n => n > 0)} {none.iterator().all(n => n > 0)}")
+    // The second item is never examined, so its error does not occur
+    print("{[2, 3].iterator().any(n => check(n) == 2) catch _ => false} {[3, 2].iterator().any(n => check(n) == 2) catch _ => false}")
+    print("{people.iterator().filter(p => p.age == 30).count()} {none.iterator().count()}")
+    print("{name(people.iterator().min_by(p => p.age))} {name(people.iterator().max_by(p => p.age))} {none.iterator().min_by(n => n)}")
+    const tags: Vector<String> = people.iterator().flat_map(p => p.tags.iterator()).collect()
+    const some: Vector<Int> = (0..10).iterator().skip(5).take(3).collect()
+    const rest: Vector<Int> = (0..3).iterator().skip(5).collect()
+    const nothing: Vector<Int> = (0..3).iterator().take(-1).collect()
+    print("{tags} {some} {rest} {nothing}")
+    for pair in people.iterator().zip((1..3).iterator()) { print("{pair.first.name} {pair.second}") }
+    for entry in tags.iterator().with_index() { print("{entry.index} {entry.value}") }
+}
+
+fn order(people: Vector<Person>) {
+    var sorted = people
+    sort_by(var sorted, p => p.age)
+    print("{names(sorted)}")
+    sort_with(var sorted, (a, b) => b.age.compare(a.age).then(a.name.compare(b.name)))
+    print("{names(sorted)} {names(people)}")
+
+    // An error leaves the items as they were
+    const numbers = [4, 2, 3, 1]
+    print("{try_sort(numbers)} {try_sort([4, 2])}")
+    var chain = Chain(numbers)
+    sort(var chain)
+    print("{chain.items}")
+}
+
+fn positions() {
+    var numbers = [5, 3, 8, 3, 1]
+    const border = partition(var numbers, n => n > 3)
+    const front: Set<Int> = numbers.iterator().take(border).collect()
+    print("{border} {front == [5, 8]} {is_sorted(numbers)}")
+    sort(var numbers)
+    print("{numbers} {is_sorted(numbers)} {lower_bound(numbers, 3)} {upper_bound(numbers, 3)} {upper_bound(numbers, 9)}")
+    print("{binary_search(numbers, 5)} {binary_search(numbers, 4)} {binary_search(numbers, 9)} {find_if(numbers, n => n > 3)} {find_if(numbers, n => n > 8)}")
+    numbers.remove_repeated()
+    print("{numbers}")
+    fill(var numbers, 0)
+    print("{numbers}")
+}
+
+fn check(n: Int) -> Int raises Failure {
+    if n % 2 == 1 { raise Odd }
+    return n
+}
+
+fn try_sort(numbers: Vector<Int>) -> String {
+    var copy = numbers
+    sort_by(var copy, n => check(n)) catch _ => { return "failed, unchanged: {copy == numbers}" }
+    return "{copy}"
+}
+
+fn names(people: Vector<Person>) -> Vector<String> { return people.iterator().map(p => p.name).collect() }
+
+fn name(person: Option<Person>) -> String {
+    return match person {
+        Some(p) => p.name
+        None => "nobody"
+    }
+}
+
+fn random_numbers(count: Int, limit: Int) -> Vector<Int> {
+    var random = count
+    var result: Vector<Int> = []
+    for _ in 0..count {
+        random = (random * 1_103_515_245 + 12_345) % 2_147_483_648
+        result.add(random / 65_536 % limit)
+    }
+    return result
+}
+
+// The simplest sort that can be right
+fn insertion_sort(numbers: Vector<Int>) -> Vector<Int> {
+    var result: Vector<Int> = []
+    for number in numbers {
+        const smaller: Vector<Int> = result.iterator().filter(n => n <= number).collect()
+        const larger: Vector<Int> = result.iterator().filter(n => n > number).collect()
+        result = smaller
+        result.add(number)
+        for n in larger { result.add(n) }
+    }
+    return result
+}
+
+fn sorts_like_insertion() -> Bool {
+    for count in 0..40 {
+        const numbers = random_numbers(count, 20)
+        var sorted = numbers
+        sort(var sorted)
+        if sorted != insertion_sort(numbers) { return false }
+    }
+    return true
+}
+
+// Many equal numbers; each must appear once, and equal ones in their old order
+fn is_stable(numbers: Vector<Int>) -> Bool {
+    var entries: Vector<Indexed<Int>> = numbers.iterator().with_index().collect()
+    sort_by(var entries, e => e.value)
+    const seen: Set<Int> = entries.iterator().map(e => e.index).collect()
+    const is_ordered = entries.iterator().zip(entries.iterator().skip(1)).all(pair => comes_before(pair.first, pair.second))
+    return is_ordered && seen.size() == numbers.size() && entries.iterator().all(e => numbers[e.index] == e.value)
+}
+
+fn comes_before(a: Indexed<Int>, b: Indexed<Int>) -> Bool { return a.value < b.value || a.value == b.value && a.index < b.index }

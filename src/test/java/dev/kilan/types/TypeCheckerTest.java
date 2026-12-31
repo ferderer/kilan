@@ -18,7 +18,7 @@ class TypeCheckerTest {
 
     private static final String IMPORTS = """
         import skl { Comparable, Equatable, Option, Ordering, Ref, Result, capture, print, snapshot }
-        import skl.algorithms { find, reverse, swap }
+        import skl.algorithms { find, find_if, reverse, sort, sort_by, swap }
         import skl.collections { HashCode, Hashable, Map, Set, Vector, hash_of }
         """;
 
@@ -223,6 +223,11 @@ class TypeCheckerTest {
         "fn f(a: Map<Int, fn()>) { a.contains(1) }~ ``",
         "fn f(a: Map<Int, fn()>) -> Bool { return a == a }~ 1:42: values of type 'Map<Int, fn()>' cannot be compared (they contain a function or a trait)",
         "record Tree { name: String, parts: Map<String, Tree> } | fn f(a: Tree) -> Bool { return hash_of(a) == hash_of(a) }~ ``",
+        "fn f(a: Vector<Customer>) { find_if(a, c => c.id == 1) }~ ``",
+        "fn f(a: Vector<Customer>) { find_if(a, c => c.age == 1) }~ 1:45: 'Customer' has no field 'age' (its fields are 'id', 'name' and 'is_active')",
+        "fn f(a: Customer) { find_if(a, c => c.id == 1) }~ 1:21: 'Customer' does not implement 'Forward' ('find_if' requires it)",
+        "fn f(var a: Vector<Customer>) { sort_by(var a, c => c.is_active) }~ 1:33: 'Bool' does not implement 'Comparable' ('sort_by' requires it)",
+        "fn f(var a: Vector<Customer>) { sort(var a) }~ 1:33: 'Customer' does not implement 'Comparable' ('sort' requires it)",
         "fn f<T>(a: T) -> T { return 1 }~ 1:29: expected 'T', found 'Int'",
         "record A { a: A }~ 1:1: 'A' contains itself, so no value of it can be created (use 'Option<A>' or a collection)",
         "record A { a: Option<A> }~ ``",
