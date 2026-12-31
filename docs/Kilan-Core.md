@@ -809,7 +809,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - A trait can build on others: `trait Bidirectional<T>: Forward<T>`. A type that implements it must also implement those.
 - A trait can declare an associated type, which each `impl` defines: `type Position = Int`. For a type parameter `R` it is written `R.Position`.
 - A type argument is used where the caller or context chooses a type, an associated type where the implementing type determines it. `T` in `Forward<T>` stays an argument so that signatures can name the element type directly.
-- Type arguments are inferred where possible and can be written explicitly: `read<Customer>(input)`. The other arguments and the bounds determine the parameters of a lambda: in `find_if(customers, c => c.is_active)`, `c` is a `Customer`, because a `Vector<Customer>` is a `Forward<Customer>`.
+- Type arguments of a function are inferred where possible. The first ones can be stated and the others are still inferred: `read_csv<Customer>(input, b';', name => name)` states one of four. A function therefore begins with those that its callers have to state. The other arguments and the bounds determine the parameters of a lambda: in `find_if(customers, c => c.is_active)`, `c` is a `Customer`, because a `Vector<Customer>` is a `Forward<Customer>`.
 - Type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. Only `Option` and `Result` fit if their content does: an `Option<Circle>` fits an `Option<Shape>`, and a `Result<Int, IoError>` a `Result<Int, IoError | ParseError>`. Other types are converted by the program, for example with `match`.
 - A trait stands only after the colon of a type parameter, in an `impl`, and in `using` and `provide`, where the compiler knows the one type that is meant. It cannot be the type of a field, a variable or a type argument: a record that contains a service has a type parameter for it, `record PolicyService<R> { repo: R }`. Several types that are chosen at run time are a union.
 - A function in a trait can have a body, which can use only what the trait and those it builds on promise. Without `default` it is fixed: no `impl` can replace it. With `default` it applies to every type whose `impl` does not define the function itself. Functions without a body must be implemented.
@@ -1454,6 +1454,30 @@ fn copy(from: Path, to: Path) using (files: Files) raises IoError {
 - `Console` offers `input()` and `output()` with the same types. `system.arguments()` returns what stands behind the name of the program: `kilan run program.kl a b`.
 - Both services build on `ThreadSafe`, so that tasks can use them: `parallel_map(paths, 8, path => files.read_text(path))`. Before each of their functions, a cancelled task ends.
 
+### 12.10 CSV
+
+`skl.csv` reads the rows of a CSV file into records. `CSV-Models.md` has the reasons.
+
+```kl
+record Customer { id: Int, name: String, city: Option<String>, limit: Decimal = 100.0 }
+
+fn print_customers(path: Path) using (files: Files) raises IoError | TextError | CsvError {
+    with (input = files.read(path)) {
+        for customer in read_csv<Customer>(input, b';', name => name == "id" ? "Kunden-Nr." : name) {
+            print("{customer.id}: {customer.name}")
+        }
+    }
+}
+```
+
+- The separator is always stated. The function translates the name of a field into that of its column.
+- **The header is checked before the first row.** A missing column is `MissingColumn`, unless the field has a default value. Two columns with the same name are `RepeatedColumn` if the record reads them. Other columns are ignored.
+- A row has as many fields as the header, otherwise it is `WrongCount`. An empty line is skipped, unless there is only one column.
+- A field in quotes can contain the separator, ends of lines and `""` for a quote. A quote at any other place, or a missing one, is `WrongQuote`. Spaces belong to the field.
+- `FromCsv` states how a type is read. The SKL implements it for `String`, `Int`, `Decimal`, `Float`, `Option` and the types of `skl.time`. What it does not accept is `WrongValue`. An empty field is `None` for an `Option`.
+- A `CsvError` names line and column, but not the value. After `WrongCount` and `WrongValue`, `next` goes on with the next row; after any other error there are no more rows.
+- `csv_rows(pieces, separator)` returns the rows as texts, for files whose columns the program does not know.
+
 ## 13. Grammar
 
 Notation: `[x]` optional, `{x}` repeated, `|` alternative. `list(x)` stands for `[ x { "," x } [ "," ] ]`. `NL` is a newline that is significant according to §2. `lname` and `uname` are names starting with a lowercase or uppercase letter.
@@ -1668,6 +1692,11 @@ Rules the grammar does not express:
 | C-122 | `uploads.child("../a")` or `uploads.child("/etc/passwd")` | `None` |
 | C-123 | A `test` calls a function with `using (files: Files)` | Compile error showing the way; accepted with `memory_files()` |
 | C-124 | `{` of a function or statement on the next line | Accepted; the same program |
+| C-125 | Call with the first of several type arguments | Accepted if the others can be inferred, otherwise a compile error naming the one that is missing |
+| C-126 | Call with more type arguments than the function has type parameters | Compile error |
+| C-127 | `read_csv` with a separator that the file does not use | `MissingColumn` in line 1 |
+| C-128 | An empty field for an `Option<Int>`, and for an `Int` | `None`; `WrongValue` naming line and column |
+| C-129 | A row whose closing quote is missing | `WrongQuote`, no further rows |
 
 ## 15. Open points
 

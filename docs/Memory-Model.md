@@ -392,7 +392,7 @@ Applied on 2026-12-24:
 
 To be tested with the SKL and the prototype:
 
-1. **Is the cautious assumption in 2.5 too strict in practice?** An example with a database cursor should show it.
+1. **Is the cautious assumption in 2.5 too strict in practice?** For files it is not: the iterator of `skl.csv` stays inside of the block, the records that it has read may leave it (`CSV-Models.md` §4.2). An example with a database cursor should show the rest.
 2. **Are defects from overlapping access (2.3) rare enough?** Observers and callbacks are the critical cases.
 
 To be decided with the native backend:

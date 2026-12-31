@@ -1,7 +1,7 @@
 import skl { Option, Some, min }
 import skl.collections { Vector }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer, buffer }
+import skl.memory { Buffer, buffer, joined }
 
 pub enum TextError { NotUtf8 }
 
@@ -44,14 +44,6 @@ fn decoded(bytes: Buffer<Byte>) -> String raises TextError {
 fn without_mark(text: String) -> String {
     const chars = text.chars()
     return text.starts_with("\u{FEFF}") ? chars.slice(chars.after(chars.begin()), chars.end()) : text
-}
-
-fn joined(parts: Vector<Buffer<Byte>>) -> Buffer<Byte> {
-    const filled: Vector<Buffer<Byte>> = parts.iterator().filter(part => !part.is_empty()).collect()
-    if filled.size() == 1 { return filled[0] }
-    var result = buffer<Byte>(filled.iterator().fold(0, (sum, part) => sum + part.length()))
-    for part in filled { for byte in part { result.push(byte) } }
-    return result
 }
 
 // Without the beginning of a character at the end. Its first byte tells how many belong to it.
