@@ -1,0 +1,83 @@
+import skl { Comparable, Equatable, Option, Ordering, ToText }
+import skl.algorithms { sort_with }
+import skl.iteration { InputIterator }
+
+// Returns the smallest item first, and equal ones in the order in which they were added. 'Reversed' turns this around.
+//
+// A heap: each item comes before the two at twice its index plus one and two.
+pub opaque record PriorityQueue<T> { heap: Vector<Waiting<T>>, added: Int }
+
+record Waiting<T> { value: T, number: Int }
+
+pub fn size<T>(self: PriorityQueue<T>) -> Int { return self.heap.size() }
+
+pub fn is_empty<T>(self: PriorityQueue<T>) -> Bool { return self.heap.is_empty() }
+
+pub fn first<T>(self: PriorityQueue<T>) -> Option<T> {
+    if self.is_empty() { return None }
+    return Some(self.heap[0].value)
+}
+
+pub fn add<T: Comparable>(var self: PriorityQueue<T>, value: T) {
+    const item = Waiting { value: value, number: self.added }
+    self.added += 1
+    var index = self.heap.size()
+    self.heap.add(item)
+    while index > 0 && order(item, self.heap[(index - 1) / 2]) == Less {
+        self.heap[index] = self.heap[(index - 1) / 2]
+        index = (index - 1) / 2
+    }
+    self.heap[index] = item
+}
+
+pub fn remove_first<T: Comparable>(var self: PriorityQueue<T>) -> Option<T> {
+    const first = self.first()
+    match self.heap.remove_last() {
+        Some(last) => { if !self.heap.is_empty() { self.sink(last) } }
+        None => { }
+    }
+    return first
+}
+
+// Puts the item at the top and lets smaller ones rise.
+fn sink<T: Comparable>(var self: PriorityQueue<T>, item: Waiting<T>) {
+    var index = 0
+    while index * 2 + 1 < self.heap.size() {
+        var next = index * 2 + 1
+        if next + 1 < self.heap.size() && order(self.heap[next + 1], self.heap[next]) == Less { next += 1 }
+        if order(item, self.heap[next]) == Less { break }
+        self.heap[index] = self.heap[next]
+        index = next
+    }
+    self.heap[index] = item
+}
+
+fn order<T: Comparable>(a: Waiting<T>, b: Waiting<T>) -> Ordering { return a.value.compare(b.value).then(a.number.compare(b.number)) }
+
+// All items in the order in which they would be removed.
+fn in_order<T: Comparable>(self: PriorityQueue<T>) -> Vector<T> {
+    var items = self.heap
+    sort_with(var items, (a, b) => order(a, b))
+    return items.iterator().map(item => item.value).collect()
+}
+
+impl<T: Comparable> FromItems<T> for PriorityQueue<T> {
+    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E {
+        var result: PriorityQueue<T> = PriorityQueue { heap: [], added: 0 }
+        for item in items { result.add(item) }
+        return result
+    }
+}
+
+// Two queues are equal if they return the same items in the same order.
+impl<T: Comparable & Equatable> Equatable for PriorityQueue<T> {
+    fn equals(self, other: Self) -> Bool { return self.in_order() == other.in_order() }
+}
+
+impl<T: Comparable & Hashable> Hashable for PriorityQueue<T> {
+    fn hash(self) -> HashCode { return hash_of(self.in_order()) }
+}
+
+impl<T: Comparable> ToText for PriorityQueue<T> {
+    fn to_text(self) -> String { return "{self.in_order()}" }
+}

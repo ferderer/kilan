@@ -22,8 +22,6 @@ fn empty_map<K, V>() -> Map<K, V> { return Map { slots: [], table: [], size: 0, 
 
 pub fn size<K, V>(self: Map<K, V>) -> Int { return self.size }
 
-pub fn is_empty<K, V>(self: Map<K, V>) -> Bool { return self.size == 0 }
-
 pub fn contains<K: Hashable, V>(self: Map<K, V>, key: K) -> Bool { return self.find(key, key.hash().number) != free }
 
 pub fn get<K: Hashable, V>(self: Map<K, V>, key: K) -> Option<V> {
@@ -163,8 +161,6 @@ impl<K, V> ToText for Map<K, V> {
 pub opaque record Set<T> { items: Map<T, None> }
 
 pub fn size<T>(self: Set<T>) -> Int { return self.items.size }
-
-pub fn is_empty<T>(self: Set<T>) -> Bool { return self.items.size == 0 }
 
 pub fn contains<T: Hashable>(self: Set<T>, value: T) -> Bool { return self.items.contains(value) }
 

@@ -12,6 +12,13 @@ pub enum Ordering { Less, Equal, Greater }
 // For several keys: a.name.compare(b.name).then(a.age.compare(b.age))
 pub fn then(self: Ordering, next: Ordering) -> Ordering { return self == Equal ? next : self }
 
+// For the opposite order, such as in sort_by(var people, p => Reversed(p.age))
+pub record Reversed<T> { value: T }
+
+impl<T: Comparable> Comparable for Reversed<T> {
+    fn compare(self, other: Self) -> Ordering { return other.value.compare(self.value) }
+}
+
 impl Comparable for Int {
     fn compare(self, other: Self) -> Ordering {
         if self == other { return Equal }
