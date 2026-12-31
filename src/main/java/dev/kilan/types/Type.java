@@ -84,11 +84,12 @@ public sealed interface Type {
         }
     }
 
-    record Function(List<Type> parameters, List<Type> using, Type result, Type raises) implements Type {
+    /** @param task whether it has captured only what several tasks can use at once */
+    record Function(boolean task, List<Type> parameters, List<Type> using, Type result, Type raises) implements Type {
 
         @Override
         public String toString() {
-            return "fn" + parameters.stream().map(Object::toString).collect(Collectors.joining(", ", "(", ")"))
+            return (task ? "task fn" : "fn") + parameters.stream().map(Object::toString).collect(Collectors.joining(", ", "(", ")"))
                 + (result == Special.NOTHING ? "" : " -> " + result)
                 + (using.isEmpty() ? "" : using.stream().map(Object::toString).collect(Collectors.joining(", ", " using (", ")"))) + (raises.equals(NONE) ? "" : " raises " + raises);
         }

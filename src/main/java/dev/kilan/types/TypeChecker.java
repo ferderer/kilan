@@ -40,6 +40,11 @@ import java.util.stream.Collectors;
 public final class TypeChecker {
 
     /** @param lambda number of lambdas around the declaration */
+    /** Whatever was declared below this depth of lambdas and levels of services enters the task from outside. */
+    private record Task(int lambda, int level) {}
+
+    private record Entering(Position at, String name, Type type) {}
+
     private record Local(Type type, boolean mutable, int lambda) {}
 
     /** A type and the place where it comes from. */
@@ -84,6 +89,10 @@ public final class TypeChecker {
     /** Whether the body of a test is being checked. */
     private boolean inTest = false;
     private int lambda = 0;
+    /** The innermost callback for a task around the current place, or null. */
+    private Task task;
+    /** What enters a task. Its types are known only at the end of the function. */
+    private final List<Entering> entering = new ArrayList<>();
     private boolean leavesLoop = false;
 
     private TypeChecker(Types types, Facts facts, Services services, Names names, Map<Names, TypeChecker> checkers, List<Diagnostic> diagnostics) {
@@ -269,6 +278,9 @@ public final class TypeChecker {
         if (trait.isFromLibrary("skl", "Resource") && !(impl.target() instanceof Named n && n.isRecord())) {
             error(declaration.at(), "only a record can be a resource", "");
         }
+        if (trait.isFromLibrary("skl", "ThreadSafe") && !(impl.target() instanceof Named n && types.isResource(n.definition()))) {
+            error(declaration.at(), "'ThreadSafe' can be promised only for a resource", "the compiler finds it out for all other types");
+        }
         String target = types.complete(impl.target()).toString();
         for (Impl other : types.impls()) {
             int mark = types.mark();
@@ -280,7 +292,8 @@ public final class TypeChecker {
         }
         for (Named base : types.closure(impl.trait())) {
             if (base.definition() != trait && !types.fits(impl.target(), base)) {
-                error(declaration.at(), "'" + target + "' does not implement '" + base + "'", "'" + trait.name() + "' builds on it");
+                error(declaration.at(), "'" + target + "' does not implement '" + base + "'", "'" + trait.name() + "' builds on it"
+                    + (base.definition().isFromLibrary("skl", "ThreadSafe") ? "; " + types.whyNotThreadSafe(impl.target()) : ""));
             }
         }
         Map<String, Function> wanted = new LinkedHashMap<>(types.functions(trait));
@@ -325,7 +338,7 @@ public final class TypeChecker {
     /** Trait arguments may differ, as in {@code FromItems<Int>} and {@code FromItems<String>}. */
     private Type fresh(Impl impl) {
         Map<Type.Parameter, Type> substitution = types.variables(impl.parameters(), impl.syntax().at());
-        return new Type.Function(List.of(types.substitute(impl.target(), substitution), types.substitute(impl.trait(), substitution)), List.of(),
+        return new Type.Function(false, List.of(types.substitute(impl.target(), substitution), types.substitute(impl.trait(), substitution)), List.of(),
             Special.NOTHING, Type.NONE);
     }
 
@@ -528,6 +541,9 @@ public final class TypeChecker {
                 answer.plan().providers().distinct().forEach(p -> escape(at, "'" + p.name() + "'", p.raises()));
             }
             result.add(answer.plan());
+            if (task != null && answer.plan() != null) {
+                enter(at, answer.plan());
+            }
         }
         return result;
     }
@@ -572,6 +588,36 @@ public final class TypeChecker {
         }
         open.clear();
         errors.clear();
+        Set<String> reported = new HashSet<>();
+        for (Entering e : entering) {
+            if (!types.isThreadSafe(e.type()) && reported.add(e.name())) {
+                error(e.at(), "'" + e.name() + "' enters a 'task fn', but '" + types.complete(e.type()) + "' is not 'ThreadSafe'", types.whyNotThreadSafe(e.type()));
+            }
+        }
+        entering.clear();
+    }
+
+    /** Remembers which services a task receives from outside, directly or for what is built inside of it. */
+    private void enter(Position at, Service service) {
+        switch (service) {
+            case Service.Given s -> enter(at, s.level(), s.index());
+            case Service.Spread s -> enter(at, s.level(), s.index());
+            case Service.Built s -> {
+                if (s.level() < task.level()) {
+                    entering.add(new Entering(at, s.provider().name(), s.provider().result()));
+                } else {
+                    s.inputs().forEach(i -> enter(at, i));
+                }
+            }
+            case Service.Collected s -> s.elements().forEach(e -> enter(at, e));
+        }
+    }
+
+    private void enter(Position at, int level, int index) {
+        if (level < task.level()) {
+            Entry entry = levels.get(level).entries.get(index);
+            entering.add(new Entering(at, entry.name() == null ? entry.type().toString() : entry.name(), entry.type()));
+        }
     }
 
     private Type constant(ValueDeclaration declaration) {
@@ -809,6 +855,13 @@ public final class TypeChecker {
             error(at, "this call returns nothing", "expected '" + to + "'");
             return;
         }
+        if (from instanceof Type.Function f && !f.task()) {
+            Type.Function forTask = new Type.Function(true, f.parameters(), f.using(), f.result(), f.raises());
+            if (types.fits(forTask, expected)) {
+                error(at, "expected a 'task fn', found '" + from + "'", "state the type '" + forTask + "' where the function comes from");
+                return;
+            }
+        }
         String hint = "";
         if (from instanceof Named n && n.isEnum() && types.underlying(n.definition()) != null && types.fits(types.underlying(n.definition()), to)) {
             hint = "'.value' is the value below the enum";
@@ -937,6 +990,9 @@ public final class TypeChecker {
     private Type name(Name name, Type expected) {
         Local local = find(name.name());
         if (local != null) {
+            if (task != null && local.lambda() < task.lambda()) {
+                entering.add(new Entering(name.at(), name.name(), local.type()));
+            }
             return local.type();
         }
         Symbol symbol = names.find(name.name());
@@ -956,12 +1012,16 @@ public final class TypeChecker {
             facts.targets.put(name, new Facts.Target(function, substitution));
             // What it needs comes from here, except for what its caller supplies
             List<Type> supplied = expected instanceof Type.Function f ? f.using() : List.of();
+            boolean forTask = expected instanceof Type.Function f && f.task();
             if (!function.using().isEmpty()) {
+                Task outer = task;
+                task = forTask ? new Task(lambda, levels.size()) : outer;
                 levels.add(callerOf(supplied));
                 facts.services.put(name, supply(name.at(), "'" + name.name() + "'", Services.needs(function), Set.of()));
                 levels.removeLast();
+                task = outer;
             }
-            return types.substitute(new Type.Function(function.parameters().stream().map(Argument::type).toList(),
+            return types.substitute(new Type.Function(forTask, function.parameters().stream().map(Argument::type).toList(),
                 supplied, function.result(), function.raises()), substitution);
         }
         return Special.UNKNOWN;
@@ -1572,6 +1632,8 @@ public final class TypeChecker {
         List<Escape> outerEscapes = escapes;
         escapes = new ArrayList<>();
         this.lambda++;
+        Task outerTask = task;
+        task = function.task() ? new Task(this.lambda, levels.size()) : outerTask;
         if (!function.using().isEmpty()) {
             levels.add(callerOf(function.using()));
         }
@@ -1607,6 +1669,7 @@ public final class TypeChecker {
         }
         blocks.pop();
         this.lambda--;
+        task = outerTask;
         if (!function.using().isEmpty()) {
             levels.removeLast();
         }

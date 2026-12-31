@@ -132,10 +132,10 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 ### Group C: concurrency and the outside
 
-**C1 Tasks in the compiler and the interpreter** (needs A5). Core §12.8 without the functions of the library: `task fn` in the parser, `ThreadSafe`, `guard`, cancellation, `cleanup` after a defect, tasks one after another in a `test`.
-*Done when* the acceptance cases C-89 to C-92 and C-95 hold, and the signatures in Core §12.8 are examples that the parser checks.
+**C1 What may enter a task** (needs A5). `task fn`, `ThreadSafe` and `guard` in the compiler and the interpreter.
+*Done when* the acceptance cases C-89 to C-92, C-95 and C-99 hold.
 
-**C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`; `within` once B3 has a `Clock`. `Channel` with the first program that needs it.
+**C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`, cancellation, and tasks one after another in a `test`. Services that a task needs are built before it starts; the interpreter still builds them where they are first used. `within` once B3 has a `Clock`, `Channel` with the first program that needs it.
 *Done when* C-93, C-94 and C-96 hold, also under load with real parallelism.
 
 **C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform.
@@ -190,6 +190,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | A3 | Done; Core §5 and §4.1 |
 | A5 | Done; Core §12.8, reasons in `Concurrency.md` |
 | B1 | Done; Core §8.2 and §8.5 |
+| C1 | Done; Core §12.8 |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

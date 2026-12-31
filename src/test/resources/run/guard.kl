@@ -1,0 +1,53 @@
+import skl { Defect, Err, Ok, Ref, Resource, Result, guard, print }
+import skl.collections { Vector }
+
+enum Failure { Broken }
+
+record File { path: String }
+impl Resource for File { fn cleanup(self) { print("close {self.path}") } }
+fn open_file(path: String) -> File { return File(path) }
+
+fn second(items: Vector<Int>) -> Int raises Failure {
+    with (outer = open_file("outer"), inner = open_file("inner")) {
+        if items.is_empty() { raise Broken }
+        return items[1]
+    }
+}
+
+// The resource belongs to 'guard' itself
+fn half_used() -> Int {
+    const file = open_file("own")
+    return 1 / (file.path.chars().count() - 3)
+}
+
+fn answer(items: Vector<Int>) {
+    const result = guard(() => second(items)) catch _ => Ok(-1)
+    match result {
+        Ok(value) => print("value {value}")
+        Err(defect) => print("defect: {defect.message}; {defect.trace.is_empty()}")
+    }
+}
+
+fn nested() -> Int {
+    const inner: Result<Int, Defect> = guard(() => half_used())
+    match inner {
+        Ok(value) => { return value }
+        Err(defect) => print("inside: {defect.message}")
+    }
+    return [1][5]
+}
+
+fn seven() -> Int { return 7 }
+
+fn main() {
+    answer([1, 2])
+    answer([1])
+    answer([])
+    print("{guard(seven)}")
+    const result = guard(nested)
+    match result {
+        Ok(value) => print("value {value}")
+        Err(defect) => print("outside: {defect.message}")
+    }
+    print("end")
+}

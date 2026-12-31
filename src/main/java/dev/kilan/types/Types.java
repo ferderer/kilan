@@ -328,7 +328,7 @@ public final class Types {
     Type convert(Ast.Type syntax, Names names, Map<String, Type> scope, Reporter reporter) {
         return switch (syntax) {
             case UnionType t -> union(t.members().stream().map(m -> convert(m, names, scope, reporter)).toList(), null);
-            case FunctionType t -> new Type.Function(
+            case FunctionType t -> new Type.Function(t.task(),
                 t.parameters().stream().map(p -> convert(p, names, scope, reporter)).toList(),
                 t.using().stream().map(p -> convert(p, names, scope, reporter)).toList(),
                 t.result().map(r -> convert(r, names, scope, reporter)).orElse(Special.NOTHING),
@@ -441,7 +441,7 @@ public final class Types {
                 List<Type> members = t.members().stream().map(m -> substitute(m, substitution)).toList();
                 yield members.equals(List.copyOf(t.members())) ? t : union(members, t.label() == null ? null : (Named) substitute(t.label(), substitution));
             }
-            case Type.Function t -> new Type.Function(t.parameters().stream().map(p -> substitute(p, substitution)).toList(),
+            case Type.Function t -> new Type.Function(t.task(), t.parameters().stream().map(p -> substitute(p, substitution)).toList(),
                 t.using().stream().map(p -> substitute(p, substitution)).toList(), substitute(t.result(), substitution), substitute(t.raises(), substitution));
             case Associated t -> new Associated(substitute(t.owner(), substitution), t.name());
             case Variable t -> t.bound == null ? t : substitute(t.bound, substitution);
@@ -532,7 +532,7 @@ public final class Types {
             case Union t -> {
                 yield union(t.members().stream().map(this::complete).toList(), t.label() == null ? null : (Named) complete(t.label()));
             }
-            case Type.Function t -> new Type.Function(t.parameters().stream().map(this::complete).toList(),
+            case Type.Function t -> new Type.Function(t.task(), t.parameters().stream().map(this::complete).toList(),
                 t.using().stream().map(this::complete).toList(), complete(t.result()), complete(t.raises()));
             case Associated t -> new Associated(complete(t.owner()), t.name());
             case Type t -> t;
@@ -572,7 +572,7 @@ public final class Types {
             case Named x -> b instanceof Named y && x.definition() == y.definition() && allSame(x.arguments(), y.arguments());
             case Union x -> b instanceof Union y && x.members().size() == y.members().size()
                 && x.members().stream().allMatch(m -> y.members().stream().anyMatch(n -> unify(m, n)));
-            case Type.Function x -> b instanceof Type.Function y && allSame(x.parameters(), y.parameters()) && unify(x.result(), y.result())
+            case Type.Function x -> b instanceof Type.Function y && x.task() == y.task() && allSame(x.parameters(), y.parameters()) && unify(x.result(), y.result())
                 && unify(x.raises(), y.raises());
             case Associated x -> b instanceof Associated y && x.name().equals(y.name()) && unify(x.owner(), y.owner());
             default -> a.equals(b);
@@ -640,7 +640,7 @@ public final class Types {
             return satisfies(from, trait);
         }
         if (from instanceof Type.Function f && to instanceof Type.Function t) {
-            if (f.parameters().size() != t.parameters().size()) {
+            if (f.parameters().size() != t.parameters().size() || t.task() && !f.task()) {
                 return false;
             }
             // A function without 'using' can ignore what the caller supplies
@@ -720,6 +720,9 @@ public final class Types {
             if (isValue(type, new HashSet<>())) {
                 return true;
             }
+        }
+        if (trait.definition().isFromLibrary("skl", "ThreadSafe")) {
+            return isThreadSafe(type);
         }
         for (Named bound : bounds(type)) {
             if (bound.definition() == trait.definition() && unify(bound, trait)) {
@@ -946,7 +949,7 @@ public final class Types {
         return switch (type) {
             case Named t -> t.definition().name() + (t.arguments().isEmpty() ? "" : "<" + namesOf(t.arguments()) + ">");
             case Union t -> t.members().isEmpty() ? "none" : String.join(" | ", sorted(t).stream().map(Types::nameOf).toList());
-            case Type.Function t -> "fn(" + namesOf(t.parameters()) + ")" + (t.result() == Special.NOTHING ? "" : " -> " + nameOf(t.result()))
+            case Type.Function t -> (t.task() ? "task fn(" : "fn(") + namesOf(t.parameters()) + ")" + (t.result() == Special.NOTHING ? "" : " -> " + nameOf(t.result()))
                 + (t.using().isEmpty() ? "" : " using (" + namesOf(t.using()) + ")") + (t.raises().equals(Type.NONE) ? "" : " raises " + nameOf(t.raises()));
             default -> type.toString();
         };
@@ -979,6 +982,49 @@ public final class Types {
             case Named t when t.isEnum() -> underlying(t.definition()) == null || isValue(underlying(t.definition()), seen);
             case Type t when t instanceof Type.Basic || t == Special.UNKNOWN -> true;
             case Type t -> isBoundTo(t, "Value");
+        };
+    }
+
+    /** Whether several tasks can use the value at once. */
+    boolean isThreadSafe(Type type) {
+        return unsafePart(type, new HashSet<>()) == null;
+    }
+
+    /** The first part of the type that only one task can use, or null. */
+    private Type unsafePart(Type open, Set<Type> seen) {
+        Type type = resolve(open);
+        return switch (type) {
+            case Type.Function t -> t.task() ? null : t;
+            case Union t -> firstUnsafe(t.members().stream(), seen);
+            case Named t when t.definition().isFromLibrary("skl", "Ref") -> t;
+            // Everyone who has access to a resource can change it, whatever its fields are
+            case Named t when t.isRecord() && isResource(t.definition()) -> isImplemented(t, new Named(library("skl", "ThreadSafe"), List.of())) ? null : t;
+            case Named t when t.isRecord() -> firstUnsafe(parts(t, seen), seen);
+            case Named t when t.isEnum() -> underlying(t.definition()) == null ? null : unsafePart(underlying(t.definition()), seen);
+            case Type t when t instanceof Type.Basic || t instanceof Special -> null;
+            case Type t -> isBoundTo(t, "ThreadSafe") || isBoundTo(t, "Value") ? null : t;
+        };
+    }
+
+    private Type firstUnsafe(java.util.stream.Stream<Type> parts, Set<Type> seen) {
+        return parts.map(p -> unsafePart(p, seen)).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /** Why the type is not 'ThreadSafe', for messages. */
+    String whyNotThreadSafe(Type open) {
+        Type type = complete(open);
+        Type part = unsafePart(type, new HashSet<>());
+        if (part != type) {
+            String field = !(type instanceof Named n && n.definition().syntax() instanceof RecordDeclaration r && !r.opaque()) ? "it"
+                : fields(n).stream().filter(f -> !isThreadSafe(f.type())).map(f -> "its field '" + f.name() + "'").findFirst().orElse("it");
+            return field + " contains '" + complete(part) + "'";
+        }
+        return switch (part) {
+            case Type.Function t -> "only a 'task fn' is 'ThreadSafe'";
+            case Named t when t.isRecord() && !t.definition().isFromLibrary("skl", "Ref") -> "a resource is 'ThreadSafe' only if its package promises it with an 'impl'";
+            case Named t when t.isRecord() -> "everyone who knows a 'Ref' can change its content";
+            case Named t -> "let the trait build on it: 'trait " + t + ": ThreadSafe'";
+            default -> "state it as a bound: ': ThreadSafe'";
         };
     }
 

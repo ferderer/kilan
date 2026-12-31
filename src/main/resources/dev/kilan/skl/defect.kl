@@ -1,0 +1,7 @@
+import skl.collections { Vector }
+
+// A mistake in the program that 'guard' has stopped.
+pub record Defect { message: String, trace: Vector<String> }
+
+// Keeps a defect inside of the action. Its resources are cleaned up, and nothing that it has changed can be seen outside.
+pub pure foreign fn guard<T, E>(action: task fn() -> T raises E) -> Result<T, Defect> raises E

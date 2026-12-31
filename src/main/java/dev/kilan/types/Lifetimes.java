@@ -243,6 +243,10 @@ final class Lifetimes {
             case Name e -> {
                 Variable variable = find(e.name());
                 if (variable == null) {
+                    Target target = facts.target(e);
+                    if (isTask(e) && creates(target.function()) && types.canHoldResource(((Type.Function) type(e)).result())) {
+                        error(e.at(), "'" + e.name() + "' returns a resource of its own, which is closed at the end of the task", "return what was read from it");
+                    }
                     yield all(facts.services(e));
                 }
                 if (variable.lambda < lambda && types.canHoldResource(type(e))) {
@@ -325,28 +329,34 @@ final class Lifetimes {
         }
     }
 
+    private boolean isTask(Expression expression) {
+        return facts.type(expression) != null && type(expression) instanceof Type.Function f && f.task();
+    }
+
     /** A lambda contains what it uses from outside. */
     private Bound lambda(Lambda expression) {
         Bound outer = captured;
         int outerBase = base;
         captured = Bound.FREE;
+        boolean task = isTask(expression);
         boolean supplied = facts.type(expression) != null && type(expression) instanceof Type.Function f && !f.using().isEmpty();
-        if (supplied) {
+        if (task || supplied) {
             levels.add("the end of the callback in line " + expression.at().line());
         }
-        base = current();
+        // A task is a scope of its own, so its resources must not be in the result
+        base = task ? current() - 1 : current();
         lambda++;
         blocks.push(new HashMap<>());
         expression.parameters().forEach(p -> declare(p, new Bound(current(), true)));
         if (expression.body() instanceof ExpressionStatement s) {
-            bound(s.expression());
+            leaves(s.expression(), bound(s.expression()), "returned");
         } else {
             statement(expression.body());
         }
         blocks.pop();
         lambda--;
         base = outerBase;
-        if (supplied) {
+        if (task || supplied) {
             levels.removeLast();
         }
         Bound own = new Bound(Math.min(captured.level(), current()), captured.parameter());
