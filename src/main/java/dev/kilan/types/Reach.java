@@ -80,6 +80,11 @@ public final class Reach {
         }
     }
 
+    /** What a declaration names itself, without the services that the compiler has chosen for it. */
+    public List<Declaration> usedBy(Declaration declaration) {
+        return content(declaration).references().stream().filter(r -> r.because() == null).map(Reference::declaration).toList();
+    }
+
     public Set<Declaration> of(TestDeclaration test) {
         return origins(test).keySet();
     }

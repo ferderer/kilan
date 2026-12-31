@@ -1,6 +1,9 @@
 package dev.kilan.types;
 
+import dev.kilan.names.Names;
 import dev.kilan.syntax.Ast;
+import dev.kilan.syntax.Position;
+import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +22,10 @@ public final class Facts {
         }
     }
 
+    /** A place at which an error can leave a function, because nothing around it catches the error. */
+    public record Exit(Names file, Position at, String cause, Type errors) {}
+
+    final List<Exit> exits = new ArrayList<>();
     final Map<Ast.Expression, Type> types = new IdentityHashMap<>();
     final Map<Ast.Expression, Target> targets = new IdentityHashMap<>();
     final Map<Ast.Expression, Target> places = new IdentityHashMap<>();
@@ -43,6 +50,11 @@ public final class Facts {
     /** The unknown type of a service that is required by a trait, or null. */
     public Type.Parameter anonymous(Ast.Parameter service) {
         return anonymous.get(service);
+    }
+
+    /** Those of all functions and callbacks, except in tests. */
+    public List<Exit> exits() {
+        return exits;
     }
 
     public Type type(Ast.Expression expression) {

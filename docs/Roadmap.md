@@ -150,7 +150,8 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 **D2 Backends** (needs D1). JVM first, because everything foreign already exists there. Then QBE, then WASM for the playground.
 
-**D3 Formatter and `kilan api`.** Independent; can start at any time.
+**D3 Formatter and `kilan api`.** Independent.
+*Done when* all Kilan files of the repository have the form of the formatter, and a module can be used without reading its source.
 
 **D4 Architecture rules.** Which imports are allowed, circular ones included. Independent.
 
@@ -189,6 +190,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | B3 | Done; Core §3.5, reasons in `Time-Models.md` |
 | C1 | Done; Core §12.8 |
 | C2 | Done, without `Channel`; Core §12.8 |
+| D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

@@ -77,7 +77,7 @@ public final class Program {
             }
             Parser.Result result = Parser.parse(text);
             found.addAll(result.diagnostics());
-            directories.computeIfAbsent(directory, d -> new ArrayList<>()).add(new SourceFile(name, result.file()));
+            directories.computeIfAbsent(directory, d -> new ArrayList<>()).add(new SourceFile(name, result.file(), result.text()));
         });
         Map<String, Module> modules = new LinkedHashMap<>();
         settings.keySet().forEach(path -> directories.computeIfAbsent(path, d -> new ArrayList<>()));

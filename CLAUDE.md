@@ -51,10 +51,11 @@ The [language design specification](docs/Kilan-Specification-v0.1-draft.md) has 
 | `docs/measurements` | Programs behind the numbers in the documents |
 | `docs/Backends.md` | Working paper; what is not marked as decided is a proposal |
 | `docs/Roadmap.md` | Content of the library, work packages, their order and state |
-| `src/main/java/dev/kilan/syntax` | Lexer, parser, syntax tree |
+| `src/main/java/dev/kilan/syntax` | Lexer, parser, syntax tree, formatter |
 | `src/main/java/dev/kilan/names` | Modules, visibility, the meaning of names |
 | `src/main/java/dev/kilan/types` | Types, services, and the analyses that follow: `Flow` (lost changes), `Lifetimes` (resources), `Reach` (what a test can reach) |
 | `src/main/java/dev/kilan/run` | Interpreter |
+| `src/main/java/dev/kilan/api` | `kilan api` |
 | `src/main/java/dev/kilan/tests` | `kilan test` and `kilan verify` |
 | `src/main/resources/dev/kilan/skl` | The library |
 | `example` | A small insurance application that follows Recursive Modulith |
@@ -69,6 +70,8 @@ JDK 21 and Maven 3.9. The only dependency is JUnit, and it stays that way: the c
 mvn verify                                    # everything, about 30 seconds
 java -jar target/kilan.jar check example      # also: run, test, verify
 java -jar target/kilan.jar run program.kl     # a single file is a program, too
+java -jar target/kilan.jar format src/main/resources   # a test requires the form
+java -jar target/kilan.jar api example skl.collections # what a module offers, without reading its source
 ```
 
 - A rule of the language has at least two tests: a program that is accepted and one that is rejected with the exact message.

@@ -596,6 +596,7 @@ public final class TypeChecker {
     /** Reports the errors that nobody has declared. */
     private void checkEscapes(Type declared, String where) {
         for (Escape escape : escapes) {
+            facts.exits.add(new Facts.Exit(names, escape.at(), escape.cause(), escape.errors()));
             if (!types.errorsFit(escape.errors(), declared)) {
                 List<Type> known = types.errors(declared);
                 List<String> left = types.errors(escape.errors()).stream().filter(e -> !(e instanceof Type.Variable) && !known.contains(e)).map(Type::toString).toList();

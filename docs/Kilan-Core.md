@@ -838,7 +838,7 @@ pub fn load_config(path: Path) -> Config
 }
 ```
 
-A call always yields the success value. If it fails, the error leaves the current function at that point. An error that is neither declared nor handled is a compile-time error. Calls carry no marker; `kilan api --uses` and IDE hints show the exits.
+A call always yields the success value. If it fails, the error leaves the current function at that point. An error that is neither declared nor handled is a compile-time error. Calls carry no marker; `kilan api --uses . policy` lists the places at which an error leaves a function of the module, IDE hints show them later.
 
 ### 10.2 Handling an expression
 
@@ -970,7 +970,7 @@ policy/
 ```
 
 - Files of the same directory see each other's `pub` declarations without an import. A `pub` name is therefore unique in its directory, and no other file there can declare it.
-- The interface of a module consists of its `pub` declarations; `kilan api policy` lists them. What lies deeper is hidden from outside. No file or directory has a special name or role, `common` included.
+- The interface of a module consists of its `pub` declarations; `kilan api . policy` lists them. What lies deeper is hidden from outside. No file or directory has a special name or role, `common` included.
 - The root directory has no name, so other directories cannot import from it. What all parts need is in a directory such as `common/`.
 
 **Reach of a module.** The file `module.toml` in a directory extends the reach of its `pub` declarations:
@@ -1011,6 +1011,11 @@ sales/policy/
 **Candidate:** all of these rules, until the SKL is written and has confirmed them.
 
 **Complete interfaces.** A `pub` declaration names only types that are visible at least as far as itself. This covers fields (except those of opaque records), members of unions, underlying types, bounds and signatures, but not the bodies of functions. Whoever sees a declaration can therefore also use it.
+
+**`kilan api <directory> <module>`** prints an interface in the notation of Kilan: the `pub` declarations and `provide` functions with the comments above them, without the bodies of functions and the fields of opaque records, and every `impl` whose trait and type are visible. Without a module it prints all of the program; modules of the SKL and of packages have to be named. It also works while the program contains errors.
+
+- Under an opaque record it names the traits that the compiler adds: `// Equatable, Hashable`. They follow from fields that nobody else sees. What is missing there, such as `ThreadSafe`, does not hold.
+- `--uses` prints what the module uses from others in the same form, followed by the places at which an error leaves one of its functions.
 
 **Foreign functions.** A `foreign` function has a signature but no body. It is implemented outside of Kilan:
 

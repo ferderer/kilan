@@ -77,25 +77,23 @@ Not part of it: sorting imports (all are sorted already ✔), commas at the end,
 | Swift | `.swiftinterface`, a file in the language itself, written by the compiler |
 | Kotlin | An `.api` file in the repository, checked by a plug-in |
 
-**Proposal:** `kilan api <module>` prints Kilan, as in Swift, with the comments above the declarations:
+**Decision:** `kilan api <directory> <module>` prints Kilan, as in Swift, with the comments above the declarations:
 
 ```text
 // A sequence that grows and shrinks quickly at both ends.
 pub opaque record Deque<T>
+// ThreadSafe, Value if T is
+
 pub fn size<T>(self: Deque<T>) -> Int
 pub fn add_first<T>(var self: Deque<T>, value: T)
-impl<T> RandomAccess<T> for Deque<T>
+impl<T> Forward<T> for Deque<T> { type Position = Int }
 ```
 
-- For the library, this is about 29 % of the characters of the source, comments included (estimate with a simple program).
+- For the whole library, this is 31 % of the characters of the source, comments included ✔: 38,000 of 122,000.
+- The module stands behind the directory, as with `kilan test`: a name alone could mean either.
+- A function of a trait that has a body already ends with `{ ... }`, so that whoever implements the trait knows what is left.
 - It also works for `skl` and for packages.
 - It lists `provide` functions, because their services are available in the whole program.
-- **It adds what an opaque record hides.** Whether one is `Equatable`, `Hashable`, `Value` or `ThreadSafe` depends on its fields, which nobody else sees. An `Account` with a `Ref` inside is rejected in a task: "'Account' is not 'ThreadSafe' (it contains 'Ref<Int>')" ✔, but no signature says so before. `kilan api` therefore shows under it: `// Equatable, Hashable`.
+- **It adds what an opaque record hides.** Whether one is `Equatable`, `Hashable`, `Value` or `ThreadSafe` depends on its fields, which nobody else sees. An `Account` with a `Ref` inside is rejected in a task: "'Account' is not 'ThreadSafe' (it contains 'Ref<Int>')" ✔, but no signature says so before. `kilan api` therefore shows under it: `// Equatable, Hashable` ✔.
 
-**`--uses`** prints what a module uses from others, and each call that can end early with its errors. Core §10.1 refers to it, because a call has no marker for this. An agent then gets everything it needs for a change with one command.
-
-## 6. To decide
-
-1. Variant A for line breaks
-2. Automatic traits of opaque records in `kilan api`
-3. `--uses` in this package, or only when an example needs it
+**`--uses`** prints what a module uses from others, and each place at which an error leaves a function. Core §10.1 refers to it, because a call has no marker for this. An agent then gets everything it needs for a change with one command.
