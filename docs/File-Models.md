@@ -1,6 +1,6 @@
 # Models of Files and Streams
 
-**Working paper · 2026-12-31 · comparison and proposal for package B2; nothing here is decided yet**
+**Working paper · 2026-12-31 · variant C is decided and works in the prototype; `Kilan-Core.md` §12.9 has the rules. §5 is an outlook**
 
 Question: how does a Kilan program read and write files, so that no error is lost, a `test` can replace the file system, and a large file does not fill the memory?
 
@@ -101,14 +101,14 @@ From 64 KB on, nothing more is gained.
 | B | An object `File` with `read`, `write`, `seek`, `close` | Known from everywhere | A file opened for reading has a `write`; closing can fail (§1.1); overwriting is the default (§1.2) |
 | **C** | **A service `Files`; reading yields an `InputIterator`, writing takes a callback** | Replaceable; uses what Kilan already has; the end can raise errors | No access in the middle of a file |
 
-**Recommendation: C.** Whoever needs access in the middle, such as a database, uses a second service (§5).
+**Decided: C.** Whoever needs access in the middle, such as a database, uses a second service (§5).
 
-## 4. Proposal
+## 4. How C looks
 
 ### 4.1 The service
 
 ```kl
-pub trait Files {
+pub trait Files: ThreadSafe {
     type Reader: InputIterator<Buffer<Byte>, IoError>
     type Target: Writer
 
@@ -134,24 +134,26 @@ fn copy(from: Path, to: Path) using (files: Files) raises IoError {
 }
 ```
 
-This works in the prototype today, without a change of the language ⚙. `docs/measurements/files/service.kl` contains the trait, an implementation in memory and `copy`. The two associated types let each implementation have its own reader and writer.
+It needed no change of the language ⚙. The two associated types let each implementation have its own reader and writer. Copying 100 MB takes the interpreter 1.8 s with a heap of 80 MB ⚙.
 
 - **Reading** yields pieces of at most 64 KB. A reader is a resource and ends with its `with`. Closing it cannot lose anything.
-- **Writing replaces the file as a whole.** The content goes into a new file beside the old one. When the callback has ended, `write` waits until the content is on the disk and renames the file. If anything fails before, the old file stays and the new one is removed. If the path is a symbolic link, the file behind it is replaced, and the permissions stay.
+- **Writing replaces the file as a whole.** The content goes into a new file beside the old one. When the callback has ended, `write` waits until the content is on the disk and renames the file. If anything fails before, the old file stays and the new one is removed. If the path is a symbolic link, the file behind it is replaced, and the permissions stay. Something else than a file is refused: taking the place of `/dev/null` would damage the computer.
 - A buffer collects small pieces. What it still contains is written before `write` returns, so every error arrives (§1.1).
 - `append` changes the file in place, for logs.
 - `create_directory` also creates the ones above it and accepts one that exists.
 - There is no `exists`. Between the question and the use, the answer can change. `info` returns `None` if nothing is there.
-- `default provide` supplies the file system of the computer. The SKL also contains `MemoryFiles` for tests.
+- `default provide` supplies the file system of the computer. The SKL also contains `memory_files()` for tests. One program makes the same calls to both and compares the results ⚙.
+- **Several tasks can use the service,** so it builds on `ThreadSafe`. When a task is cancelled during `write`, nothing is left beside the old file ⚙.
 
 **Most code should not know files.** A function that reads customers takes an `InputIterator<Buffer<Byte>, E>`. It then works with files, network and tests alike.
 
 ### 4.2 Texts
 
 ```kl
-for line in lines(input) { ... }
+for line in lines(input) { print(line) }
 ```
 
+- `lines` looks for the end of a line in the bytes, before it decodes them. In the interpreter this takes 5 s for 690 KB instead of 14 s ⚙.
 - `lines(pieces)` and `texts(pieces)` turn pieces of bytes into texts, also when a character lies across two pieces. They raise `TextError` if the bytes are not UTF-8. Nothing is replaced (§1.4).
 - A byte order mark at the start is left out. Excel writes one, and otherwise it becomes part of the name of the first column.
 - Ends of lines are not converted. `lines` accepts `\n` and `\r\n`, like `String.lines`.
@@ -169,7 +171,7 @@ const upload = match uploads.within(name) {
 
 - `Path` is an opaque record. The separator is `/` on every system.
 - What the program itself writes is joined as text: `"{folder}/orders.csv".to_path()`.
-- **What comes from outside goes through `within`.** It returns `None` if the result would be outside of the folder (§1.3). It looks only at the path, not at symbolic links.
+- **What comes from outside goes through `within`.** It returns `None` for an absolute path and for one with `..` (§1.3), even if `a/../b` would stay inside: such a name has no honest use. It looks only at the path, not at symbolic links.
 - `name()` and `parent()` take a path apart.
 - A file whose name is not a text is an error of `list`, not left out silently. Because `Path` is opaque, it can contain other names later without breaking a program.
 
@@ -185,7 +187,7 @@ A variant exists where a program reacts differently. `message` comes from the op
 
 ### 4.5 The program itself
 
-`System` gets `arguments()`, `input()` and `output()`, with the same types as `Files`. `print` stays as it is until package B5.
+A service `Console` offers `input()` and `output()`, with the same types as `Files`. It is not part of `System`, because every program that replaces `System` in a test, for one variable of the environment, would have to implement both. For the same reason, `arguments()` of `System` has a body with `default`: no arguments. `print` stays as it is until package B5.
 
 ## 5. Access in the middle of a file
 
@@ -233,14 +235,6 @@ pub trait StoredFile: ThreadSafe {
 The implementation in memory lets the power fail after a given number of bytes. The program tries this for 120 places, opens the file again, adds an entry, opens it once more and compares: no confirmed entry is lost, none is wrong ⚙. If the repair is taken out, the same test reports 92 wrong results. With real files, such a test would hardly be possible; here it can be an ordinary `test`, because the storage is a service.
 
 It needed no change of the language. Not tried yet: writing in the middle of existing pages, several tasks at once, and a disk that writes in another order than the program.
-
-## 6. To decide
-
-1. A service `Files` with readers as iterators and writing through a callback (§4.1)
-2. `write` always replaces the whole file, and waits for the disk (§4.1)
-3. `Path` as a type of its own, `within` for what comes from outside (§4.3)
-4. Four variants of `IoError` (§4.4)
-5. A byte order mark is left out, other bytes that are no UTF-8 are an error (§4.2)
 
 ## Sources
 

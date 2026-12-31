@@ -1,0 +1,137 @@
+import skl { Option, Path, Ref, Some, replace, snapshot }
+import skl.algorithms { sort_by }
+import skl.collections { Map, Vector }
+import skl.concurrent { Shared, shared }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer }
+
+// Files that exist only in memory, for tests. The same errors arise as on a disk, except for permissions and space.
+pub fn memory_files() -> MemoryFiles { return MemoryFiles(shared([])) }
+
+// An entry without content is a directory. "." and "/" have none, because they always exist.
+pub opaque record MemoryFiles { entries: Shared<Map<Path, Option<Content>>> }
+
+type Content = Shared<Vector<Buffer<Byte>>>
+
+impl Files for MemoryFiles {
+    type Reader = MemoryReader
+    type Target = MemoryWriter
+
+    fn read(self, path: Path) -> Reader raises IoError { return MemoryReader { pieces: self.content_of(path).get(), index: Ref(0) } }
+
+    fn write<E>(self, path: Path, action: fn(Target) raises E) raises IoError | E {
+        self.require_place(path)
+        const content: Content = shared([])
+        action(MemoryWriter(content))
+        self.put(path, Some(content))
+    }
+
+    fn append<E>(self, path: Path, action: fn(Target) raises E) raises IoError | E {
+        self.require_place(path)
+        if self.find(path).is_none() { self.put(path, Some(shared([]))) }
+        action(MemoryWriter(self.content_of(path)))
+    }
+
+    fn list(self, path: Path) -> Vector<Path> raises IoError {
+        self.require_directory(path)
+        return self.entries_in(path)
+    }
+
+    fn info(self, path: Path) -> Option<FileInfo> raises IoError {
+        return match self.find(path) {
+            Some(Some(content)) => Some(FileInfo { size: content.get().iterator().fold(0, (sum, piece) => sum + piece.length()), is_directory: false })
+            Some(None) => Some(FileInfo { size: 0, is_directory: true })
+            None => None
+        }
+    }
+
+    fn create_directory(self, path: Path) raises IoError {
+        match self.find(path) {
+            Some(None) => { }
+            Some(Some(_)) => { raise Other { path: path, message: "a file is in the way" } }
+            None => {
+                match path.parent() {
+                    Some(parent) => { self.create_directory(parent) }
+                    None => { }
+                }
+                self.put(path, None)
+            }
+        }
+    }
+
+    fn remove(self, path: Path) raises IoError {
+        if self.find(path).is_none() { raise NotFound { path: path, message: "there is nothing" } }
+        if !self.entries_in(path).is_empty() { raise Other { path: path, message: "the directory is not empty" } }
+        self.entries.update(old => {
+            var entries = old
+            entries.remove(path)
+            return entries
+        })
+    }
+}
+
+fn find(self: MemoryFiles, path: Path) -> Option<Option<Content>> {
+    return path == ".".to_path() || path == "/".to_path() ? Some(None) : self.entries.get().get(path)
+}
+
+fn put(self: MemoryFiles, path: Path, content: Option<Content>) {
+    self.entries.update(old => {
+        var entries = old
+        entries.put(path, content)
+        return entries
+    })
+}
+
+fn entries_in(self: MemoryFiles, path: Path) -> Vector<Path> {
+    var result: Vector<Path> = self.entries.get().iterator().map(entry => entry.key).filter(p => p.parent() == Some(path)).collect()
+    sort_by(var result, p => p.name())
+    return result
+}
+
+fn content_of(self: MemoryFiles, path: Path) -> Content raises IoError {
+    self.require_place(path)
+    return match self.find(path) {
+        Some(Some(content)) => content
+        _ => raise NotFound { path: path, message: "there is no such file" }
+    }
+}
+
+fn require_directory(self: MemoryFiles, path: Path) raises IoError {
+    match self.find(path) {
+        Some(None) => { }
+        Some(Some(_)) => { raise Other { path: path, message: "this is no directory" } }
+        None => { raise NotFound { path: path, message: "there is no such directory" } }
+    }
+}
+
+// A file can be only in a directory that exists, and not in the place of one.
+fn require_place(self: MemoryFiles, path: Path) raises IoError {
+    if self.find(path) == Some(None) { raise Other { path: path, message: "this is a directory" } }
+    match path.parent() {
+        Some(parent) => { self.require_directory(parent) }
+        None => { }
+    }
+}
+
+record MemoryReader { pieces: Vector<Buffer<Byte>>, index: Ref<Int> }
+
+impl InputIterator<Buffer<Byte>, IoError> for MemoryReader {
+    fn next(var self) -> Option<Buffer<Byte>> raises IoError {
+        const index = snapshot(self.index)
+        if index == self.pieces.size() { return None }
+        replace(self.index, index + 1)
+        return Some(self.pieces[index])
+    }
+}
+
+record MemoryWriter { content: Content }
+
+impl Writer for MemoryWriter {
+    fn write(self, bytes: Buffer<Byte>) raises IoError {
+        self.content.update(old => {
+            var pieces = old
+            pieces.add(bytes)
+            return pieces
+        })
+    }
+}

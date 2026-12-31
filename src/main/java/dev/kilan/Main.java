@@ -31,7 +31,7 @@ public final class Main {
 
     private static final String USAGE = """
         usage: kilan check  [<directory or file>]
-               kilan run    [<directory or file>]
+               kilan run    [<directory or file> [<argument>...]]
                kilan test   [--unreached] [<directory or file> [<module or test>]]
                kilan verify [--changed] [--unreached] [<directory or file> [<module or test>]]""";
     private static final Map<String, List<String>> COMMANDS = Map.of("check", List.of(), "run", List.of(), "test", List.of("--unreached"),
@@ -41,8 +41,11 @@ public final class Main {
 
     public static void main(String[] args) throws IOException, InterruptedException {
         String command = args.length == 0 ? "" : args[0];
-        List<String> options = Stream.of(args).filter(a -> a.startsWith("--")).toList();
-        List<String> names = Stream.of(args).skip(1).filter(a -> !a.startsWith("--")).toList();
+        // What follows the program belongs to it
+        List<String> own = Stream.of(args).skip(1).limit(command.equals("run") ? 1 : args.length).toList();
+        List<String> given = Stream.of(args).skip(1L + own.size()).toList();
+        List<String> options = own.stream().filter(a -> a.startsWith("--")).toList();
+        List<String> names = own.stream().filter(a -> !a.startsWith("--")).toList();
         boolean tests = command.equals("test") || command.equals("verify");
         if (!COMMANDS.containsKey(command) || !COMMANDS.get(command).containsAll(options) || names.size() > (tests ? 2 : 1)) {
             System.err.println(USAGE);
@@ -72,7 +75,7 @@ public final class Main {
             System.err.println(problem);
             System.exit(2);
         }
-        System.exit(withDeepStack(() -> run(program, main)));
+        System.exit(withDeepStack(() -> run(program, main, given)));
     }
 
     /** Deep recursion needs more than the usual stack. */
@@ -109,10 +112,10 @@ public final class Main {
         }
     }
 
-    private static int run(Program.Analysis program, FunctionDeclaration main) {
+    private static int run(Program.Analysis program, FunctionDeclaration main, List<String> arguments) {
         try (PrintStream output = new PrintStream(new BufferedOutputStream(new FileOutputStream(FileDescriptor.out), 1 << 16), false, StandardCharsets.UTF_8)) {
             try {
-                new Interpreter(program.types(), output).run(main);
+                new Interpreter(program.types(), output, arguments).run(main);
                 return 0;
             } catch (Raised e) {
                 output.flush();

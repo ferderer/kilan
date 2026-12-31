@@ -70,7 +70,7 @@ Complete (✓). These need positions: `find`, `find_if`, `lower_bound`, `upper_b
 
 Text and JSON use ISO 8601.
 
-### 1.7 `skl.log`, `skl.concurrent`, `skl.fs` and `dev.kilan.http`
+### 1.7 `skl.log`, `skl.concurrent`, `skl.files` and `dev.kilan.http`
 
 | Candidate | State | Proposal |
 |---|---|---|
@@ -79,7 +79,7 @@ Text and JSON use ISO 8601.
 | `Shared<T>`, `Channel<T>` | ◐ | With the bound `ThreadSafe`, as named in `Concurrency.md`. `Channel` later |
 | `parallel_map`, `parallel_each` | ✓ | Yes, with `both` and `within`. No `first_of`: its result would depend on time |
 | `AtomicInt` | ○ | When a measurement asks for it |
-| `skl.fs` | ○ | Open: comparison of languages first. `Path`, reading and writing bytes and text, directories, writing that replaces a file only when it is complete |
+| `skl.files` | ✓ | `Files`, `Console`, `Path`, `lines`, `texts`, `memory_files`. Later, with a database: access in the middle of a file (`File-Models.md` §5) |
 
 ### 1.8 Missing in the list
 
@@ -89,7 +89,7 @@ Text and JSON use ISO 8601.
 | **`skl`, numbers** | Done, except for operations on bits as functions. They come with the first program that needs them, such as SHA-256 (`Number-Models.md` §7) |
 | **`skl`, `Option`** | ✓ `map`. No function that returns the value or raises an error: `match` calculates the error only when needed |
 | **`skl.csv`** | Reading and writing records through `RecordInfo`, like `skl.json` |
-| **`skl`, `System`** | Arguments of the program, standard input and output, number of processors |
+| **`skl`, `System`** | Number of processors |
 | **`skl.random`** | Service `Random`, also needed for identifiers such as UUIDs |
 | Later | Hashes such as SHA-256, Base64, graphemes with upper and lower case, regular expressions |
 
@@ -119,7 +119,7 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **B1 More collections** (needs A2, A3). `Deque`, `SortedMap`, `SortedSet`, `PriorityQueue`, and what `Vector` lacks.
 *Done when* `SortedMap` is tested with random changes against a sorted `Vector`.
 
-**B2 Files and streams** (needs A5 for failures in `cleanup`). Comparison of languages, then `skl.fs`, standard input and output, arguments, `IoError`. Uses the foreign functions of the interpreter.
+**B2 Files and streams** (needs A5 for failures in `cleanup`). Comparison of languages, then `skl.files`, standard input and output, arguments, `IoError`. Uses the foreign functions of the interpreter.
 *Done when* a file of 100 MB can be copied without being in memory as a whole.
 
 **B3 Time** (needs A1). `Duration`, `Instant`, `Date`, `Time`, `DateTime`, `Clock`. No time zones.
@@ -194,7 +194,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | A4 | Done; Core §3.4, reasons in `Number-Models.md` |
 | A5 | Done; Core §12.8, reasons in `Concurrency.md` |
 | B1 | Done; Core §8.2 and §8.5 |
-| B2 | Comparison and proposal in `File-Models.md`, decisions open |
+| B2 | Done; Core §12.9, reasons in `File-Models.md` |
 | B3 | Done; Core §3.5, reasons in `Time-Models.md` |
 | C1 | Done; Core §12.8 |
 | C2 | Done, without `Channel`; Core §12.8 |

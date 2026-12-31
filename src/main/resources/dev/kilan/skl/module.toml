@@ -3,4 +3,4 @@ foreign = true
 [package]
 name = "dev.kilan.skl"
 version = "0.1.0"
-export = ["algorithms", "collections", "concurrent", "inspection", "iteration", "json", "memory", "time"]
+export = ["algorithms", "collections", "concurrent", "files", "inspection", "iteration", "json", "memory", "time"]

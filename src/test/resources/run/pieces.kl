@@ -1,0 +1,45 @@
+import skl { print }
+import skl.collections { Vector }
+import skl.files { TextError, lines, texts }
+import skl.memory { Buffer }
+
+// However the bytes are cut, the text and its lines are the same as for the whole text
+fn main() raises TextError {
+    const parts = ["a", "ä", "€", "😀", "\n", "\r\n", "\r", "", "word"]
+    var random = 1
+    var wrong = 0
+    for _ in 0..150 {
+        var chosen: Vector<String> = []
+        for _ in 0..random % 12 {
+            random = (random * 1_103_515_245 + 12_345) % 2_147_483_648
+            chosen.add(parts[random / 65_536 % parts.size()])
+        }
+        random = (random * 1_103_515_245 + 12_345) % 2_147_483_648
+        const text = chosen.join("")
+        const pieces = cut(text.bytes(), 1 + random / 65_536 % 5)
+        const whole: Vector<String> = texts(pieces.iterator()).collect()
+        const found: Vector<String> = lines(pieces.iterator()).collect()
+        const expected: Vector<String> = text.lines().collect()
+        if whole.join("") != text || found != expected { wrong += 1 }
+    }
+    print("{wrong} wrong")
+
+    // A byte order mark, only at the start
+    const marked = "\u{FEFF}a\n\u{FEFF}b".bytes()
+    for size in 1..5 {
+        const whole: Vector<String> = texts(cut(marked, size).iterator()).collect()
+        const found: Vector<String> = lines(cut(marked, size).iterator()).collect()
+        print("{whole.join("").chars().count()} {found[0].chars().count()} {found[1].chars().count()}")
+    }
+}
+
+fn cut(bytes: Buffer<Byte>, size: Int) -> Vector<Buffer<Byte>> {
+    var result: Vector<Buffer<Byte>> = []
+    var start = 0
+    while start < bytes.length() {
+        const end = start + size < bytes.length() ? start + size : bytes.length()
+        result.add(bytes.slice(start, end))
+        start = end
+    }
+    return result
+}

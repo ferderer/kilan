@@ -1,0 +1,28 @@
+a/b/c / . . /a true
+Some(/data/a/b.txt) None None None Some(/data/..a) None
+b.txt Some(/a) Some(/) None Some(.) Some(..) Some(../..)
+4 new Some(FileInfo { size: 23, is_directory: false }) Some(FileInfo { size: 0, is_directory: true }) None None
+<ä1>
+<ä2>
+<>
+<last and more>
+a.txt b.txt x
+y
+Now
+true a.txt b.txt x
+Now
+new+
+NotFound
+Other
+Other
+Other
+NotFound
+Other
+NotFound
+Other
+NotFound
+Other
+Other
+Other
+NotFound
+[]

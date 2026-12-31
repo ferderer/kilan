@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -141,6 +142,8 @@ public final class Interpreter {
     private static final class Program {
 
         volatile PrintStream output;
+        final List<String> arguments;
+        final OpenFiles files = new OpenFiles();
         /** The names of the 'provide' functions behind the elements of a collection of services. */
         final Map<Object, List<String>> serviceNames = Collections.synchronizedMap(new IdentityHashMap<>());
 
@@ -149,8 +152,9 @@ public final class Interpreter {
         /** Those whose task has ended. They know the types of many expressions already. */
         final Queue<Interpreter> idle = new ConcurrentLinkedQueue<>();
 
-        Program(PrintStream output) {
+        Program(PrintStream output, List<String> arguments) {
             this.output = output;
+            this.arguments = arguments;
         }
     }
 
@@ -175,8 +179,9 @@ public final class Interpreter {
     /** How many calls of 'cleanup' are running. Cancellation does not interrupt them. */
     private int cleaning = 0;
 
-    public Interpreter(TypeChecker.Result result, PrintStream output) {
-        this.program = new Program(output);
+    /** @param arguments what the user has given the program */
+    public Interpreter(TypeChecker.Result result, PrintStream output, List<String> arguments) {
+        this.program = new Program(output, arguments);
         this.types = result.types();
         this.facts = result.facts();
         this.seed = new SecureRandom().nextLong();
@@ -562,6 +567,12 @@ public final class Interpreter {
 
     // Tasks
 
+    private void endIfCancelled() {
+        if (task != null && task.cancelled && cleaning == 0) {
+            throw new Cancelled();
+        }
+    }
+
     /** Waits for something that other threads change under the lock. This is where a cancelled task ends. */
     private void await(Object lock, BooleanSupplier condition) {
         await(lock, condition, () -> 0);
@@ -577,9 +588,7 @@ public final class Interpreter {
     private void await(Object lock, BooleanSupplier condition, LongSupplier milliseconds) {
         synchronized (lock) {
             while (true) {
-                if (task != null && task.cancelled && cleaning == 0) {
-                    throw new Cancelled();
-                }
+                endIfCancelled();
                 if (condition.getAsBoolean()) {
                     return;
                 }
@@ -753,6 +762,70 @@ public final class Interpreter {
         }
     }
 
+    private Value.Buffer buffer(byte[] bytes) {
+        Object[] items = new Object[bytes.length];
+        for (int i = 0; i < bytes.length; i++) {
+            items[i] = bytes[i];
+        }
+        return new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.BYTE)), items, items.length);
+    }
+
+    private static byte[] bytes(Value.Buffer buffer) {
+        byte[] bytes = new byte[buffer.length];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (Byte) buffer.items[i];
+        }
+        return bytes;
+    }
+
+    private Object callFiles(String function, Object[] arguments) {
+        OpenFiles files = program.files;
+        endIfCancelled();
+        try {
+            return switch (function) {
+                case "open_reading" -> files.openReading((String) arguments[0]);
+                case "open_writing" -> files.openWriting((String) arguments[0], (String) arguments[1]);
+                case "read_piece" -> buffer(files.read((Long) arguments[0]));
+                case "write_piece" -> {
+                    files.write((Long) arguments[0], bytes((Value.Buffer) arguments[1]), program.output);
+                    yield null;
+                }
+                case "finish" -> {
+                    files.finish((Long) arguments[0]);
+                    yield null;
+                }
+                case "close" -> {
+                    files.close((Long) arguments[0]);
+                    yield null;
+                }
+                case "target_of" -> OpenFiles.target((String) arguments[0]);
+                case "create_beside" -> OpenFiles.createBeside((String) arguments[0]);
+                case "rename" -> {
+                    OpenFiles.rename((String) arguments[0], (String) arguments[1]);
+                    yield null;
+                }
+                case "names_in" -> vector(Type.STRING, OpenFiles.names((String) arguments[0]).toArray());
+                case "info_of" -> {
+                    BasicFileAttributes found = OpenFiles.attributes((String) arguments[0]);
+                    Named info = new Named(types.library("skl.files", "FileInfo"), List.of());
+                    yield found == null ? none() : some(info, new Value.Record(info, new Object[] {found.isDirectory() ? 0L : found.size(), found.isDirectory()}));
+                }
+                case "create_directories" -> {
+                    OpenFiles.createDirectories((String) arguments[0]);
+                    yield null;
+                }
+                default -> {
+                    OpenFiles.remove((String) arguments[0]);
+                    yield null;
+                }
+            };
+        } catch (OpenFiles.Failure e) {
+            Object path = new Value.Record(new Named(types.library("skl", "Path"), List.of()), new Object[] {e.path});
+            Object failure = new Value.Record(new Named(types.library("skl.files", "IoFailure"), List.of()), new Object[] {path, e.getMessage()});
+            throw new Raised(new Value.Variant(new Named(types.library("skl.files", "IoError"), List.of()), e.kind, failure));
+        }
+    }
+
     /** The functions that Kilan cannot express. */
     private Object callForeign(Code code, Object self, Object[] arguments) {
         Function function = code.function();
@@ -803,6 +876,10 @@ public final class Interpreter {
                 sleep((Long) arguments[0]);
                 yield null;
             }
+            case "skl.program_arguments" -> vector(Type.STRING, program.arguments.toArray());
+            case "skl.files.open_reading", "skl.files.open_writing", "skl.files.read_piece", "skl.files.write_piece", "skl.files.finish", "skl.files.close",
+                "skl.files.target_of", "skl.files.create_beside", "skl.files.rename", "skl.files.names_in", "skl.files.info_of",
+                "skl.files.create_directories", "skl.files.remove_entry" -> callFiles(function.name(), arguments);
             case "skl.replace" -> {
                 Value.Reference reference = open(arguments[0]);
                 reference.content = Value.share(arguments[1]);
@@ -817,6 +894,17 @@ public final class Interpreter {
             }
             case "skl.memory.capacity" -> (long) ((Value.Buffer) self).items.length;
             case "skl.memory.length" -> (long) ((Value.Buffer) self).length;
+            case "skl.memory.slice" -> {
+                Value.Buffer buffer = (Value.Buffer) self;
+                long first = (Long) arguments[0];
+                long last = (Long) arguments[1];
+                if (first < 0 || first > last || last > buffer.length) {
+                    throw new Defect("a buffer with " + buffer.length + " elements has no part from " + first + " to " + last);
+                }
+                Object[] items = Arrays.copyOfRange(buffer.items, (int) first, (int) last);
+                Arrays.stream(items).forEach(Value::share);
+                yield new Value.Buffer(buffer.type, items, items.length);
+            }
             case "skl.memory.at" -> {
                 Value.Buffer buffer = (Value.Buffer) self;
                 yield Value.share(buffer.items[buffer.check((Long) arguments[0])]);
@@ -842,14 +930,7 @@ public final class Interpreter {
                 buffer.items[buffer.length] = null;
                 yield last;
             }
-            case "skl.bytes" -> {
-                byte[] bytes = ((String) self).getBytes(StandardCharsets.UTF_8);
-                Object[] items = new Object[bytes.length];
-                for (int i = 0; i < bytes.length; i++) {
-                    items[i] = bytes[i];
-                }
-                yield new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.BYTE)), items, items.length);
-            }
+            case "skl.bytes" -> buffer(((String) self).getBytes(StandardCharsets.UTF_8));
             case "skl.to_decimal" -> {
                 BigDecimal number = self instanceof Double value ? Numbers.toDecimal(value) : Numbers.parse((String) self);
                 yield number == null ? none() : self instanceof Double ? number : some(Type.DECIMAL, number);

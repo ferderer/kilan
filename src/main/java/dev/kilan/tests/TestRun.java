@@ -97,7 +97,7 @@ public final class TestRun {
             return 2;
         }
         Reach reach = new Reach(program.files(), program.types());
-        Interpreter interpreter = new Interpreter(program.types(), report);
+        Interpreter interpreter = new Interpreter(program.types(), report, List.of());
         Map<String, Count> modules = new TreeMap<>();
         Count total = new Count();
         for (Test test : chosen) {

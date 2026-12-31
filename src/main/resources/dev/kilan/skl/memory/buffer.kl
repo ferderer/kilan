@@ -45,11 +45,7 @@ pub fn resized<T>(self: Buffer<T>, capacity: Int) -> Buffer<T> {
 }
 
 // The elements from 'first' up to, but not including 'last'.
-pub fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> Buffer<T> {
-    var result = buffer<T>(last - first)
-    for index in first..last { result.push(self[index]) }
-    return result
-}
+pub pure foreign fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> Buffer<T>
 
 // Reads UTF-8. None if the bytes are not valid.
 pub pure foreign fn to_string(self: Buffer<Byte>) -> Option<String>

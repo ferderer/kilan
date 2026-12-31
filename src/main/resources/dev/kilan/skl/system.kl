@@ -1,15 +1,22 @@
-// What the operating system offers. More follows with files and the network.
+import skl.collections { Vector }
+
+// What the operating system tells the program.
 pub trait System {
     fn env(self, name: String) -> Option<String>
+
+    // What stands behind the name of the program when it is started.
+    default fn arguments(self) -> Vector<String> { return [] }
 }
 
 record OperatingSystem
 
 impl System for OperatingSystem {
     fn env(self, name: String) -> Option<String> { return environment_variable(name) }
+    fn arguments(self) -> Vector<String> { return program_arguments() }
 }
 
 foreign fn environment_variable(name: String) -> Option<String>
+foreign fn program_arguments() -> Vector<String>
 
 // A program or a test can provide another one.
 default provide fn system() -> System { return OperatingSystem }

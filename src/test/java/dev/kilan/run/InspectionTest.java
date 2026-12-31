@@ -54,7 +54,7 @@ class InspectionTest {
         FunctionDeclaration main = program.files().stream().filter(n -> n.file().name().equals("main.kl")).flatMap(n -> n.file().syntax().declarations().stream())
             .filter(d -> d instanceof FunctionDeclaration f && f.signature().name().equals("main")).map(d -> (FunctionDeclaration) d).findFirst().orElseThrow();
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        new Interpreter(program.types(), new PrintStream(output, true, StandardCharsets.UTF_8)).run(main);
+        new Interpreter(program.types(), new PrintStream(output, true, StandardCharsets.UTF_8), List.of()).run(main);
         return output.toString(StandardCharsets.UTF_8).strip().replaceAll("\\R", "/");
     }
 
