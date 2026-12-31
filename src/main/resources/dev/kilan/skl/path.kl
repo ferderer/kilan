@@ -15,7 +15,7 @@ pub fn to_path(self: String) -> Path {
 
 // For names from outside, such as those of uploaded files. None if the result could be outside of this directory.
 // Symbolic links are not followed, so one that leads outside is not noticed.
-pub fn within(self: Path, relative: String) -> Option<Path> {
+pub fn child(self: Path, relative: String) -> Option<Path> {
     const is_outside = relative.starts_with("/") || relative.contains("\u{0}") || relative.contains("\\") || relative.split("/").any(name => name == "..")
     return is_outside ? None : Some("{self}/{relative}".to_path())
 }
