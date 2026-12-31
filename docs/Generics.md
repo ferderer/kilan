@@ -77,7 +77,7 @@ It bears directly on questions 1 and 5:
 
 Stage 3 of the type checker (sets of errors) waited for this, because it relies on type parameters for errors. It works now.
 
-Step 1 is done. The comparison of the models is a separate paper in the project, `Kilan-Generics-Models.md`.
+Step 1 is done. The comparison of the models is a separate paper, `Generics-Models.md`.
 
 ## 7. Traits as concepts
 

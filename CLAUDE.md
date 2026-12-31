@@ -47,6 +47,9 @@ The [language design specification](docs/Kilan-Specification-v0.1-draft.md) has 
 |---|---|
 | `docs/Kilan-Core.md` | **The specification that applies.** Rules, grammar (§13), acceptance cases (§14), open points (§15) |
 | `docs/Generics.md`, `docs/Memory-Model.md` | Reasons for the rules on traits and generics, on values, references and resources |
+| `docs/Generics-Models.md`, `docs/Text-Models.md` | Comparisons of languages behind decisions that are made |
+| `docs/Concurrency.md`, `docs/Backends.md` | Working papers; what is not marked as decided is a proposal |
+| `docs/Roadmap.md` | Content of the library, work packages, their order and state |
 | `src/main/java/dev/kilan/syntax` | Lexer, parser, syntax tree |
 | `src/main/java/dev/kilan/names` | Modules, visibility, the meaning of names |
 | `src/main/java/dev/kilan/types` | Types, services, and the analyses that follow: `Flow` (lost changes), `Lifetimes` (resources), `Reach` (what a test can reach) |
@@ -55,7 +58,7 @@ The [language design specification](docs/Kilan-Specification-v0.1-draft.md) has 
 | `src/main/resources/dev/kilan/skl` | The library |
 | `example` | A small insurance application that follows Recursive Modulith |
 
-Comparisons, working papers and the roadmap with its work packages are in the Claude project "Kilan", not here. The documents above exist in both places; the ones here are the original, and a change is copied to the project.
+The documents also exist in the Claude project "Kilan", there with the prefix `Kilan-`. The ones here are the original, and a change is copied to the project.
 
 ## Build and test
 
@@ -100,10 +103,10 @@ Code, comments, documents and commit messages are in English. Discussions with t
 
 ## Git
 
-- `feature/parser` is the common branch until the first merge into `main`. Never push to `main`.
-- One branch per work package, `work/<package>-<topic>` such as `work/a2-algorithms`, always from the current `feature/parser`: `git fetch origin && git switch -c work/a2-algorithms origin/feature/parser`.
-- Stay current by rebasing, never by merging: `git fetch origin && git rebase origin/feature/parser`. After it, push only with `git push --force-with-lease`, and only your own branch.
+- `main` is protected. Every change arrives there through a pull request, which the author merges.
+- One branch per work package, `work/<package>-<topic>` such as `work/a2-algorithms`, always from the current `main`: `git fetch origin && git switch -c work/a2-algorithms origin/main`. Never branch off another work branch.
+- Stay current by rebasing, never by merging: `git fetch origin && git rebase origin/main`. After it, push only with `git push --force-with-lease`, and only your own branch.
 - Only one branch at a time changes the type checker.
-- Push after the author has agreed.
+- Push the branch after the author has agreed.
 - Commit as `Vadim Ferderer <1075387+ferderer@users.noreply.github.com>`. Set it once per clone: `git config user.name "Vadim Ferderer" && git config user.email "1075387+ferderer@users.noreply.github.com"`.
 - Few, self-contained commits; each one builds and is green. The message says what changes, in the imperative, without "wip" and without attribution lines such as `Co-Authored-By`.

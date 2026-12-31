@@ -1353,7 +1353,7 @@ Use results to remove unnecessary features or revise prior decisions. The stated
 
 | ID | Question | Why it matters |
 |---|---|---|
-| O-16 | Decided: `var self` replaces `mut`, and shared state is behind a `Ref` (`Kilan-Memory-Model.md`) | Takes precedence over §7, §8 and §11 of this document |
+| O-16 | Decided: `var self` replaces `mut`, and shared state is behind a `Ref` (`Memory-Model.md`) | Takes precedence over §7, §8 and §11 of this document |
 | O-01 | What exact observational semantics distinguish a snapshot value, non-owning share, live identity and service authority? | Foundation for all safety and compiler rules |
 | O-02 | How are invalidation, materialisation and exclusive writes verified under aliases and separate compilation? | Avoid hidden races, unsound optimisations and unbounded compile complexity |
 | O-03 | How do automatic transfers, explicit consuming operations and non-copyable resources interact with cleanup and failure? | Precise RAII and absence of moved-from states |
