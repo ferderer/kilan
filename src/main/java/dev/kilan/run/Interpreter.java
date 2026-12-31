@@ -29,6 +29,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -45,6 +46,9 @@ import java.util.stream.Stream;
  *
  * <p>Which function a call means depends on types, for example in {@code C.from_items(items)}. Every running function therefore knows its
  * type arguments, and together with the findings of the type checker they give the exact type of every expression.
+ *
+ * <p>An interpreter belongs to one thread. The types are common to all and are their own lock, because every question to them can leave something
+ * behind for the next one.
  */
 public final class Interpreter {
 
@@ -127,9 +131,21 @@ public final class Interpreter {
     private static final Set<String> COMPARISONS = Set.of("==", "!=", "<", "<=", ">", ">=");
     private static final Environment EMPTY = new Environment(Map.of());
 
+    /** What the interpreters of all threads have in common. */
+    private static final class Program {
+
+        volatile PrintStream output;
+        /** The names of the 'provide' functions behind the elements of a collection of services. */
+        final Map<Object, List<String>> serviceNames = Collections.synchronizedMap(new IdentityHashMap<>());
+
+        Program(PrintStream output) {
+            this.output = output;
+        }
+    }
+
+    private final Program program;
     private final Types types;
     private final Facts facts;
-    private PrintStream output;
     private final Map<Function, Definition> traits = new IdentityHashMap<>();
     private final Map<Map<Type.Parameter, Type>, Environment> environments = new HashMap<>();
     private final Map<Expression, Map<Environment, Resolved>> calls = new IdentityHashMap<>();
@@ -144,16 +160,16 @@ public final class Interpreter {
     /** Whether a defect ends only a part of the program, so that resources must be closed. */
     private boolean confined = false;
 
-    public Interpreter(TypeChecker.Result program, PrintStream output) {
-        this.types = program.types();
-        this.facts = program.facts();
-        this.output = output;
+    public Interpreter(TypeChecker.Result result, PrintStream output) {
+        this.program = new Program(output);
+        this.types = result.types();
+        this.facts = result.facts();
         types.traits().forEach(t -> types.functions(t).values().forEach(f -> traits.put(f, t)));
     }
 
     /** Runs a test. The next one can follow even after a defect. */
     public void test(TestDeclaration test, PrintStream output) {
-        this.output = output;
+        program.output = output;
         confined = true;
         run(facts.function(test.function()), test.function());
     }
@@ -185,7 +201,9 @@ public final class Interpreter {
 
     /** The type without parameters and variables. */
     private Type exact(Type type, Environment environment) {
-        return types.complete(types.substitute(types.complete(type), environment.arguments));
+        synchronized (types) {
+            return types.complete(types.substitute(types.complete(type), environment.arguments));
+        }
     }
 
     private Type exact(Expression expression, Frame frame) {
@@ -225,14 +243,20 @@ public final class Interpreter {
             return type;
         }
         for (Type member : union.members()) {
-            int mark = types.mark();
-            boolean fits = types.fits(type, member);
-            types.undo(mark);
-            if (fits) {
+            if (fits(type, member)) {
                 return member;
             }
         }
         throw new IllegalStateException(type + " is not in " + union);
+    }
+
+    private boolean fits(Type type, Type wanted) {
+        synchronized (types) {
+            int mark = types.mark();
+            boolean fits = types.fits(type, wanted);
+            types.undo(mark);
+            return fits;
+        }
     }
 
     // Functions
@@ -272,7 +296,9 @@ public final class Interpreter {
     private Object callTrait(Definition trait, Function function, Environment environment, Object self, Object[] arguments, List<Object> services) {
         Code known = implementations.computeIfAbsent(function, f -> new IdentityHashMap<>()).get(environment);
         if (known == null) {
-            known = implementation(trait, function, environment);
+            synchronized (types) {
+                known = implementation(trait, function, environment);
+            }
             if (known != null) {
                 implementations.get(function).put(environment, known);
             }
@@ -408,7 +434,7 @@ public final class Interpreter {
                         Value.Buffer all = (Value.Buffer) ((Value.Record) value).fields[0];
                         for (int i = 0; i < all.length; i++) {
                             elements.add(all.items[i]);
-                            names.add(serviceNames.getOrDefault(value, List.of()).get(i));
+                            names.add(program.serviceNames.getOrDefault(value, List.of()).get(i));
                         }
                     } else {
                         elements.add(value);
@@ -420,14 +446,11 @@ public final class Interpreter {
         };
     }
 
-    /** The names of the 'provide' functions behind the elements of a collection of services. */
-    private final Map<Object, List<String>> serviceNames = new IdentityHashMap<>();
-
     private Object collection(Type element, List<Object> elements, List<String> names) {
         Type exact = element instanceof Named n && n.definition().syntax() instanceof TraitDeclaration
             ? types.union(elements.stream().map(Interpreter::typeOf).toList(), null) : element;
         Object result = vector(exact, elements.stream().map(Value::share).toArray());
-        serviceNames.put(result, names);
+        program.serviceNames.put(result, names);
         return result;
     }
 
@@ -440,7 +463,7 @@ public final class Interpreter {
         List<Object> elements = new ArrayList<>();
         List<String> names = new ArrayList<>();
         for (int i = 0; i < buffer.length; i++) {
-            String name = serviceNames.getOrDefault(collection, List.of()).get(i);
+            String name = program.serviceNames.getOrDefault(collection, List.of()).get(i);
             if (!hidden.contains(name)) {
                 elements.add(buffer.items[i]);
                 names.add(name);
@@ -510,7 +533,7 @@ public final class Interpreter {
         boolean outer = confined;
         confined = true;
         try {
-            return new Value.Record(success, new Object[] {Value.share(inside(new Scope(List.of()), () -> action.body.call(new Object[0], Supplied.NOTHING)))});
+            return new Value.Record(success, new Object[] {Value.share(inside(new Scope(List.of()), () -> action.body.call(this, new Object[0], Supplied.NOTHING)))});
         } catch (Defect e) {
             Object trace = vector(Type.STRING, e.trace().toArray());
             Object defect = new Value.Record(new Named(types.library("skl", "Defect"), List.of()), new Object[] {e.getMessage(), trace});
@@ -583,7 +606,7 @@ public final class Interpreter {
         String name = function.names().moduleName() + "." + function.name();
         return switch (name) {
             case "skl.print" -> {
-                output.println(arguments[0]);
+                program.output.println(arguments[0]);
                 yield null;
             }
             case "skl.assert" -> {
@@ -889,14 +912,16 @@ public final class Interpreter {
 
     /** What stands for the parameters of a trait that the type satisfies, or null if it does not. */
     private Map<Type.Parameter, Type> argumentsOf(Definition trait, Type self) {
-        int mark = types.mark();
-        Map<Type.Parameter, Type> variables = types.variables(trait.parameters(), new Position(1, 1));
-        boolean fits = types.fits(self, new Named(trait, trait.parameters().stream().map(variables::get).toList()));
-        Map<Type.Parameter, Type> arguments = new HashMap<>();
-        variables.forEach((parameter, type) -> arguments.put(parameter, types.complete(type)));
-        types.undo(mark);
-        arguments.put(trait.self(), self);
-        return fits ? arguments : null;
+        synchronized (types) {
+            int mark = types.mark();
+            Map<Type.Parameter, Type> variables = types.variables(trait.parameters(), new Position(1, 1));
+            boolean fits = types.fits(self, new Named(trait, trait.parameters().stream().map(variables::get).toList()));
+            Map<Type.Parameter, Type> arguments = new HashMap<>();
+            variables.forEach((parameter, type) -> arguments.put(parameter, types.complete(type)));
+            types.undo(mark);
+            arguments.put(trait.self(), self);
+            return fits ? arguments : null;
+        }
     }
 
     // Statements
@@ -1181,9 +1206,9 @@ public final class Interpreter {
         Resolved function = resolve(name, facts.target(name), frame.environment);
         List<Service> services = facts.services(name);
         List<Scope> scopes = frame.scopes;
-        return new Value.Function((arguments, supplied) -> {
+        return new Value.Function((interpreter, arguments, supplied) -> {
             List<Scope> all = services.isEmpty() ? scopes : with(scopes, supplied);
-            return call(function, null, arguments, services.stream().map(s -> supply(s, all)).toList());
+            return interpreter.call(function, null, arguments, services.stream().map(s -> interpreter.supply(s, all)).toList());
         });
     }
 
@@ -1309,7 +1334,7 @@ public final class Interpreter {
         }
         List<Scope> scopes = frame.scopes;
         Environment environment = frame.environment;
-        return new Value.Function((arguments, supplied) -> {
+        return new Value.Function((interpreter, arguments, supplied) -> {
             Frame inner = new Frame(frame.names, environment, false);
             inner.scopes = with(scopes, supplied);
             copies.forEach((name, value) -> inner.variables.put(name, new Place.Variable(value, false)));
@@ -1317,10 +1342,10 @@ public final class Interpreter {
                 inner.variables.put(lambda.parameters().get(i), new Place.Variable(arguments[i], false));
             }
             if (lambda.body() instanceof ExpressionStatement s) {
-                return kept(s.expression(), inner);
+                return interpreter.kept(s.expression(), inner);
             }
             try {
-                execute(lambda.body(), inner);
+                interpreter.execute(lambda.body(), inner);
             } catch (Leave e) {
                 // A 'return' in an expression; the result is already in the frame
             }
@@ -1361,7 +1386,7 @@ public final class Interpreter {
             return isReference(type) ? new Value.Reference(type, content) : record(type, new Object[] {content});
         }
         Value.Function function = (Value.Function) evaluate(call.target(), frame);
-        return function.body.call(arguments(call, frame, false, null), supplied(facts.services(call), frame.scopes));
+        return function.body.call(this, arguments(call, frame, false, null), supplied(facts.services(call), frame.scopes));
     }
 
     /** Calls a declared function. The result is a place if the function returns one. */
