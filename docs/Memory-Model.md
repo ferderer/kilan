@@ -227,25 +227,19 @@ const ids = rows.map(c => c.id).collect()       // compile error: rows is used u
 - An algorithm takes the iterator as an ordinary parameter and advances its own copy. It needs no changing parameter.
 - Several passes need a collection or a `Forward`.
 
-### 2.7 Tasks (preliminary)
+### 2.7 Tasks
 
-These rules apply until concurrency is designed. They only set the boundary:
+`Kilan-Core.md` §12.8 has the rules, `Concurrency.md` the reasons. For memory, they mean:
 
 | Direction | Allowed |
 |---|---|
-| Into a task | Types that satisfy `Value` |
+| Into a task | Types that satisfy `ThreadSafe` |
 | Out of a task, as its result at the end | Everything except resources, also with `Ref` |
-| To other tasks while it runs | Types that satisfy `Value` |
+| Between running tasks | Values in a `Shared` |
 
-A result may contain `Ref`, because no `Ref` came in and none could leave. Once the task has ended, only the result knows these objects.
+A result may contain a `Ref`, because no `Ref` came in and none could leave. Once the task has ended, only the result knows these objects.
 
-Results are collected by returning them, not by writing into a shared list. The syntax is only a sketch:
-
-```kl
-const prices = policies.parallel_map(policy => calculate(policy))
-```
-
-A task belongs to a scope, so outer resources live long enough. State that running tasks change together, such as a cache, needs a type of the SKL with a lock. A repository that keeps its data in a `Ref` can therefore not serve parallel requests.
+A repository that keeps its data in a `Ref` cannot serve parallel requests. With a `Shared` it can.
 
 ### 2.8 Guidance for agents
 
@@ -366,7 +360,7 @@ Of the 14 uses of `mut` in the standard library at the time of this decision, 11
 | E-08 | Collection changed while it is traversed | `add` inside of `for` | ! often | – | ✓ | ✓ the loop keeps the old value |
 | E-09 | Overlapping changes | An object is changed through a second `Ref` during a call on it | – | ✓ partly | ✓ | ✓ for values; ! defect with `Ref`, if not found at compile time |
 | E-10 | Half-finished change after an error | The third of five steps fails | – | – | – | – |
-| E-11 | Data race | Two requests change the same map | – | not examined | ✓ | ✓ no `Ref` enters a task (preliminary) |
+| E-11 | Data race | Two requests change the same map | – | not examined | ✓ | ✓ no `Ref` enters a task |
 | E-12 | Resource used after its scope | A repository kept beyond its transaction | – | – | ✓ | ✓ |
 | E-13 | Resource not closed, or in the wrong order | Connection closed before its transaction | – | – | ✓ mostly | ✓ |
 | E-14 | Hidden copy | A million elements copied because of one `add` | ✓ | ✓ | ✓ explicit | – only when a shared value is written |
@@ -400,14 +394,10 @@ To be tested with the SKL and the prototype:
 
 1. **Is the cautious assumption in 2.5 too strict in practice?** An example with a database cursor should show it.
 2. **Are defects from overlapping access (2.3) rare enough?** Observers and callbacks are the critical cases.
-3. **Failed cleanup:** `cleanup` cannot raise errors. Where is a failure inside of it reported?
 
-To be decided with concurrency:
+To be decided with the native backend:
 
-4. The rules in 2.7, the type with a lock, and what happens to the other tasks if one fails.
-5. Which services can be used by several tasks at once, and how a type says so.
-6. How the type of a callback states that it can run in a task, since a lambda can hide a `Ref`.
-7. Whether tasks share values by atomic counting or receive copies.
+3. Whether tasks share values by atomic counting or receive copies. `Concurrency.md` §8 recommends to mark what enters a task.
 
 ## Sources
 

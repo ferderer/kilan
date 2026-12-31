@@ -76,7 +76,7 @@ Text and JSON use ISO 8601.
 | `Logger` | ○ | Service with `default provide`. Message and the existing `Context`: `log.info("saved", ["id": 7])`. `print` becomes a service as well, which ends the exception in Core §1 |
 | `HttpRequest` and client | ○ | `HttpRequest`, `HttpResponse`, `Url` and a service `HttpClient`. **As the package `dev.kilan.http`: provided by us, but not part of the SKL.** Without the JVM it needs TLS. It is also a good first example of an external package. The server is another package |
 | `Shared<T>`, `Channel<T>` | ○ | With the bound `ThreadSafe`, as named in `Concurrency.md`. `Channel` later |
-| `parallel_map`, `parallel_each` | ○ | Yes, with `both`, `first_of` and `within` |
+| `parallel_map`, `parallel_each` | ○ | Yes, with `both`; `within` once there is a `Clock`. No `first_of`: its result would depend on time |
 | `AtomicInt` | ○ | When a measurement asks for it |
 | `skl.fs` | ○ | Open: comparison of languages first. `Path`, reading and writing bytes and text, directories, writing that replaces a file only when it is complete |
 
@@ -110,7 +110,7 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **A4 Numbers.** Precision and rounding of `Decimal` (Core §15, point 2), functions of §1.8, operations on bits. Starts with a comparison of languages.
 *Done when* `10.0 / 3.0` and the sum of 1,000 amounts have a defined result on every backend.
 
-**A5 Concurrency, decisions.** Points 1 to 5 of `Concurrency.md` §9: way of starting tasks, `ThreadSafe`, `task fn`, cancellation, `guard`, and what happens to a failure in `cleanup` (Core §12.6). Running in another chat.
+**A5 Concurrency, decisions.** Way of starting tasks, `ThreadSafe`, `task fn`, cancellation, `guard`, `Shared`, and what happens to a failure in `cleanup` (Core §12.6).
 *Done when* the rules stand in Core.
 
 ### Group B: builds on A
@@ -131,9 +131,11 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 ### Group C: concurrency and the outside
 
-**C1 Tasks in the compiler and the interpreter** (needs A5). `ThreadSafe`, `task fn`, `guard`, cancellation, `cleanup` after a defect.
+**C1 Tasks in the compiler and the interpreter** (needs A5). Core §12.8 without the functions of the library: `task fn` in the parser, `ThreadSafe`, `guard`, cancellation, `cleanup` after a defect, tasks one after another in a `test`.
+*Done when* the acceptance cases C-89 to C-92 and C-95 hold, and the signatures in Core §12.8 are examples that the parser checks.
 
-**C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `first_of`, `within`, `Shared`. `Channel` with the first program that needs it.
+**C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`; `within` once B3 has a `Clock`. `Channel` with the first program that needs it.
+*Done when* C-93, C-94 and C-96 hold, also under load with real parallelism.
 
 **C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform.
 
@@ -185,7 +187,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 |---|---|
 | A2 | Done; Core §8.1 and §8.3 |
 | A3 | Done; Core §5 and §4.1 |
-| A5 | Analysis exists, decisions open |
+| A5 | Done; Core §12.8, reasons in `Concurrency.md` |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

@@ -1,8 +1,8 @@
 # Kilan Concurrency
 
-**Working paper · 2026-12-31 · ideas of the author with an assessment; only what is marked as decided is decided**
+**2026-12-31 · decided by the author; the rules are in `Kilan-Core.md` §12.8, this document gives the reasons. §8 on the implementation is a proposal**
 
-It answers questions 4 to 7 of `Memory-Model.md` §7 with proposals. ⚙ marks what was tried with the prototype. Tasks were replaced by functions that run at once, so this tests types, errors and scopes, not parallel execution.
+⚙ marks what was tried with the prototype. Tasks were replaced by functions that run at once, so this tests types, errors and scopes, not parallel execution.
 
 ## 1. Ideas of the author
 
@@ -39,23 +39,26 @@ Java met point 4 as well: with JDK 27, `StructuredTaskScope` got a third type pa
 
 ## 4. What may enter a task
 
-**Candidate:** a marker trait `ThreadSafe` (idea and name of the author). The compiler checks it and adds it by itself where it follows from the structure of a type, as with `Value`. It is no unchecked promise like an annotation in Java.
+**Decided:** a marker trait `ThreadSafe` (idea and name of the author). The compiler checks it and adds it by itself where it follows from the structure of a type, as with `Value`. It is no unchecked promise like an annotation in Java.
 
 | Type | `Value` | `ThreadSafe` |
 |---|---|---|
 | Records, unions, collections of such types | yes | yes |
 | `Shared<T>`, `Channel<T>`, `AtomicInt` | no | yes |
-| Record that contains only shareable parts, also a resource | – | yes |
+| Record that contains only such parts | – | yes |
 | `Ref<T>` | no | no |
-| Foreign resource, such as a connection or a transaction | no | no, unless its package promises it |
+| Resource, such as a connection or a transaction | no | no, unless its package promises it |
 | Function | no | only `task fn` |
 
 - A trait for a service states it: `trait LlmClient: ThreadSafe`. An `impl` with a `Ref` inside is then an error at the `impl`.
-- **Decided on 2026-12-31:** the marker stands at the trait, not at its use. `using (policies: Policies & ThreadSafe)` does not exist, until an example needs it.
+- The marker stands at the trait, not at its use. `using (policies: Policies & ThreadSafe)` does not exist, until an example needs it.
 - Only services that cross the border into a task need it. What is built inside of the task, such as a repository of the request, does not.
-- `impl ThreadSafe for Pool {}` by hand is a promise that the compiler cannot check. It is allowed only for resources with a foreign handle, in packages with `foreign = true`.
+- `impl ThreadSafe for Pool {}` by hand is a promise that the compiler cannot check. A resource is an object that can be changed through every access to it, so its fields say nothing: a file whose only field is an `Int` would otherwise count as safe. The promise is allowed only for resources, in packages with `foreign = true`.
 - It excludes data races, but not wrong sequences: `if !repo.exists(id) { repo.save(draft) }` can still run twice at the same time. Such steps need one function of the service, or a transaction.
 - A callback that runs in a task has the type `task fn(T) -> U raises E`. Everything that such a lambda captures, services included, must be `ThreadSafe`.
+- **Why this must be stated.** The compiler could follow a callback from `parallel_each` down to the function that starts tasks. Then the body of a library function would decide what its callers may do, against the rule that generic code is checked against its signature. For a callback that is stored, such as `Route.handle`, it could only suspect every function that is stored in a `Route` anywhere. With `task fn`, each step is a local check, and the error appears where the `Ref` is captured.
+- No callee has to be examined: without module state, a function reaches only its arguments and its services.
+- **Why `task`.** `async` promises a result that must be awaited, as in JavaScript, C# and Rust. `thread_safe` would be the only keyword of two words. `pure` has a meaning already, and it is a promise, while `task` is checked.
 - Eight tasks on one database transaction, a classic mistake, are thereby a compile error.
 - Services that a task needs are built before it starts. Otherwise two tasks could build the same one.
 - Results may contain a `Ref`, as in §2.7. Resources may not leave.
@@ -82,8 +85,6 @@ pub fn parallel_map<T: ThreadSafe, U, E, F, I: InputIterator<T, E>>(
 
 pub fn both<A, B, E, F>(
     first: task fn() -> A raises E, second: task fn() -> B raises F) -> Both<A, B> raises E | F
-
-pub fn first_of<T, E>(actions: Vector<task fn() -> T raises E>) -> T raises E
 ```
 
 The sample becomes ⚙:
@@ -99,7 +100,8 @@ fn extract_all(entries: Vector<String>, limit: Int) -> Vector<ParishEntryScan>
 
 - A call returns when all of its tasks have ended. An orphan cannot be written, so no rule is needed.
 - `raises E | F` names every error ⚙. Points 3 and 4 do not arise.
-- Results have the order of the input. If several tasks fail, the first in time counts.
+- **`parallel_map` gives the same result and the same error as a loop,** no matter which task is faster, as long as the items share no changing state such as a `Shared`. Results have the order of the input. If a task fails, no new one starts, later ones are cancelled, earlier ones run to their end, and the error of the first item in the order of the input counts. The price is the wait for the earlier ones. Later items may already have had effects, which a loop would not have reached.
+- `both` cannot promise this: one side can be endless, such as a server. A failure of one side cancels the other at once. Only if both fail by themselves at the same time, time decides.
 - `limit` is required. The iterator is read only as fast as tasks finish, so a large file does not fill the memory.
 - A server is the same with a variant without results: `parallel_each(system.requests(), 1000, request => ...)`.
 
@@ -107,12 +109,14 @@ fn extract_all(entries: Vector<String>, limit: Int) -> Vector<ParishEntryScan>
 |---|---|
 | Same work for many | `parallel_map`, `parallel_each` |
 | Different work | `both`, nested if necessary |
-| The fastest answer, or a time limit | `first_of`, `within` |
+| A time limit | `within`, together with `Clock` |
 | Refresh in the background | `both` around the server |
 | Start something deep inside that outlives the call | Send it through a `Channel` to a `parallel_each` further out |
 | Any graph of dependencies | Only with nesting; A is better here |
 
-**Recommendation: B.** A can be added later without breaking a program, if an example needs it. Removing it later would not be possible.
+`first_of`, which returns the fastest answer, is left out: its result would depend on time by design, and no program needs it yet.
+
+**Decided: B.** A can be added later without breaking a program, if an example needs it. Removing it later would not be possible.
 
 ### Example: web server
 
@@ -168,31 +172,67 @@ A simplified version with one request per task, services per request, `all Route
 - A response that is streamed must be written inside of the `with (request)`, because it can use services of the request.
 - **Two things become necessary:** a boundary for defects, so that an index error gives a response with status 500 (§6), and a `Channel` for work after the response and for messages between connections.
 
-## 6. Failure and cancellation
+## 6. Three ways to end early
 
-1. **An error** cancels the other tasks of the call, waits for their end, and then leaves the call.
-2. **Isolation** is written by the program: `parallel_map(items, 8, i => capture(() => work(i)))` returns a `Vector<Result<...>>` ⚙. No supervisor is needed.
-3. **Cancellation is not an error.** Otherwise every function that waits would have to declare it. It takes effect where a task waits (input and output, `receive`, `sleep`, a lock, the end of inner tasks), runs `cleanup`, and cannot be caught. A loop that only calculates is not interrupted.
-4. **Proposal `guard`:** `guard(action: task fn() -> T raises E) -> Result<T, Defect> raises E` is the boundary for defects (point 6). It starts no task but runs in the current one. Only the rule for what may enter is that of a task, so nobody sees half-changed objects afterwards. It is a scope: after a defect, its resources are cleaned up. A `Shared` that was locked gets back its old content; the price is a copy of the buffer at the first change after each `lock`.
-5. **A commit that is cancelled** can have happened or not. That is a matter of the database library, which should finish it.
-6. **Defects** (Core §15, point 3). Isolation is sound here, because a task shares no `Ref`: whatever was half changed is lost with it. The exception is a `Shared` that was locked. Proposal: a defect stops the program, except at a boundary that a server states explicitly. There `cleanup` must run, as Core §12.7 already requires for tests.
+| | Error | Defect | Cancellation |
+|---|---|---|---|
+| Cause | Expected, such as a missing file | Mistake in the program | Nobody needs the result any more |
+| In the signature | `raises` | no | no |
+| Stopped by | `catch` | `guard` | nothing; it ends the task |
+| `cleanup` runs | yes | only if the program continues | yes |
+
+**Errors.** §5 states which one leaves a call. Isolation is written by the program: `parallel_map(items, 8, i => capture(() => work(i)))` returns a `Vector<Result<...>>` ⚙. No supervisor is needed.
+
+**Cancellation.** If it were an error, every function that waits would have to declare it. It takes effect only where a task waits: input and output, `sleep`, `update` of a `Shared`, the end of inner tasks. A loop that only calculates is not interrupted, and neither is `cleanup`. A commit that is cancelled can have happened or not; the database library should finish it.
+
+**Defects.** A defect stops the program, also from inside of a task. A server needs a boundary:
+
+```kl
+pub fn guard<T, E>(action: task fn() -> T raises E) -> Result<T, Defect> raises E
+```
+
+- It starts no task, but runs in the current one, so a request needs only one.
+- It accepts only what may enter a task. What was half changed is therefore out of reach afterwards.
+- It is a scope. After a defect, its resources are cleaned up, as Core §12.7 already does for tests.
+
+**Failures inside of `cleanup`** (Core §12.6). Nothing new is needed:
+
+- `cleanup` cannot raise errors, so the compiler already demands a `catch` inside of it ⚙. The author of the resource decides there, for example to write to a log that the resource contains.
+- A defect inside of `cleanup` is a defect like any other. The remaining resources are still cleaned up if the program continues, and the first defect counts. The interpreter does this already.
+- **What can fail at the end and matters is a function with a callback, not a `with`.** Such a function can raise errors: `write_file(path, writer => ...)` flushes, closes and reports a full disk. `parallel_map` is a function for the same reason.
 
 ## 7. Common state
 
 ### `Shared<T: ThreadSafe>`
 
 ```kl
-with (entries = cache.lock()) {
+const id = counter.update(n => n + 1)
+
+cache.update(old => {
+    var entries = old
     entries.put(key, value)
-}
-const current = cache.snapshot()
+    return entries
+})
+
+const current = cache.get()
 ```
 
-- **The dot must not go through it,** unlike with `Ref`. `shared.count = shared.count + 1` would lock twice and lose changes.
-- `lock` returns a resource. The scope rule already prevents that it is kept.
-- **Not reentrant.** A second `lock` by the same task would give two accesses to one object, which §2.3 of the memory model forbids. It is a defect. `ReentrantLock` can be used on the JVM with a check of `isHeldByCurrentThread`.
-- `snapshot` takes constant time, because values are shared. Readers then need no lock. The price: the next write copies the buffer once.
-- Two locks in different order can still block each other. The type does not prevent this.
+Two functions are enough:
+
+```kl
+pub fn get<T: ThreadSafe>(self: Shared<T>) -> T
+pub fn update<T: ThreadSafe, E>(self: Shared<T>, change: fn(T) -> T raises E) -> T raises E
+```
+
+- `update` calls the function once, while no other task can change the content, and returns the new value.
+- **Whatever ends the function early, the old content stays:** an error ⚙, a defect or a cancellation. No rule for restoring is needed.
+- Nothing locked can leave, because the program receives a value and not access.
+- `get` takes constant time and never waits for a long `update`. Whoever reads works with the value as it was.
+- An `update` inside of an `update` of the same object is a defect. With two objects in different order, two tasks can block each other; the type does not prevent this.
+- **The price is a copy of the changed buffers for each `update`.** With a `Map<Int, Int>` in the interpreter, one `update` took about 0.15 ms with 100 entries and 0.5 ms with 100,000 (1,000 updates, one run each). A `SortedMap` copies only the nodes along one path.
+- `counter.update(n => n + 1)` replaces `AtomicInt`.
+
+A version with `with (entries = cache.lock())` was examined. It works in place, but needs a type through which the dot goes, a rule against using it after a defect, and a way for `cleanup` to know how its block ended.
 
 ### `Channel<T: ThreadSafe>`
 
@@ -204,7 +244,7 @@ const current = cache.snapshot()
 ### Atomics
 
 - `AtomicBool`: its main uses are cancellation (§6) and "only once" (a service). **Leave it out.**
-- `AtomicInt`: identical in meaning to `Shared<Int>`, only faster. Add it when a measurement asks for it, with sequential consistency as the only order.
+- `AtomicInt`: identical in meaning to `Shared<Int>` with `update`, only faster. Add it when a measurement asks for it, with sequential consistency as the only order.
 
 ## 8. Implementation
 
@@ -218,6 +258,8 @@ foreign fn wait_for_one<T, E>(self: Tasks<T, E>) -> T raises E
 ```
 
 The compiler knows only `task fn` and `ThreadSafe`. A failed task must also interrupt the caller while it waits for the next item; this is the duty of the runtime.
+
+**In a `test`, tasks run one after another,** in the order of the input. All functions of §5 allow this. A `test` therefore gives the same result in every run, also with `Shared`, and can be skipped if it is green and unchanged. Mistakes that only appear with real parallelism are found by `verify`.
 
 ### Configuration
 
@@ -253,15 +295,11 @@ The compiler knows only `task fn` and `ThreadSafe`. A failed task must also inte
 
 Everything can run one after another in the playground. B allows this; a `Channel` does not, without switching stacks.
 
-## 9. Decisions
+## 9. Later
 
-1. A or B for starting tasks (recommended: B)
-2. `ThreadSafe` and `task fn` (§4)
-3. Cancellation as a third way out, beside errors and defects
-4. Boundary for defects, and `cleanup` after them; required for the web server
-5. `Shared` with `lock` and `snapshot`, not reentrant
-6. `Channel` and `AtomicInt` later, no `AtomicBool`
-7. QBE: threads first, fibers later
+- `Channel` with the first program that needs it, and `within` together with `Clock`
+- `AtomicInt` after a measurement; no `AtomicBool`
+- In QBE threads first, fibers later
 
 ## Sources
 
