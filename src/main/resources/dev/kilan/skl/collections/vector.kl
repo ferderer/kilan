@@ -1,4 +1,4 @@
-import skl { Option, ToText }
+import skl { Equatable, Option, ToText }
 import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess, Writable }
 import skl.memory { Buffer, buffer }
 
@@ -18,6 +18,15 @@ pub fn add<T>(var self: Vector<T>, value: T) {
 pub fn remove_last<T>(var self: Vector<T>) -> Option<T> {
     if self.is_empty() { return None }
     return Some(self.items.pop())
+}
+
+// Leaves only one of equal neighbours. After sorting, no item occurs twice.
+pub fn remove_repeated<T: Equatable>(var self: Vector<T>) {
+    var result: Vector<T> = []
+    for item in self {
+        if result.is_empty() || result[result.size() - 1] != item { result.add(item) }
+    }
+    self = result
 }
 
 impl<T> FromItems<T> for Vector<T> {

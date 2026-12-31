@@ -9,6 +9,9 @@ pub trait Comparable {
 
 pub enum Ordering { Less, Equal, Greater }
 
+// For several keys: a.name.compare(b.name).then(a.age.compare(b.age))
+pub fn then(self: Ordering, next: Ordering) -> Ordering { return self == Equal ? next : self }
+
 impl Comparable for Int {
     fn compare(self, other: Self) -> Ordering {
         if self == other { return Equal }

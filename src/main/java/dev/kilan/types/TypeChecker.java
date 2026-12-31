@@ -1405,6 +1405,20 @@ public final class TypeChecker {
         return missing.size() == union.members().size() ? "" : list(missing) + " has none; use 'match'";
     }
 
+    /** Reports the first type argument that does not satisfy its bound, and tells whether all do. */
+    private boolean checkBounds(Call call, Function function, Map<Type.Parameter, Type> substitution) {
+        List<Type> missing = types.missingBound(function.typeParameters(), substitution);
+        if (missing != null) {
+            Type bound = types.complete(missing.get(1));
+            boolean found = substitution.values().stream().noneMatch(t -> types.resolve(t) instanceof Type.Variable);
+            error(call.at(), "'" + types.complete(missing.get(0)) + "' does not implement '" + (found || !(bound instanceof Named n) ? bound : n.definition()) + "'",
+                "'" + function.name() + "' requires it" + (bound instanceof Named h && h.definition().isFromLibrary("skl.collections", "Hashable")
+                    && types.resolve(missing.get(0)) instanceof Named n && n.isRecord() && types.isEquatable(n) ? "; whoever defines '==' must implement 'Hashable' as well" : ""));
+            substitution.values().forEach(t -> types.unify(t, Special.UNKNOWN));
+        }
+        return missing == null;
+    }
+
     private Type invoke(Call call, Function function, Map<Type.Parameter, Type> substitution, Type expected) {
         facts.targets.put(call, new Facts.Target(function, substitution));
         watch(substitution, function);
@@ -1446,8 +1460,12 @@ public final class TypeChecker {
             }
         });
         types.grow(growing);
-        // Lambdas come last, because the other arguments tell the types of their parameters
+        // Lambdas come last, because the other arguments tell the types of their parameters, some of them through a bound such as 'R: Forward<T>'
+        boolean fits = true;
         for (boolean lambdas : new boolean[] {false, true}) {
+            if (lambdas && call.arguments().stream().anyMatch(a -> a instanceof Lambda)) {
+                fits = checkBounds(call, function, substitution);
+            }
             for (int i = 0; i < parameters.size(); i++) {
                 Expression argument = call.arguments().get(i);
                 if (argument instanceof Lambda != lambdas) {
@@ -1470,14 +1488,8 @@ public final class TypeChecker {
                 variable.bound = type;
             }
         });
-        List<Type> missing = types.missingBound(function.typeParameters(), substitution);
-        if (missing != null) {
-            Type bound = types.complete(missing.get(1));
-            boolean found = substitution.values().stream().noneMatch(t -> types.resolve(t) instanceof Type.Variable);
-            error(call.at(), "'" + types.complete(missing.get(0)) + "' does not implement '" + (found || !(bound instanceof Named n) ? bound : n.definition()) + "'",
-                "'" + function.name() + "' requires it" + (bound instanceof Named h && h.definition().isFromLibrary("skl.collections", "Hashable")
-                    && types.resolve(missing.get(0)) instanceof Named n && n.isRecord() && types.isEquatable(n) ? "; whoever defines '==' must implement 'Hashable' as well" : ""));
-            substitution.values().forEach(t -> types.unify(t, Special.UNKNOWN));
+        if (fits) {
+            checkBounds(call, function, substitution);
         }
         for (Provision provision : call.using()) {
             Optional<Argument> service = function.using().stream().filter(a -> a.name().equals(provision.name().orElseThrow())).findFirst();
