@@ -347,21 +347,23 @@ class ProgramTest {
         "fn f(var self: A, i: Int) -> var Int { return self.all[i] }~",
         "fn f(var self: A) -> var Int { return self.first().rest[0] }~",
         "fn f(var self: A) { self = A([]) }~",
-        "fn f(self: A) { self = A([]) }~ 2:17: 'self' cannot be changed (write 'var self' in the signature)",
-        "fn f(self: A) -> var Int { return self.all[0] }~ 2:1: only a function with 'var self' can return a place (without 'var' after '->' the result is a value)",
-        "fn f(var self: A) -> var Int { return 1 }~ 2:32: the result must be a place that starts at 'self' (such as 'return self.items[position]')",
-        "fn f(var self: A, b: B) -> var Int { return b.all[0] }~ 2:38: the result must be a place that starts at 'self' (such as 'return self.items[position]')",
-        "impl Value for A {}~ 2:1: 'Value' cannot be implemented (every type without 'Ref' and without a resource satisfies it)",
-        "impl Equatable for A { | fn equals(self, other: Self) -> Bool { return true } | }~ 2:1: only an opaque record can define its own '==' (all other types are compared by their content)",
+        "fn f(self: A) { self = A([]) }~ 3:17: 'self' cannot be changed (write 'var self' in the signature)",
+        "fn f(self: A) -> var Int { return self.all[0] }~ 3:1: only a function with 'var self' can return a place (without 'var' after '->' the result is a value)",
+        "fn f(var self: A) -> var Int { return 1 }~ 3:32: the result must be a place that starts at 'self' (such as 'return self.items[position]')",
+        "fn f(var self: A, b: B) -> var Int { return b.all[0] }~ 3:38: the result must be a place that starts at 'self' (such as 'return self.items[position]')",
+        "impl Value for A {}~ 3:1: 'Value' cannot be implemented (every type without 'Ref' and without a resource satisfies it)",
+        "impl Equatable for A { | fn equals(self, other: Self) -> Bool { return true } | }~ 3:1: only an opaque record can define its own '==' (all other types are compared by their content)",
         "impl Equatable for B { | fn equals(self, other: Self) -> Bool { return true } | }~",
+        "impl Hashable for A { | fn hash(self) -> HashCode { return hash_of(1) } | }~ 3:1: only an opaque record can define its own hash code (all other types are compared by their content)",
+        "impl Hashable for B { | fn hash(self) -> HashCode { return hash_of(1) } | }~",
         "impl Resource for A { | fn cleanup(self) {} | }~",
         "fn f(a: Ref<A>) { a.all[0] = snapshot(a).all[1] }~",
-        "const a = Ref(1)~ 2:11: this value is not constant (a module and the predefined fields of an enum are not computed at run time)",
-        "record C { a: Ref<Int> = Ref(1) }~ 2:26: this value is not constant (a module and the predefined fields of an enum are not computed at run time)",
+        "const a = Ref(1)~ 3:11: this value is not constant (a module and the predefined fields of an enum are not computed at run time)",
+        "record C { a: Ref<Int> = Ref(1) }~ 3:26: this value is not constant (a module and the predefined fields of an enum are not computed at run time)",
     })
     void checksChanges(String declaration, String expected) {
         assertEquals(expected == null ? "" : "a.kl:" + expected, check(Map.of("a.kl",
-            "import skl { Equatable, Ref, Resource, Value, snapshot }\n" + declaration.replace(" | ", "\n")
+            "import skl { Equatable, Ref, Resource, Value, snapshot }\nimport skl.collections { HashCode, Hashable, hash_of }\n" + declaration.replace(" | ", "\n")
                 + "\nrecord A { all: B }\npub opaque record B { all: Int }")));
     }
 

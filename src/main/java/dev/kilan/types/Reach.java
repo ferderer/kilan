@@ -44,7 +44,7 @@ public final class Reach {
 
     /** What the compiler and foreign functions create without a name in the program, such as the range in {@code 0..10}. */
     private static final Map<String, List<String>> CREATED = Map.of("skl", List.of("Some", "None"), "skl.iteration", List.of("Range", "Steps"),
-        "skl.collections", List.of("Vector", "Entry"), "skl.memory", List.of("Buffer"), "skl.inspection", List.of("Field", "Member", "Variant", "FieldValue"));
+        "skl.collections", List.of("Vector", "Entry", "HashCode"), "skl.memory", List.of("Buffer"), "skl.inspection", List.of("Field", "Member", "Variant", "FieldValue"));
 
     private final Types types;
     private final Facts facts;

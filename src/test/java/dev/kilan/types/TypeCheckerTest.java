@@ -19,7 +19,7 @@ class TypeCheckerTest {
     private static final String IMPORTS = """
         import skl { Comparable, Equatable, Option, Ordering, Ref, Result, capture, print, snapshot }
         import skl.algorithms { find, reverse, swap }
-        import skl.collections { Map, Set, Vector }
+        import skl.collections { HashCode, Hashable, Map, Set, Vector, hash_of }
         """;
 
     private static final String DECLARATIONS = """
@@ -212,6 +212,17 @@ class TypeCheckerTest {
         "fn f() -> Int { return }~ 1:17: 'return' needs a value of type 'Int'",
         "fn f<T>(a: T, b: T) -> Bool { return a == b }~ 1:38: values of type 'T' cannot be compared (state the bound 'T: Equatable')",
         "fn f<T: Equatable>(a: T, b: T) -> Bool { return a == b }~ ``",
+        "fn f<T: Hashable>(a: T, b: T) -> Bool { return a == b && hash_of(a) == hash_of(b) }~ ``",
+        "fn f<T: Equatable>(a: T) { hash_of(a) }~ 1:28: 'T' does not implement 'Hashable' ('hash_of' requires it)",
+        "pub opaque record Tag { n: Int } | impl Equatable for Tag { fn equals(self, other: Self) -> Bool { return true } } | fn f(a: Tag) { hash_of(a) }~ "
+            + "3:16: 'Tag' does not implement 'Hashable' ('hash_of' requires it; whoever defines '==' must implement 'Hashable' as well)",
+        "record A { a: Option<Int>, b: Option<fn()> } | fn f(a: A) -> Bool { return a == a }~ "
+            + "2:29: values of type 'A' cannot be compared (they contain a function or a trait)",
+        "fn f(a: Vector<Vector<fn()>>) -> Bool { return a == a }~ 1:48: values of type 'Vector<Vector<fn()>>' cannot be compared (they contain a function or a trait)",
+        "fn f(a: Map<fn(), Int>) { a.size() }~ ``",
+        "fn f(a: Map<Int, fn()>) { a.contains(1) }~ ``",
+        "fn f(a: Map<Int, fn()>) -> Bool { return a == a }~ 1:42: values of type 'Map<Int, fn()>' cannot be compared (they contain a function or a trait)",
+        "record Tree { name: String, parts: Map<String, Tree> } | fn f(a: Tree) -> Bool { return hash_of(a) == hash_of(a) }~ ``",
         "fn f<T>(a: T) -> T { return 1 }~ 1:29: expected 'T', found 'Int'",
         "record A { a: A }~ 1:1: 'A' contains itself, so no value of it can be created (use 'Option<A>' or a collection)",
         "record A { a: Option<A> }~ ``",

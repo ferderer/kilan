@@ -1,0 +1,12 @@
+import skl { Equatable }
+
+// What the keys of a 'Map' need. Satisfied by every type that is 'Equatable'. Only an opaque record that defines its own '==' implements it itself:
+// it returns 'hash_of' what it compares, so that equal values have equal hash codes.
+pub trait Hashable: Equatable {
+    fn hash(self) -> HashCode
+}
+
+// Changes from run to run, so that nobody can choose keys that collide. Nothing outside of the collections can see it.
+pub opaque record HashCode { number: Int }
+
+pub fn hash_of<T: Hashable>(value: T) -> HashCode { return value.hash() }

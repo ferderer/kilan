@@ -24,6 +24,7 @@ import java.math.MathContext;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -139,6 +140,7 @@ public final class Interpreter {
     /** The innermost scope, to which new resources belong. */
     private Scope active = new Scope(List.of());
     private int depth = 0;
+    private final long seed = new SecureRandom().nextLong();
     /** Whether a defect ends only a part of the program, so that resources must be closed. */
     private boolean confined = false;
 
@@ -245,6 +247,9 @@ public final class Interpreter {
         }
         if (target.trait().isFromLibrary("skl", "Equatable")) {
             return equal(self, arguments[0]);
+        }
+        if (target.trait().isFromLibrary(COLLECTIONS, "Hashable")) {
+            return new Value.Record(new Named(types.library(COLLECTIONS, "HashCode"), List.of()), new Object[] {hash(self)});
         }
         if (Types.isDescription(target.trait())) {
             return describe(target.function().name(), target.environment().get(target.trait().self()), self, arguments);
@@ -1026,10 +1031,15 @@ public final class Interpreter {
 
     /** What stands before a dot or an index. The way leads through a reference to its content. */
     private Place target(Expression expression, Frame frame) {
-        if (isReference(exact(expression, frame))) {
+        if (showsReference(expression)) {
             return new Place.Content(open(evaluate(expression, frame)));
         }
         return place(expression, frame);
+    }
+
+    /** Whether a dot after the expression leads to the content. A type parameter that stands for a 'Ref' does not: its functions belong to the reference. */
+    private boolean showsReference(Expression expression) {
+        return isReference(types.complete(facts.type(expression)));
     }
 
     private static boolean isReference(Type type) {
@@ -1105,7 +1115,7 @@ public final class Interpreter {
             case ListLiteral e -> list(e, frame);
             case Changed e -> place(e.place(), frame);
             case Index e -> {
-                Object object = through(e.target(), read(e.target(), frame), frame);
+                Object object = through(e.target(), read(e.target(), frame));
                 yield call(resolve(e, facts.target(e), frame.environment), object, new Object[] {evaluate(e.index(), frame)});
             }
             case Call e -> call(e, frame);
@@ -1150,8 +1160,8 @@ public final class Interpreter {
         });
     }
 
-    private Object through(Expression expression, Object value, Frame frame) {
-        return isReference(exact(expression, frame)) ? open(value).content : value;
+    private Object through(Expression expression, Object value) {
+        return showsReference(expression) ? open(value).content : value;
     }
 
     private Object member(Member member, Frame frame) {
@@ -1159,7 +1169,7 @@ public final class Interpreter {
         if (found != null) {
             return create(member, found, List.of(), frame);
         }
-        Object object = through(member.target(), evaluate(member.target(), frame), frame);
+        Object object = through(member.target(), evaluate(member.target(), frame));
         if (object instanceof Value.Variant variant) {
             if (!(variant.content instanceof Value.Record record)) {
                 return variant.content;
@@ -1339,7 +1349,7 @@ public final class Interpreter {
         Object self = null;
         if (receiver != null) {
             Expression object = ((Member) call.target()).target();
-            self = receiver.mutable() ? target(object, frame) : through(object, evaluate(object, frame), frame);
+            self = receiver.mutable() ? target(object, frame) : through(object, evaluate(object, frame));
             if (!receiver.mutable() && (changes || isReference(exact(object, frame)) || passesReference(object, frame) || !call.arguments().stream().allMatch(Interpreter::isSimple))) {
                 Value.share(self);
             }
@@ -1548,6 +1558,19 @@ public final class Interpreter {
         return (Boolean) callTrait(trait, function, environment(Map.of(trait.self(), left.type)), left, new Object[] {right});
     }
 
+    /** Never negative, so that a remainder is an index. */
+    private long hash(Object value) {
+        return Value.hash(value, seed, this::hashByImpl) & Long.MAX_VALUE;
+    }
+
+    private Long hashByImpl(Value.Record value) {
+        if (!implementsItself(value.type.definition(), "Hashable")) {
+            return null;
+        }
+        Definition trait = types.library(COLLECTIONS, "Hashable");
+        return (Long) ((Value.Record) callTrait(trait, types.functions(trait).get("hash"), environment(Map.of(trait.self(), value.type)), value, new Object[0])).fields[0];
+    }
+
     private String text(Object value) {
         return Value.text(value, this::textByImpl);
     }
@@ -1562,10 +1585,10 @@ public final class Interpreter {
 
     private final Map<Definition, Set<String>> ownTraits = new IdentityHashMap<>();
 
-    /** Whether an opaque record defines its '==' or its text. */
+    /** Whether an opaque record defines its '==', its hash code or its text. */
     private boolean implementsItself(Definition definition, String trait) {
-        return ownTraits.computeIfAbsent(definition, d -> Stream.of("Equatable", "ToText").filter(name -> types.impls().stream()
-            .anyMatch(i -> i.trait().definition().isFromLibrary("skl", name) && i.target() instanceof Named n && n.definition() == d)).collect(Collectors.toSet()))
+        return ownTraits.computeIfAbsent(definition, d -> Stream.of("Equatable", "Hashable", "ToText").filter(name -> types.impls().stream()
+            .anyMatch(i -> i.trait().definition().isFromLibrary(name.equals("Hashable") ? COLLECTIONS : "skl", name) && i.target() instanceof Named n && n.definition() == d)).collect(Collectors.toSet()))
             .contains(trait);
     }
 

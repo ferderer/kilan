@@ -1,80 +1,156 @@
-import skl { Equatable, Option, ToText }
+import skl { Equatable, None, Option, ToText }
 import skl.iteration { Forward, InputIterator }
 
-// Both search from the start for now. Hashing follows with the interpreter.
-pub opaque record Map<K, V> { entries: Vector<Entry<K, V>> }
-
-pub fn size<K, V>(self: Map<K, V>) -> Int { return self.entries.size() }
-
-pub fn get<K: Equatable, V>(self: Map<K, V>, key: K) -> Option<V> {
-    for entry in self.entries {
-        if entry.key == key { return Some(entry.value) }
-    }
-    return None
+// Keeps the order in which the keys were added.
+//
+// 'slots' contains the entries in this order, removed ones included until the next 'rebuild'. A larger map finds them through 'table':
+// it contains the indexes of the slots, each at the place that follows from the hash code of the key or at the next free one after it.
+pub opaque record Map<K, V> {
+    slots: Vector<Slot<K, V>>,
+    table: Vector<Int>,
+    size: Int,
+    first: Int,
 }
 
-pub fn put<K: Equatable, V>(var self: Map<K, V>, key: K, value: V) {
-    for index in 0..self.entries.size() {
-        if self.entries[index].key == key {
-            self.entries[index].value = value
-            return
+record Slot<K, V> { code: Int, key: K, value: V, is_used: Bool = true }
+
+const free = -1
+// Up to this number of slots, looking at each is as fast as a table.
+const smallest_table = 16
+
+fn empty_map<K, V>() -> Map<K, V> { return Map { slots: [], table: [], size: 0, first: 0 } }
+
+pub fn size<K, V>(self: Map<K, V>) -> Int { return self.size }
+
+pub fn is_empty<K, V>(self: Map<K, V>) -> Bool { return self.size == 0 }
+
+pub fn contains<K: Hashable, V>(self: Map<K, V>, key: K) -> Bool { return self.find(key, key.hash().number) != free }
+
+pub fn get<K: Hashable, V>(self: Map<K, V>, key: K) -> Option<V> {
+    const index = self.find(key, key.hash().number)
+    if index == free { return None }
+    return Some(self.slots[index].value)
+}
+
+// A key that exists already keeps its place.
+pub fn put<K: Hashable, V>(var self: Map<K, V>, key: K, value: V) {
+    const code = key.hash().number
+    const index = self.find(key, code)
+    if index != free {
+        self.slots[index].value = value
+        return
+    }
+    const needed = self.slots.size() + 1
+    if self.table.is_empty() ? needed > smallest_table / 2 : needed * 4 > self.table.size() * 3 { self.rebuild() }
+    self.append(Slot { code: code, key: key, value: value })
+    self.size += 1
+}
+
+pub fn remove<K: Hashable, V>(var self: Map<K, V>, key: K) -> Option<V> {
+    const index = self.find(key, key.hash().number)
+    if index == free { return None }
+    const value = self.slots[index].value
+    self.slots[index].is_used = false
+    self.size -= 1
+    while self.first < self.slots.size() && !self.slots[self.first].is_used { self.first += 1 }
+    if self.slots.size() > self.size * 2 + smallest_table { self.rebuild() }
+    return Some(value)
+}
+
+// The index of the slot with the key.
+fn find<K: Hashable, V>(self: Map<K, V>, key: K, code: Int) -> Int {
+    if self.table.is_empty() {
+        for index in self.first..self.slots.size() {
+            if self.is_at(index, key, code) { return index }
         }
+        return free
     }
-    self.entries.add(Entry { key: key, value: value })
+    var place = code % self.table.size()
+    while self.table[place] != free {
+        if self.is_at(self.table[place], key, code) { return self.table[place] }
+        place = (place + 1) % self.table.size()
+    }
+    return free
 }
 
-impl<K: Equatable, V> FromItems<Entry<K, V>> for Map<K, V> {
+fn is_at<K: Hashable, V>(self: Map<K, V>, index: Int, key: K, code: Int) -> Bool {
+    return self.slots[index].code == code && self.slots[index].is_used && self.slots[index].key == key
+}
+
+fn append<K, V>(var self: Map<K, V>, slot: Slot<K, V>) {
+    if !self.table.is_empty() {
+        var place = slot.code % self.table.size()
+        while self.table[place] != free { place = (place + 1) % self.table.size() }
+        self.table[place] = self.slots.size()
+    }
+    self.slots.add(slot)
+}
+
+// Leaves out removed entries and makes room for as many entries again.
+fn rebuild<K, V>(var self: Map<K, V>) {
+    const old = self.slots
+    self.slots = []
+    self.table = []
+    self.first = 0
+    if self.size >= smallest_table / 2 {
+        var places = smallest_table
+        while places < self.size * 2 { places *= 2 }
+        for _ in 0..places { self.table.add(free) }
+    }
+    for slot in old {
+        if slot.is_used { self.append(slot) }
+    }
+}
+
+impl<K: Hashable, V> FromItems<Entry<K, V>> for Map<K, V> {
     fn from_items<E, I: InputIterator<Entry<K, V>, E>>(items: I) -> Self raises E {
-        var result: Map<K, V> = Map([])
+        var result: Map<K, V> = empty_map()
         for item in items { result.put(item.key, item.value) }
         return result
     }
 }
 
-// The order has no meaning.
+// Two maps with the same entries are equal, whatever their order.
+impl<K: Hashable, V: Equatable> Equatable for Map<K, V> {
+    fn equals(self, other: Self) -> Bool {
+        if self.size != other.size { return false }
+        for entry in self {
+            const index = other.find(entry.key, entry.key.hash().number)
+            if index == free || other.slots[index].value != entry.value { return false }
+        }
+        return true
+    }
+}
+
+impl<K: Hashable, V: Hashable> Hashable for Map<K, V> {
+    fn hash(self) -> HashCode {
+        const limit = 4_611_686_018_427_387_904
+        var sum = 0
+        for entry in self { sum = (sum + hash_of(entry).number / 2) % limit }
+        return HashCode(sum)
+    }
+}
+
 impl<K, V> Forward<Entry<K, V>> for Map<K, V> {
     type Position = ItemPosition
 
-    fn begin(self) -> Position { return ItemPosition(0) }
-    fn end(self) -> Position { return ItemPosition(self.entries.size()) }
-    fn after(self, position: Position) -> Position { return ItemPosition(position.index + 1) }
-    fn at(self, position: Position) -> Entry<K, V> { return self.entries[position.index] }
+    fn begin(self) -> Position { return ItemPosition(self.first) }
+    fn end(self) -> Position { return ItemPosition(self.slots.size()) }
+
+    fn after(self, position: Position) -> Position {
+        var index = position.index + 1
+        while index < self.slots.size() && !self.slots[index].is_used { index += 1 }
+        return ItemPosition(index)
+    }
+
+    fn at(self, position: Position) -> Entry<K, V> {
+        const slot = self.slots[position.index]
+        return Entry { key: slot.key, value: slot.value }
+    }
 }
 
 // A place in a 'Map' or a 'Set'. It is not a number, so that nobody takes 'ages[7]' for the entry with the key 7.
 pub opaque record ItemPosition { index: Int }
-
-pub opaque record Set<T> { items: Vector<T> }
-
-pub fn size<T>(self: Set<T>) -> Int { return self.items.size() }
-
-pub fn contains<T: Equatable>(self: Set<T>, value: T) -> Bool {
-    for item in self.items {
-        if item == value { return true }
-    }
-    return false
-}
-
-pub fn add<T: Equatable>(var self: Set<T>, value: T) {
-    if !self.contains(value) { self.items.add(value) }
-}
-
-impl<T: Equatable> FromItems<T> for Set<T> {
-    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E {
-        var result: Set<T> = Set([])
-        for item in items { result.add(item) }
-        return result
-    }
-}
-
-impl<T> Forward<T> for Set<T> {
-    type Position = ItemPosition
-
-    fn begin(self) -> Position { return ItemPosition(0) }
-    fn end(self) -> Position { return ItemPosition(self.items.size()) }
-    fn after(self, position: Position) -> Position { return ItemPosition(position.index + 1) }
-    fn at(self, position: Position) -> T { return self.items[position.index] }
-}
 
 impl<K, V> ToText for Map<K, V> {
     fn to_text(self) -> String {
@@ -83,6 +159,55 @@ impl<K, V> ToText for Map<K, V> {
     }
 }
 
+// The keys of a map. Keeps the order in which the values were added.
+pub opaque record Set<T> { items: Map<T, None> }
+
+pub fn size<T>(self: Set<T>) -> Int { return self.items.size }
+
+pub fn is_empty<T>(self: Set<T>) -> Bool { return self.items.size == 0 }
+
+pub fn contains<T: Hashable>(self: Set<T>, value: T) -> Bool { return self.items.contains(value) }
+
+pub fn add<T: Hashable>(var self: Set<T>, value: T) {
+    if !self.contains(value) { self.items.put(value, None) }
+}
+
+pub fn remove<T: Hashable>(var self: Set<T>, value: T) { self.items.remove(value) }
+
+pub fn union<T: Hashable>(self: Set<T>, other: Set<T>) -> Set<T> {
+    var result = self
+    for value in other { result.add(value) }
+    return result
+}
+
+pub fn intersection<T: Hashable>(self: Set<T>, other: Set<T>) -> Set<T> {
+    return self.iterator().filter(value => other.contains(value)).collect()
+}
+
+pub fn difference<T: Hashable>(self: Set<T>, other: Set<T>) -> Set<T> {
+    return self.iterator().filter(value => !other.contains(value)).collect()
+}
+
+impl<T: Hashable> FromItems<T> for Set<T> {
+    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E {
+        var result = Set(empty_map<T, None>())
+        for item in items { result.add(item) }
+        return result
+    }
+}
+
+impl<T> Forward<T> for Set<T> {
+    type Position = ItemPosition
+
+    fn begin(self) -> Position { return self.items.begin() }
+    fn end(self) -> Position { return self.items.end() }
+    fn after(self, position: Position) -> Position { return self.items.after(position) }
+    fn at(self, position: Position) -> T { return self.items.slots[position.index].key }
+}
+
 impl<T> ToText for Set<T> {
-    fn to_text(self) -> String { return "{self.items}" }
+    fn to_text(self) -> String {
+        const parts: Vector<String> = self.iterator().map(value => "{value}").collect()
+        return "[{parts.join(", ")}]"
+    }
 }

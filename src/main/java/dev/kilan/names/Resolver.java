@@ -302,9 +302,9 @@ final class Resolver {
     }
 
     /** Whether the name stands here for this declaration of the library, which the compiler treats in a special way. */
-    private boolean isLibraryName(String name, String declaration) {
+    private boolean isLibraryName(String name, String declaration, String... module) {
         Symbol symbol = lookup(file, name);
-        return symbol != null && symbol.file().directory().equals(List.of("skl")) && declaration.equals(nameOf(symbol.declaration()));
+        return symbol != null && symbol.file().directory().equals(List.of(module)) && declaration.equals(nameOf(symbol.declaration()));
     }
 
     /** Some traits of the library are satisfied automatically. */
@@ -315,14 +315,17 @@ final class Resolver {
         Symbol symbol = lookup(file, trait.name());
         if (symbol != null && symbol.file().directory().equals(List.of("skl", "inspection"))) {
             error(d.at(), "'" + trait.name() + "' cannot be implemented", "the compiler describes the types");
-        } else if (isLibraryName(trait.name(), "Value")) {
+        } else if (isLibraryName(trait.name(), "Value", "skl")) {
             error(d.at(), "'Value' cannot be implemented", "every type without 'Ref' and without a resource satisfies it");
-        } else if (isLibraryName(trait.name(), "Equatable") || isLibraryName(trait.name(), "ToText")) {
+            return;
+        }
+        String own = isLibraryName(trait.name(), "Equatable", "skl") ? "'=='" : isLibraryName(trait.name(), "ToText", "skl") ? "text"
+            : isLibraryName(trait.name(), "Hashable", "skl", "collections") ? "hash code" : null;
+        if (own != null) {
             Symbol target = d.target() instanceof NamedType t ? lookup(file, t.name()) : null;
             if (target != null && !(target.declaration() instanceof RecordDeclaration r && r.opaque())) {
-                boolean text = trait.name().equals("ToText");
-                error(d.at(), "only an opaque record can define its own " + (text ? "text" : "'=='"),
-                    text ? "all other types show their content" : "all other types are compared by their content");
+                error(d.at(), "only an opaque record can define its own " + own,
+                    own.equals("text") ? "all other types show their content" : "all other types are compared by their content");
             }
         }
     }
@@ -807,9 +810,9 @@ final class Resolver {
             case ByteLiteral e -> null;
             case StringLiteral e -> null;
             case Name e -> null;
-            case TypeName e -> isLibraryName(e.name(), "Ref") ? e.at() : null;
+            case TypeName e -> isLibraryName(e.name(), "Ref", "skl") ? e.at() : null;
             case Interpolation e -> first(e.parts());
-            case RecordLiteral e when e.type().filter(t -> isLibraryName(t.name(), "Ref")).isPresent() -> e.at();
+            case RecordLiteral e when e.type().filter(t -> isLibraryName(t.name(), "Ref", "skl")).isPresent() -> e.at();
             case RecordLiteral e -> first(e.fields().stream().map(FieldValue::value).toList());
             case ListLiteral e -> {
                 List<Expression> values = new ArrayList<>();
@@ -821,7 +824,7 @@ final class Resolver {
             }
             case Index e -> e.at();
             case Member e -> notConstant(e.target());
-            case Call e -> e.target() instanceof TypeName t && !isLibraryName(t.name(), "Ref") ? first(e.arguments()) : e.at();
+            case Call e -> e.target() instanceof TypeName t && !isLibraryName(t.name(), "Ref", "skl") ? first(e.arguments()) : e.at();
             case Unary e -> notConstant(e.operand());
             case Binary e -> first(List.of(e.left(), e.right()));
             case Choice e -> first(List.of(e.condition(), e.then(), e.otherwise()));

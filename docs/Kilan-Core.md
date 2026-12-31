@@ -203,7 +203,7 @@ pub fn parse_email(text: String) -> Option<Email> {
 - The types of the fields are not part of the interface and may be less visible than the record.
 - Only a `pub` record can be opaque.
 - In a text, an opaque record shows only its name: `"{password}"` is `Password`. With `impl ToText` it can define what to show, as an `Email` or a `Vector` does. This also applies to an opaque record inside of another value. All other types show their content, so nothing secret belongs into them directly.
-- An opaque record can define its own `==` with `impl Equatable`. Two maps with the same entries in a different order are equal, for example. No other type can, because everyone sees its content.
+- An opaque record can define its own `==` with `impl Equatable`. To be a key as well, it returns the hash code of what it compares: `impl Hashable for Email { fn hash(self) -> HashCode { return hash_of(self.address) } }`. Two maps with the same entries in a different order are equal, for example. No other type can, because everyone sees its content.
 
 ### 4.2 Unions
 
@@ -338,6 +338,13 @@ pub trait FromItems<T> {
 ```
 
 An empty literal needs an expected type. Two keys that are written alike, such as `["a": 1, "a": 2]`, are a compile error. **Candidate:** if equal keys turn up only at run time, the last entry counts.
+
+**Keys.** `Map` and `Set` find their entries through hash codes. A key must be `Hashable`, which the compiler adds to every type that is `Equatable`, except to an opaque record with its own `==` (§4.1).
+
+- Both keep the order in which the keys were added. A key that is added again keeps its place. A program therefore behaves alike in every run.
+- Hash codes change from run to run, so that nobody can choose keys that collide. A `HashCode` is opaque: it can be passed on, but not looked into.
+- A `Ref` as a key is found by its identity, also after a change of its content.
+- Two maps or sets with the same entries are equal, whatever their order.
 
 ## 6. Functions
 
@@ -687,7 +694,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 }
 ```
 
-- Conformance is declared with `impl`. Only the compiler adds traits by itself, and only those that follow from the structure of a type: `Equatable` and `Value`.
+- Conformance is declared with `impl`. Only the compiler adds traits by itself, and only those that follow from the structure of a type: `Equatable`, `Hashable` and `Value`.
 - An `impl` must be in the module of the trait or of the type. At most one exists for each pair.
 - Several bounds are joined with `&`.
 - A trait can build on others: `trait Bidirectional<T>: Forward<T>`. A type that implements it must also implement those.
@@ -1362,6 +1369,9 @@ Rules the grammar does not express:
 | C-81 | `items[next()] += 1` | `next` runs once |
 | C-82 | `count++` | Compile error suggesting `+= 1` |
 | C-83 | `pure` before a function with a body | Compile error |
+| C-84 | Opaque record with its own `==`, but without `Hashable`, as a key | Compile error naming `Hashable` |
+| C-85 | Remove a key and add it again | It stands at the end |
+| C-86 | Record with a function inside of an `Option`, compared with `==` | Compile error |
 
 ## 15. Open points
 

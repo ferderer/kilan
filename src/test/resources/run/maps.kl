@@ -1,0 +1,92 @@
+import skl { Equatable, None, Option, Ref, print }
+import skl.collections { Entry, HashCode, Hashable, Map, Set, Vector, hash_of }
+
+enum Color { Red, Green }
+record Point { x: Int, y: Int }
+
+// Equal if they differ only in the note
+pub opaque record Tag { name: String, note: Int }
+impl Equatable for Tag { fn equals(self, other: Self) -> Bool { return self.name == other.name } }
+impl Hashable for Tag { fn hash(self) -> HashCode { return hash_of(self.name) } }
+
+// The simplest map that can be right
+fn position(entries: Vector<Entry<Int, Int>>, key: Int) -> Int {
+    for index in 0..entries.size() { if entries[index].key == key { return index } }
+    return -1
+}
+
+fn without(entries: Vector<Entry<Int, Int>>, removed: Int) -> Vector<Entry<Int, Int>> {
+    return entries.iterator().filter(entry => entry.key != removed).collect()
+}
+
+// Many random changes, with few keys, so that they are often removed and added again
+fn compare(keys: Int, steps: Int) -> Bool {
+    var map: Map<Int, Int> = []
+    var expected: Vector<Entry<Int, Int>> = []
+    var random = 17
+    for step in 0..steps {
+        random = (random * 1_103_515_245 + 12_345) % 2_147_483_648
+        const key = random / 65_536 % keys
+        const index = position(expected, key)
+        if random / 1_024 % 5 < 2 {
+            const removed = map.remove(key)
+            if removed != (index < 0 ? None : wrap(expected[index].value)) { return false }
+            expected = without(expected, key)
+        } else {
+            map.put(key, step)
+            if index < 0 { expected.add(Entry { key: key, value: step }) } else { expected[index].value = step }
+        }
+        if map.size() != expected.size() { return false }
+    }
+    const entries: Vector<Entry<Int, Int>> = map.iterator().collect()
+    return entries == expected
+}
+
+fn wrap(value: Int) -> Option<Int> { return Some(value) }
+
+fn main() {
+    print("{compare(5, 300)} {compare(40, 1500)} {compare(300, 1500)}")
+
+    // The order is that of the first insertion
+    var ages: Map<String, Int> = ["Bob": 41, "Ada": 36, "Eve": 29]
+    ages.put("Bob", 42)
+    print("{ages} {ages.contains("Ada")} {ages.get("Tom")}")
+    print("{ages.remove("Bob")} {ages.remove("Bob")} {ages} {ages.size()}")
+    ages.put("Bob", 43)
+    print("{ages}")
+
+    // A copy does not change
+    const before = ages
+    ages.remove("Ada")
+    print("{before} {ages}")
+
+    // Equal entries in another order
+    const first: Map<String, Int> = ["a": 1, "b": 2]
+    const second: Map<String, Int> = ["b": 2, "a": 1]
+    const third: Map<String, Int> = ["b": 2, "a": 2]
+    print("{first == second} {first == third} {hash_of(first) == hash_of(second)}")
+
+    // Everything that can be compared can be a key
+    var things: Map<Option<Point>, Color> = [Some(Point { x: 1, y: 2 }): Red, None: Green]
+    const known = Point { x: 1, y: 2 }
+    const unknown = Point { x: 2, y: 1 }
+    print("{things.get(Some(known))} {things.get(Some(unknown))} {things.get(None)}")
+    const prices: Set<Decimal> = [1.0, 1.00, 1.5]
+    const nested: Set<Set<Int>> = [[1, 2], [2, 1], [3]]
+    print("{prices} {nested} {nested.contains([2, 1])}")
+    const tags: Set<Tag> = [Tag { name: "a", note: 1 }, Tag { name: "a", note: 2 }]
+    print("{tags.size()}")
+
+    // An object is found by its identity, also after a change
+    const point = Ref(Point { x: 1, y: 1 })
+    const visited: Set<Ref<Point>> = [point]
+    point.x = 5
+    const same = Ref(Point { x: 5, y: 1 })
+    print("{visited.contains(point)} {visited.contains(same)}")
+
+    var numbers: Set<Int> = [1, 2, 3]
+    const others: Set<Int> = [3, 4]
+    print("{numbers.union(others)} {numbers.intersection(others)} {numbers.difference(others)}")
+    numbers.remove(2)
+    print("{numbers} {numbers.is_empty()}")
+}

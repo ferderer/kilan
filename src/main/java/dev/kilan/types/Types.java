@@ -713,8 +713,8 @@ public final class Types {
     // Traits
 
     private boolean satisfies(Type type, Named trait) {
-        if (trait.definition().isFromLibrary("skl", "Equatable")) {
-            return isEquatable(type, new HashSet<>());
+        if (isEquality(trait.definition())) {
+            return followsFromContent(type, trait);
         }
         if (trait.definition().isFromLibrary("skl", "Value")) {
             if (isValue(type, new HashSet<>())) {
@@ -733,6 +733,22 @@ public final class Types {
             Named description = describe(type, trait.definition());
             return description != null && unify(description, trait);
         }
+        if (isImplemented(type, trait)) {
+            return true;
+        }
+        if (type instanceof Named n && n.isEnum()) {
+            Type underlying = underlying(n.definition());
+            return underlying != null && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().allMatch(Types::worksOnEnums))
+                && fits(underlying, trait);
+        }
+        return type instanceof Union union
+            && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().noneMatch(f -> !isFixed(t.definition(), f.name()) && !worksOnUnions(f)))
+            && closure(trait).stream().noneMatch(t -> ((TraitDeclaration) t.definition().syntax()).items().stream().anyMatch(i -> i instanceof AssociatedType))
+            && union.members().stream().allMatch(m -> fits(m, trait));
+    }
+
+    /** Whether an 'impl' of the program or the library fits. */
+    private boolean isImplemented(Type type, Named trait) {
         for (Impl impl : impls) {
             if (impl.trait().definition() != trait.definition()) {
                 continue;
@@ -747,15 +763,7 @@ public final class Types {
             }
             undo(mark);
         }
-        if (type instanceof Named n && n.isEnum()) {
-            Type underlying = underlying(n.definition());
-            return underlying != null && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().allMatch(Types::worksOnEnums))
-                && fits(underlying, trait);
-        }
-        return type instanceof Union union
-            && closure(trait).stream().allMatch(t -> functions(t.definition()).values().stream().noneMatch(f -> !isFixed(t.definition(), f.name()) && !worksOnUnions(f)))
-            && closure(trait).stream().noneMatch(t -> ((TraitDeclaration) t.definition().syntax()).items().stream().anyMatch(i -> i instanceof AssociatedType))
-            && union.members().stream().allMatch(m -> fits(m, trait));
+        return false;
     }
 
     /** An enum has the functions of its underlying type, unless they change the value or need another one of the same type. */
@@ -842,22 +850,47 @@ public final class Types {
     }
 
     boolean isEquatable(Type type) {
-        return isEquatable(resolve(type), new HashSet<>());
+        return followsFromContent(type, new Named(library("skl", "Equatable"), List.of()));
     }
 
-    private boolean isEquatable(Type type, Set<Definition> seen) {
+    /** Whether the compiler adds the trait to every type whose content allows it. */
+    static boolean isEquality(Definition trait) {
+        return trait.isFromLibrary("skl", "Equatable") || trait.isFromLibrary("skl.collections", "Hashable");
+    }
+
+    /** What is being examined. A type that contains itself has the trait if nothing else speaks against it. */
+    private final Set<List<Object>> examined = new HashSet<>();
+
+    /** @param trait 'Equatable' or 'Hashable' */
+    private boolean followsFromContent(Type open, Named trait) {
+        Type type = resolve(open);
         return switch (type) {
             case Type.Function t -> false;
-            case Union t -> t.members().stream().allMatch(m -> isEquatable(resolve(m), seen));
-            case Named t when t.isRecord() -> t.definition().isFromLibrary("skl", "Ref") || !seen.add(t.definition())
-                || (t.definition().isFromLibrary("skl.memory", "Buffer") ? t.arguments().stream() : fields(t).stream().map(Field::type))
-                    .allMatch(f -> isEquatable(resolve(f), seen));
-            case Named t when t.isEnum() -> underlying(t.definition()) == null || isEquatable(resolve(underlying(t.definition())), seen);
-            case Named t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
-            case Parameter t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
-            case Associated t -> bounds(t).stream().anyMatch(b -> b.definition().isFromLibrary("skl", "Equatable"));
+            case Union t -> t.members().stream().allMatch(m -> followsFromContent(m, trait));
+            case Named t when t.isRecord() -> {
+                List<Object> question = List.of(trait.definition(), complete(t));
+                if (t.definition().isFromLibrary("skl", "Ref") || isResource(t.definition()) || !examined.add(question)) {
+                    yield true;
+                }
+                try {
+                    // Whoever defines when its values are equal must define the hash code, too
+                    yield definesEquality(t.definition()) ? isImplemented(t, trait)
+                        : (t.definition().isFromLibrary("skl.memory", "Buffer") ? t.arguments().stream() : fields(t).stream().map(Field::type))
+                            .allMatch(f -> followsFromContent(f, trait));
+                } finally {
+                    examined.remove(question);
+                }
+            }
+            case Named t when t.isEnum() -> underlying(t.definition()) == null || followsFromContent(underlying(t.definition()), trait);
+            case Named t -> bounds(t).stream().anyMatch(b -> b.definition() == trait.definition());
+            case Parameter t -> bounds(t).stream().anyMatch(b -> b.definition() == trait.definition());
+            case Associated t -> bounds(t).stream().anyMatch(b -> b.definition() == trait.definition());
             default -> true;
         };
+    }
+
+    boolean definesEquality(Definition record) {
+        return impls.stream().anyMatch(i -> i.trait().definition().isFromLibrary("skl", "Equatable") && i.target() instanceof Named n && n.definition() == record);
     }
 
     // Descriptions of types

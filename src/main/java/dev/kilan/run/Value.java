@@ -181,6 +181,55 @@ abstract sealed class Value {
         return true;
     }
 
+    interface OwnHash {
+        /** The hash code that an opaque record defines for itself, or null. */
+        Long of(Record value);
+    }
+
+    /** Equal values have equal hash codes. */
+    static long hash(Object value, long seed, OwnHash own) {
+        return switch (value) {
+            case Record v when v.resource -> mix(seed, System.identityHashCode(v));
+            case Record v -> {
+                Long hash = own.of(v);
+                if (hash != null) {
+                    yield mix(seed, hash);
+                }
+                long result = hash(v.type.definition().name(), seed, own);
+                for (Object field : v.fields) {
+                    result = mix(result, hash(field, seed, own));
+                }
+                yield result;
+            }
+            case Variant v -> v.content == null ? hash(v.name, seed, own) : mix(hash(v.name, seed, own), hash(v.content, seed, own));
+            case Buffer v -> {
+                long result = mix(seed, v.length);
+                for (int i = 0; i < v.length; i++) {
+                    result = mix(result, hash(v.items[i], seed, own));
+                }
+                yield result;
+            }
+            case Reference v -> mix(seed, System.identityHashCode(v));
+            case BigDecimal v -> hash(v.stripTrailingZeros().toString(), seed, own);
+            case String v -> {
+                long result = mix(seed, v.length());
+                for (int i = 0; i < v.length(); i++) {
+                    result = mix(result, v.charAt(i));
+                }
+                yield result;
+            }
+            case Long v -> mix(seed, v);
+            default -> mix(seed, value.hashCode());
+        };
+    }
+
+    /** Good enough for the interpreter. A server needs a function such as SipHash, which resists chosen keys. */
+    private static long mix(long state, long value) {
+        long result = (state ^ value) * 0x9E3779B97F4A7C15L;
+        result = (result ^ result >>> 32) * 0xD6E8FEB86659FD93L;
+        return result ^ result >>> 29;
+    }
+
     /** What an interpolation shows. */
     interface OwnText {
         /** The text that an opaque record defines for itself, or null. */

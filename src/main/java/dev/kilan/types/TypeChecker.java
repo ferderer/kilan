@@ -1475,7 +1475,8 @@ public final class TypeChecker {
             Type bound = types.complete(missing.get(1));
             boolean found = substitution.values().stream().noneMatch(t -> types.resolve(t) instanceof Type.Variable);
             error(call.at(), "'" + types.complete(missing.get(0)) + "' does not implement '" + (found || !(bound instanceof Named n) ? bound : n.definition()) + "'",
-                "'" + function.name() + "' requires it");
+                "'" + function.name() + "' requires it" + (bound instanceof Named h && h.definition().isFromLibrary("skl.collections", "Hashable")
+                    && types.resolve(missing.get(0)) instanceof Named n && n.isRecord() && types.isEquatable(n) ? "; whoever defines '==' must implement 'Hashable' as well" : ""));
             substitution.values().forEach(t -> types.unify(t, Special.UNKNOWN));
         }
         for (Provision provision : call.using()) {
