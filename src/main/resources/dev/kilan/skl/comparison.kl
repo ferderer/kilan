@@ -46,7 +46,7 @@ impl Comparable for String {
         while index < first.length() && index < second.length() {
             const order = first[index].compare(second[index])
             if order != Equal { return order }
-            index = index + 1
+            index += 1
         }
         return first.length().compare(second.length())
     }

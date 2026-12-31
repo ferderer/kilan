@@ -109,8 +109,12 @@ public sealed interface Ast {
 
     record Binding(Position at, boolean mutable, String name, Optional<Type> type, Expression value) implements Statement {}
 
-    /** The target is a place: a variable followed by fields, indexes and calls, as in {@code order.lines[0].quantity}. */
-    record Assignment(Position at, Expression target, Expression value) implements Statement {}
+    /**
+     * The target is a place: a variable followed by fields, indexes and calls, as in {@code order.lines[0].quantity}.
+     *
+     * @param combined whether this was written like {@code a += b}. The value is then {@code a + b}, but the place is found only once
+     */
+    record Assignment(Position at, Expression target, Expression value, boolean combined) implements Statement {}
 
     /** {@code otherwise} is a block or another {@code if}. */
     record If(Position at, Expression condition, Block then, Optional<Statement> otherwise) implements Statement {}

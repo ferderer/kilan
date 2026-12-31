@@ -14,7 +14,7 @@ pub trait Forward<T> {
         var position = first
         while position != last {
             position = self.after(position)
-            steps = steps + 1
+            steps += 1
         }
         return steps
     }

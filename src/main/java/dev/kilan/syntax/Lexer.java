@@ -15,7 +15,7 @@ final class Lexer {
 
     /** A line continues after these. '>' is missing because it also ends type arguments. */
     private static final Set<String> CONTINUES_AFTER = Set.of(
-        ",", "(", "[", "{", "=", "=>", "->", "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">=", "&&", "||", "..", "?", ":", "|", "&");
+        ",", "(", "[", "{", "=", "=>", "->", "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">=", "&&", "||", "..", "?", ":", "|", "&", "+=", "-=", "*=", "/=", "%=");
 
     /** A line continues if the next one starts with these. */
     private static final Set<String> CONTINUES_BEFORE = Set.of(

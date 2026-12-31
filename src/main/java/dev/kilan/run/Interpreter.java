@@ -896,8 +896,15 @@ public final class Interpreter {
             }
             case Binding s -> frame.variables.put(s.name(), new Place.Variable(kept(s.value(), frame), true));
             case Assignment s -> {
-                Object value = kept(s.value(), frame);
-                place(s.target(), frame).write(value);
+                if (s.combined()) {
+                    Binary change = (Binary) s.value();
+                    Object right = evaluate(change.right(), frame);
+                    Place place = place(s.target(), frame);
+                    place.write(calculate(change.operator(), place.read(), right));
+                } else {
+                    Object value = kept(s.value(), frame);
+                    place(s.target(), frame).write(value);
+                }
             }
             case If s -> {
                 if ((Boolean) evaluate(s.condition(), frame)) {
@@ -1466,7 +1473,7 @@ public final class Interpreter {
         }
         return switch (binary.operator()) {
             case ".." -> new Value.Record(new Named(types.library(ITERATION, "Range"), List.of()), new Object[] {left, right});
-            default -> left instanceof Long a ? calculate(binary.operator(), a, (Long) right) : calculate(binary.operator(), (BigDecimal) left, (BigDecimal) right);
+            default -> calculate(binary.operator(), left, right);
         };
     }
 
@@ -1489,6 +1496,10 @@ public final class Interpreter {
             return Byte.compareUnsigned(a, (Byte) right);
         }
         return left instanceof Long a ? Long.compare(a, (Long) right) : ((BigDecimal) left).compareTo((BigDecimal) right);
+    }
+
+    private static Object calculate(String operator, Object left, Object right) {
+        return left instanceof Long a ? calculate(operator, (long) a, (long) (Long) right) : calculate(operator, (BigDecimal) left, (BigDecimal) right);
     }
 
     private static Object calculate(String operator, long left, long right) {

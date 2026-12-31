@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -26,6 +27,7 @@ public final class Parser {
         Map.entry("+", 5), Map.entry("-", 5),
         Map.entry("*", 6), Map.entry("/", 6), Map.entry("%", 6));
 
+    private static final Set<String> COMBINED = Set.of("+=", "-=", "*=", "/=", "%=");
     private static final int COMPARISON = 3;
     private static final int RANGE = 4;
 
@@ -406,12 +408,14 @@ public final class Parser {
             }
             default -> {
                 Expression expression = expression();
-                if (!at("=")) {
+                boolean combined = current().type() == TokenType.SYMBOL && COMBINED.contains(current().text());
+                if (!combined && !at("=")) {
                     yield new ExpressionStatement(at, expression);
                 }
                 requirePlace(expression);
-                next();
-                yield new Assignment(at, expression, expression());
+                Token operator = next();
+                yield new Assignment(at, expression, combined
+                    ? new Binary(operator.at(), operator.text().substring(0, 1), expression, expression()) : expression(), combined);
             }
         };
     }
@@ -526,8 +530,19 @@ public final class Parser {
             if ((strength == COMPARISON || strength == RANGE) && BINDING_STRENGTH.getOrDefault(previous, 0) == strength) {
                 throw error("'" + previous + "' and '" + current().text() + "' cannot be chained", strength == COMPARISON ? "join comparisons with '&&'" : "");
             }
+            rejectIncrement();
             previous = next().text();
             left = new Binary(left.at(), previous, left, binary(strength + 1));
+        }
+    }
+
+    /** {@code a++} and {@code a--}, but not {@code a - -b}. */
+    private void rejectIncrement() {
+        String operator = current().text();
+        Token second = tokens.get(index + 1);
+        if ((at("+") || at("-")) && second.is(operator) && second.at().line() == here().line() && second.at().column() == here().column() + 1
+            && (at("+") || tokens.get(index + 2).at().line() != here().line() || tokens.get(index + 2).is("}"))) {
+            throw error("there is no '" + operator.repeat(2) + "'", "write '" + operator + "= 1'");
         }
     }
 

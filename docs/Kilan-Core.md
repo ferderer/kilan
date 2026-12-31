@@ -12,7 +12,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); tests (§12.7) |
-| **Later** | Language blocks, `spec`, concurrency, compound assignment, `catch` for blocks |
+| **Later** | Language blocks, `spec`, concurrency, `catch` for blocks |
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
 
@@ -43,7 +43,7 @@ A newline does not end a statement if
 ```kl
 const limit = 100
 var count: Int = 0
-count = count + 1
+count += 1
 ```
 
 - `const` permits neither reassignment nor changes. This covers all nested fields and elements, up to a `Ref` (§3.1).
@@ -117,6 +117,8 @@ city.roads.add(other)
 ```
 
 `a[i]` reads an element with the function `at` of the collection and changes it with `place`. An assignment to a plain variable of type `Ref` replaces the reference, not the object.
+
+`a += b` stands for `a = a + b`, likewise `-=`, `*=`, `/=` and `%=`. The place is found only once: `items[next()] += 1` calls `next` once. As in every assignment, the right side is evaluated first. All of them are statements without a value. There is no `++`.
 
 ### 3.3 Texts, characters and bytes
 
@@ -343,7 +345,7 @@ An empty literal needs an expected type. Two keys that are written alike, such a
 pub fn total(self: Order) -> Int {
     var sum = 0
     for line in self.lines {
-        sum = sum + line.quantity
+        sum += line.quantity
     }
     return sum
 }
@@ -527,7 +529,7 @@ pub trait Forward<T> {
         var position = first
         while position != last {
             position = self.after(position)
-            steps = steps + 1
+            steps += 1
         }
         return steps
     }
@@ -1226,7 +1228,7 @@ function_type = "fn" "(" list(type) ")" [ "->" type ] [ "using" "(" list(type) "
 block       = "{" [ statement { NL statement } ] "}" ;
 statement   = binding | assignment | if | while | for | with | exit | expr ;
 binding     = ( "const" | "var" ) lname [ ":" type ] "=" expr ;
-assignment  = postfix "=" expr ;
+assignment  = postfix ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr ;
 if          = "if" head block [ "else" ( if | block ) ] ;
 while       = "while" head block ;
 for         = "for" lname "in" head block ;
@@ -1355,6 +1357,8 @@ Rules the grammar does not express:
 | C-78 | Defect in a test with an open resource | The resource is cleaned up, the next test runs |
 | C-79 | Change a function that only one of two green tests reaches | Only this test runs |
 | C-80 | Change only a comment, or go back to an earlier state | No `test` runs |
+| C-81 | `items[next()] += 1` | `next` runs once |
+| C-82 | `count++` | Compile error suggesting `+= 1` |
 
 ## 15. Open points
 

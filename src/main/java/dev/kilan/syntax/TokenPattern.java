@@ -11,7 +11,7 @@ enum TokenPattern {
     INTEGER("[0-9][0-9_]*", TokenType.INTEGER),
     CHARACTER("b?'(?:\\\\u\\{[^}']*\\}|\\\\.|[^'\\\\])*'", TokenType.CHARACTER),
     NAME("[\\p{L}_][\\p{L}\\p{N}_]*", TokenType.NAME),
-    OPERATOR("=>|->|==|!=|<=|>=|&&|\\|\\||\\.\\.|[-+*/%!<>=?:.,()\\[\\]|&]", TokenType.SYMBOL),
+    OPERATOR("=>|->|[-+*/%]=|==|!=|<=|>=|&&|\\|\\||\\.\\.|[-+*/%!<>=?:.,()\\[\\]|&]", TokenType.SYMBOL),
     BRACE("[{}]", TokenType.SYMBOL),
     STRING_START("\"", TokenType.STRING_START),
     STRING_END("\"", TokenType.STRING_END),

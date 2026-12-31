@@ -47,10 +47,10 @@ fn place(self: Reader, position: CharPosition) -> TextPosition {
     var current = self.chars.begin()
     while current != position {
         if self.chars[current] == '\n' {
-            line = line + 1
+            line += 1
             column = 1
         } else {
-            column = column + 1
+            column += 1
         }
         current = self.chars.after(current)
     }

@@ -117,4 +117,30 @@ class InterpreterTest {
             }
             """));
     }
+
+    /** The right side comes first, then the place, and only once. */
+    @Test
+    void changesAPlaceWithAnOperator() {
+        assertEquals("3 0.75\n[10, 25] 1\n4\n", run(IMPORTS + """
+            record Counter { n: Int, share: Decimal }
+            fn next(counter: Ref<Counter>) -> Int { counter.n += 1
+                return counter.n }
+            fn main() {
+                var a = 10
+                a += 2
+                a -= 1
+                a *= 3 + 1
+                a /= 5
+                a %= 5
+                const counter = Ref(Counter { n: 0, share: 0.5 })
+                counter.share *= 1.5
+                print("{a} {counter.share}")
+                var items = [10, 20]
+                items[next(counter)] += 5
+                print("{items} {counter.n}")
+                counter.n += next(counter)
+                print("{counter.n}")
+            }
+            """));
+    }
 }

@@ -210,6 +210,15 @@ class ParserTest {
     }
 
     @Test
+    void readsAssignmentsWithAnOperator() {
+        Assignment assignment = (Assignment) statements("a.b *= c + 1").getFirst();
+        assertEquals("a.b", show(assignment.target()));
+        assertEquals("(a.b * (c + 1))", show(assignment.value()));
+        assertEquals(1, statements("a +=\n    1").size());
+        assertEquals("(a - (-1))", show(expression("a--1")));
+    }
+
+    @Test
     void readsAssignmentsToFields() {
         assertEquals("self.address.city", show(((Assignment) statements("self.address.city = name").getFirst()).target()));
         assertEquals("order.lines[(i + 1)].quantity", show(((Assignment) statements("order.lines[i + 1].quantity = 3").getFirst()).target()));
@@ -232,6 +241,8 @@ class ParserTest {
         "const x = if a { b };     2:11: 'if' has no value (use 'a ? b : c' or 'match')",
         "save({ id: 1 });          2:6: a record literal needs its type here (write 'Customer { ... }')",
         "if a = b { };             2:6: an assignment is not a condition (use '==' to compare)",
+        "a++;                      2:2: there is no '++' (write '+= 1')",
+        "a--;                      2:2: there is no '--' (write '-= 1')",
         "f() = 1;                  2:1: only variables, their fields and elements can be changed",
         "const a = 1 const b = 2;  2:13: expected a new line, found 'const'",
         "try { f() };              2:1: 'try' does not exist in Kilan (put the statements into a function and use 'catch' on its call)",
