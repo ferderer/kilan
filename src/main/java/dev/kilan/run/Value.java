@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Values that consist of parts. The others are {@link Long}, {@link BigDecimal}, {@link Boolean} and {@link String}.
+ * Values that consist of parts. The others are {@link Long}, {@link BigDecimal}, {@link Double}, {@link Boolean} and {@link String}.
  *
  * <p>Several variables can hold the same object, as long as nobody changes it. Whoever stores a value marks it with {@link #share},
  * and whoever changes one takes his own copy first if it is marked.
@@ -167,6 +167,7 @@ abstract sealed class Value {
                 && (x.content == null || same(x.content, y.content, own));
             case Buffer x -> b instanceof Buffer y && x.length == y.length && allSame(x.items, y.items, x.length, own);
             case BigDecimal x -> b instanceof BigDecimal y && x.compareTo(y) == 0;
+            case Double x -> b instanceof Double y && (double) x == y;
             case Reference x -> false;
             default -> Objects.equals(a, b);
         };
@@ -211,6 +212,8 @@ abstract sealed class Value {
             }
             case Reference v -> mix(seed, System.identityHashCode(v));
             case BigDecimal v -> hash(v.stripTrailingZeros().toString(), seed, own);
+            // Adding zero turns -0.0 into 0.0, which is equal
+            case Double v -> mix(seed, Double.doubleToLongBits(v + 0.0));
             case String v -> {
                 long result = mix(seed, v.length());
                 for (int i = 0; i < v.length(); i++) {
@@ -239,7 +242,8 @@ abstract sealed class Value {
     /** An opaque record that does not define its text shows only its name. */
     static String text(Object value, OwnText own) {
         return switch (value) {
-            case BigDecimal v -> v.toPlainString();
+            case BigDecimal v -> Numbers.text(v, 1);
+            case Double v -> Numbers.text(v);
             case Integer v -> Character.toString(v);
             case Byte v -> String.valueOf(Byte.toUnsignedInt(v));
             case Record v when isOpaque(v) -> {

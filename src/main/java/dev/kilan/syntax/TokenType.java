@@ -7,6 +7,7 @@ enum TokenType {
     SYMBOL("a symbol"),
     INTEGER("a number"),
     DECIMAL("a number"),
+    FLOAT("a number"),
     CHARACTER("a character"),  // or a byte
     STRING_START("a string"),
     STRING_END("the end of the string"),

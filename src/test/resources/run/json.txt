@@ -1,4 +1,4 @@
-{"a":[1,-2.50,1000,true,false,null,[],{}],"b\nä😀/":"\u0001ü😀\\"}
+{"a":[1,-2.5,1000.0,true,false,null,[],{}],"b\nä😀/":"\u0001ü😀\\"}
 UnexpectedEnd { at: TextPosition { line: 1, column: 1 } }
 UnexpectedCharacter { at: TextPosition { line: 1, column: 4 } }
 DuplicateKey { at: TextPosition { line: 1, column: 8 } }
@@ -13,7 +13,7 @@ InvalidEscape { at: TextPosition { line: 1, column: 2 } }
 UnexpectedCharacter { at: TextPosition { line: 1, column: 3 } }
 UnexpectedCharacter { at: TextPosition { line: 1, column: 3 } }
 UnexpectedCharacter { at: TextPosition { line: 2, column: 8 } }
-12345678901234567890
+12345678901234567890.0
 9223372036854775807
 -9223372036854775808
 NumberTooLong { at: TextPosition { line: 1, column: 1 } }
@@ -21,9 +21,9 @@ NumberTooLong { at: TextPosition { line: 1, column: 1 } }
 0
 UnexpectedCharacter { at: TextPosition { line: 1, column: 5 } }
 TooDeep { at: TextPosition { line: 1, column: 502 } }
-2.0 {"id":1,"lines":[{"product":"A","price":1,"count":1},{"product":"B","price":2.5,"count":3}],"tags":{"x":true}}
+2.0 {"id":1,"lines":[{"product":"A","price":1.0,"count":1},{"product":"B","price":2.5,"count":3}],"tags":{"x":true}}
 WrongType { path: lines[1].price }
 MissingField { path: lines[0].price }
 WrongType { path: tags.x }
 WrongType { path:  }
-Some(12) None None None Some(1.50) 3
+Some(12) None None None Some(1.5) 3.0

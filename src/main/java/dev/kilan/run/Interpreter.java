@@ -20,7 +20,6 @@ import dev.kilan.types.Types.Impl;
 import java.io.PrintStream;
 import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
-import java.math.MathContext;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
@@ -121,7 +120,6 @@ public final class Interpreter {
     private static final String COLLECTIONS = "skl.collections";
     private static final String INSPECTION = "skl.inspection";
     private static final String ITERATION = "skl.iteration";
-    private static final java.util.regex.Pattern DECIMAL = java.util.regex.Pattern.compile("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?");
     private static final int DEEPEST = 20_000;
     private static final String FAILED = "assertion failed";
     private static final Set<String> COMPARISONS = Set.of("==", "!=", "<", "<=", ">", ">=");
@@ -205,6 +203,7 @@ public final class Interpreter {
         return switch (value) {
             case Long v -> Type.INT;
             case BigDecimal v -> Type.DECIMAL;
+            case Double v -> Type.FLOAT;
             case Boolean v -> Type.BOOL;
             case Integer v -> Type.CHAR;
             case Byte v -> Type.BYTE;
@@ -568,6 +567,14 @@ public final class Interpreter {
         return result;
     }
 
+    private Object wholeNumber(BigDecimal number) {
+        try {
+            return some(Type.INT, number.longValueExact());
+        } catch (ArithmeticException e) {
+            return none();
+        }
+    }
+
     /** The functions that Kilan cannot express. */
     private Object callForeign(Code code, Object self, Object[] arguments) {
         Function function = code.function();
@@ -636,21 +643,17 @@ public final class Interpreter {
                 yield new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.BYTE)), items, items.length);
             }
             case "skl.to_decimal" -> {
-                Object number = none();
-                String text = (String) self;
-                if (DECIMAL.matcher(text).matches()) {
-                    try {
-                        BigDecimal value = new BigDecimal(text);
-                        // Beyond these limits it could neither be calculated with nor written
-                        if (value.stripTrailingZeros().precision() <= 34 && Math.abs((long) value.scale()) <= 6144) {
-                            number = some(Type.DECIMAL, value);
-                        }
-                    } catch (NumberFormatException e) {
-                        // The exponent is too large
-                    }
-                }
-                yield number;
+                BigDecimal number = self instanceof Double value ? Numbers.toDecimal(value) : Numbers.parse((String) self);
+                yield number == null ? none() : self instanceof Double ? number : some(Type.DECIMAL, number);
             }
+            case "skl.to_float" -> {
+                double number = ((BigDecimal) self).doubleValue();
+                yield Double.isInfinite(number) ? none() : some(Type.FLOAT, number);
+            }
+            case "skl.to_int" -> self instanceof BigDecimal number ? wholeNumber(number) : (long) Byte.toUnsignedInt((Byte) self);
+            case "skl.round" -> Numbers.round((BigDecimal) self, (Long) arguments[0], ((Value.Variant) arguments[1]).name);
+            case "skl.with_places" -> Numbers.text((BigDecimal) self, (Long) arguments[0]);
+            case "skl.square_root" -> Numbers.finite(Math.sqrt((Double) self), "a negative number has no square root");
             case "skl.inspection.get" -> {
                 Type value = code.environment().get(function.typeParameters().get(1));
                 String field = (String) ((Value.Record) self).fields[0];
@@ -688,7 +691,6 @@ public final class Interpreter {
                 yield text.toString();
             }
             case "skl.code" -> (long) (Integer) self;
-            case "skl.to_int" -> (long) Byte.toUnsignedInt((Byte) self);
             case "skl.to_char" -> {
                 long number = (Long) self;
                 yield number < 0 || number > Character.MAX_CODE_POINT || number >= Character.MIN_SURROGATE && number <= Character.MAX_SURROGATE
@@ -1119,6 +1121,7 @@ public final class Interpreter {
         return switch (expression) {
             case IntegerLiteral e -> e.value();
             case DecimalLiteral e -> e.value();
+            case FloatLiteral e -> e.value();
             case BooleanLiteral e -> e.value();
             case CharLiteral e -> e.value();
             case ByteLiteral e -> e.value();
@@ -1459,6 +1462,7 @@ public final class Interpreter {
             case TypeName e -> true;
             case IntegerLiteral e -> true;
             case DecimalLiteral e -> true;
+            case FloatLiteral e -> true;
             case BooleanLiteral e -> true;
             case CharLiteral e -> true;
             case ByteLiteral e -> true;
@@ -1476,6 +1480,7 @@ public final class Interpreter {
             return switch (value) {
                 case Boolean b -> !b;
                 case Long n -> Math.negateExact(n);
+                case Double x -> -x;
                 default -> ((BigDecimal) value).negate();
             };
         } catch (ArithmeticException e) {
@@ -1525,11 +1530,19 @@ public final class Interpreter {
         if (left instanceof Byte a) {
             return Byte.compareUnsigned(a, (Byte) right);
         }
-        return left instanceof Long a ? Long.compare(a, (Long) right) : ((BigDecimal) left).compareTo((BigDecimal) right);
+        return switch (left) {
+            case Long a -> Long.compare(a, (Long) right);
+            case Double a -> (double) a == (Double) right ? 0 : Double.compare(a, (Double) right);
+            default -> ((BigDecimal) left).compareTo((BigDecimal) right);
+        };
     }
 
     private static Object calculate(String operator, Object left, Object right) {
-        return left instanceof Long a ? calculate(operator, (long) a, (long) (Long) right) : calculate(operator, (BigDecimal) left, (BigDecimal) right);
+        return switch (left) {
+            case Long a -> calculate(operator, (long) a, (long) (Long) right);
+            case Double a -> Numbers.calculate(operator, a, (Double) right);
+            default -> Numbers.calculate(operator, (BigDecimal) left, (BigDecimal) right);
+        };
     }
 
     private static Object calculate(String operator, long left, long right) {
@@ -1547,21 +1560,6 @@ public final class Interpreter {
         } catch (ArithmeticException e) {
             throw new Defect("the result is too large for an 'Int'");
         }
-    }
-
-    /** Precision and rounding are still open in the specification. */
-    private static Object calculate(String operator, BigDecimal left, BigDecimal right) {
-        return switch (operator) {
-            case "+" -> left.add(right);
-            case "-" -> left.subtract(right);
-            case "*" -> left.multiply(right);
-            default -> {
-                if (right.signum() == 0) {
-                    throw new Defect("division by zero");
-                }
-                yield left.divide(right, MathContext.DECIMAL128);
-            }
-        };
     }
 
     /** Opaque records can define when they are equal. */

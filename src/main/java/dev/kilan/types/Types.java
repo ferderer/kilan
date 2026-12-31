@@ -64,7 +64,7 @@ public final class Types {
     /** A function found after a dot. The substitution contains the type arguments known so far. */
     record Method(Function function, Map<Parameter, Type> substitution) {}
 
-    private static final Map<String, Type> BASIC = Map.of("Bool", Type.BOOL, "Int", Type.INT, "Decimal", Type.DECIMAL, "Char", Type.CHAR, "Byte", Type.BYTE, "String", Type.STRING);
+    private static final Map<String, Type> BASIC = Map.of("Bool", Type.BOOL, "Int", Type.INT, "Decimal", Type.DECIMAL, "Float", Type.FLOAT, "Char", Type.CHAR, "Byte", Type.BYTE, "String", Type.STRING);
     private static final int DEEPEST = 50;
 
     private final Map<Declaration, Definition> definitions = new IdentityHashMap<>();

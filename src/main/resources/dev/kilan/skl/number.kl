@@ -1,5 +1,35 @@
 pub fn to_decimal(self: Int) -> Decimal { return "{self}".to_decimal().or(0.0) }
 
+// The nearest one. From 2 to the power of 53 on, not every 'Int' has an equal 'Float'.
+pub fn to_float(self: Int) -> Float { return self.to_decimal().to_float().or(0e0) }
+
+// None if there are digits after the point, or if it does not fit. 'round' decides what happens to the digits.
+pub pure foreign fn to_int(self: Decimal) -> Option<Int>
+
+// The nearest one. None if the number is too large.
+pub pure foreign fn to_float(self: Decimal) -> Option<Float>
+
+// The shortest number that is closer to this one than to any other 'Float': 0.1 for 0.1e0.
+pub pure foreign fn to_decimal(self: Float) -> Decimal
+
+// All of them look at the number without its sign: rounded to a whole number, -2.5 is -3.0 with 'HalfUp' and 'Up', -2.0 with 'HalfEven' and 'Down'.
+pub enum Rounding { HalfUp, HalfEven, Up, Down }
+
+// Negative places round before the point: 1234.0 with -2 places is 1200.0.
+pub pure foreign fn round(self: Decimal, places: Int, rounding: Rounding) -> Decimal
+
+// The text with at least this number of digits after the point: "20.00". It never rounds.
+pub pure foreign fn with_places(self: Decimal, places: Int) -> String
+
+pub fn abs(self: Int) -> Int { return self < 0 ? -self : self }
+
+pub fn abs(self: Decimal) -> Decimal { return self < 0.0 ? -self : self }
+
+pub fn abs(self: Float) -> Float { return self < 0e0 ? -self : self }
+
+// A defect for a negative number
+pub pure foreign fn square_root(self: Float) -> Float
+
 // None if there is no character with this number. The halves of UTF-16 are not characters.
 pub pure foreign fn to_char(self: Int) -> Option<Char>
 

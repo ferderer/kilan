@@ -51,7 +51,7 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "numbers"})
     void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
         String source = Files.readString(directory.resolve(name + ".kl"));
@@ -86,6 +86,13 @@ class InterpreterTest {
         "const x = [1] | print(\"{x[1]}\")~ index 1 is outside of a buffer with 1 elements",
         "print(\"{1 / 0}\")~ division by zero",
         "print(\"{9223372036854775807 + 1}\")~ the result is too large for an 'Int'",
+        "print(\"{1.0 / 0.0}\")~ division by zero",
+        "print(\"{0e0 / 0e0}\")~ division by zero",
+        "print(\"{1e308 * 10e0}\")~ the result is too large for a 'Float'",
+        "print(\"{(-1e0).square_root()}\")~ a negative number has no square root",
+        "const x = \"1e6144\".to_decimal().or(0.0) | print(\"{x * 10.0}\")~ the result is too large for a 'Decimal'",
+        "print(\"{(-9223372036854775807 - 1).abs()}\")~ the result is too large for an 'Int'",
+        "print(1.5.with_places(10_000))~ a 'Decimal' has at most 6176 places",
         "var b = buffer<Int>(0) | b.push(1) | print(\"{b.length()}\")~ the buffer is full",
         "const wien = Ref(City { name: \"Wien\", roads: [1] }) | wien.merge(wien)~ this object is used while a function is changing it",
         "print(\"{endless(1)}\")~ more than 20000 nested calls",

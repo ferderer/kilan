@@ -8,7 +8,7 @@ record Token(TokenType type, String text, Position at) {
 
     String describe() {
         return switch (type) {
-            case NAME, TYPE_NAME, KEYWORD, SYMBOL, INTEGER, DECIMAL -> "'" + text + "'";
+            case NAME, TYPE_NAME, KEYWORD, SYMBOL, INTEGER, DECIMAL, FLOAT -> "'" + text + "'";
             default -> type.description;
         };
     }

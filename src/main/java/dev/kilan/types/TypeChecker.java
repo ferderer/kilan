@@ -871,6 +871,10 @@ public final class TypeChecker {
             hint = "the value can be missing; use 'match' or 'or'";
         } else if (to == Type.DECIMAL && from == Type.INT) {
             hint = "a 'Decimal' is written with a point, as in '1.0'";
+        } else if (to == Type.FLOAT && (from == Type.INT || from == Type.DECIMAL)) {
+            hint = "a 'Float' is written with an exponent, as in '1.0e0'; 'to_float' converts a value";
+        } else if (to == Type.DECIMAL && from == Type.FLOAT) {
+            hint = "'to_decimal' converts a value";
         } else if (to == Type.CHAR && from == Type.STRING) {
             hint = "a character is written like 'a'";
         } else if (to == Type.BYTE && (from == Type.CHAR || from == Type.INT)) {
@@ -905,6 +909,7 @@ public final class TypeChecker {
         return switch (expression) {
             case IntegerLiteral e -> Type.INT;
             case DecimalLiteral e -> Type.DECIMAL;
+            case FloatLiteral e -> Type.FLOAT;
             case BooleanLiteral e -> Type.BOOL;
             case CharLiteral e -> Type.CHAR;
             case ByteLiteral e -> Type.BYTE;
@@ -1689,7 +1694,7 @@ public final class TypeChecker {
             return Type.BOOL;
         }
         Type type = types.resolve(value(unary.operand(), null));
-        if (type != Type.INT && type != Type.DECIMAL && type != Special.UNKNOWN) {
+        if (!isNumber(type) && type != Special.UNKNOWN) {
             error(unary.at(), "'-' needs a number, found '" + types.complete(type) + "'", "");
             return Special.UNKNOWN;
         }
@@ -1720,19 +1725,23 @@ public final class TypeChecker {
                 if (left == Special.UNKNOWN || right == Special.UNKNOWN) {
                     return comparison ? Type.BOOL : left == Special.UNKNOWN ? right : left;
                 }
-                boolean numbers = left == right && (left == Type.INT || left == Type.DECIMAL && !operator.equals("%"));
+                boolean numbers = left == right && isNumber(left) && (left == Type.INT || !operator.equals("%"));
                 boolean ordered = comparison && left == right && (left == Type.CHAR || left == Type.BYTE);
                 if (!numbers && !ordered) {
                     boolean text = operator.equals("+") && (left == Type.STRING || right == Type.STRING);
                     error(binary.at(), "'" + operator + "' does not work with '" + types.complete(left) + "' and '" + types.complete(right) + "'",
-                        text ? "join texts as in \"{first}{second}\"" : left == Type.INT && right == Type.DECIMAL || left == Type.DECIMAL && right == Type.INT
-                            ? "both must be 'Int' or both 'Decimal'" : left == Type.CHAR ? "'code' returns the number of a character"
+                        text ? "join texts as in \"{first}{second}\"" : left != right && isNumber(left) && isNumber(right)
+                            ? "both must be '" + left + "' or both '" + right + "'" : left == Type.CHAR ? "'code' returns the number of a character"
                             : left == Type.BYTE ? "'to_int' returns the number of a byte" : comparison && left == right && types.method(left, "compare", binary.at()) != null ? "use 'compare'" : "");
                     return comparison ? Type.BOOL : Special.UNKNOWN;
                 }
                 return comparison ? Type.BOOL : left;
             }
         }
+    }
+
+    private static boolean isNumber(Type type) {
+        return type == Type.INT || type == Type.DECIMAL || type == Type.FLOAT;
     }
 
     private void equality(Binary binary) {
@@ -1802,6 +1811,8 @@ public final class TypeChecker {
                     case CharLiteral l -> l.value();
                     case ByteLiteral l -> l.value();
                     case IntegerLiteral l -> l.value();
+                    case DecimalLiteral l -> l.value();
+                    case FloatLiteral l -> l.value();
                     case StringLiteral l -> l.value();
                     default -> p.literal();
                 });

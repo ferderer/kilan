@@ -86,7 +86,7 @@ Text and JSON use ISO 8601.
 | Module | Content |
 |---|---|
 | **`skl`, texts** | The largest gap: a `String` has only `is_empty`, `bytes`, `chars`, `to_int` and `to_decimal`. Missing: `contains`, `starts_with`, `ends_with`, `split`, `lines`, `trim`, `replace`, upper and lower case |
-| **`skl`, numbers** | `abs`, `min`, `max`, `clamp`; rounding of `Decimal`; operations on bits as functions |
+| **`skl`, numbers** | Done, except for operations on bits as functions. They come with the first program that needs them, such as SHA-256 (`Number-Models.md` §7) |
 | **`skl`, `Option`** | `map`, and a way to get the value or raise an error |
 | **`skl.csv`** | Reading and writing records through `RecordInfo`, like `skl.json` |
 | **`skl`, `System`** | Arguments of the program, standard input and output, number of processors |
@@ -108,14 +108,11 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **A3 Hashing.** `Hashable` in the compiler; `Map` and `Set` with hashing, order of insertion and `remove`.
 *Done when* inserting takes the same time per entry for 500 and 50,000 entries.
 
-**A4 Numbers.** Precision and rounding of `Decimal` (Core §15, point 2), functions of §1.8, operations on bits. Starts with a comparison of languages.
+**A4 Numbers.** `Decimal` with 34 digits, `Float` as a second type, rounding, conversions. Starts with a comparison of languages.
 *Done when* `10.0 / 3.0` and the sum of 1,000 amounts have a defined result on every backend.
 
 **A5 Concurrency, decisions.** Way of starting tasks, `ThreadSafe`, `task fn`, cancellation, `guard`, `Shared`, and what happens to a failure in `cleanup` (Core §12.6).
 *Done when* the rules stand in Core.
-
-**A6 `Float`** (proposed, after C1). Binary numbers with 64 bits; reasons and rules in `Number-Models.md` §5. Changes the type checker.
-*Done when* the search of §5.3 runs in Kilan, and the results agree to the last bit on every backend.
 
 ### Group B: builds on A
 
@@ -191,7 +188,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 |---|---|
 | A2 | Done; Core §8.1 and §8.3 |
 | A3 | Done; Core §5 and §4.1 |
-| A4 | Comparison and proposal in `Number-Models.md`, decisions open |
+| A4 | Done; Core §3.4, reasons in `Number-Models.md` |
 | A5 | Done; Core §12.8, reasons in `Concurrency.md` |
 | B1 | Done; Core §8.2 and §8.5 |
 | C1 | Done; Core §12.8 |
@@ -202,5 +199,5 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 `CLAUDE.md` in the repository has the rules for branches: `main` is protected, one branch per package such as `work/a1-texts`, always from the current `origin/main`. The documents in `docs` are the original, the ones here a copy. In addition:
 
 - Two places collide regularly: the list of library files in `Program.java`, and `Kilan-Core.md`. Whoever comes second adapts both while rebasing.
-- Only one chat at a time changes the type checker: next is C1. A1, A2 and A4 hardly touch it.
+- Only one chat at a time changes the type checker.
 - A package that needs a design decision starts with a comparison and a proposal, not with code.

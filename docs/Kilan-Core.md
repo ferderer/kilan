@@ -35,7 +35,7 @@ A newline does not end a statement if
 - the line ends with a comma, an opening bracket, `=`, `=>`, `->`, `?`, `:` or a binary operator, except `>`, which also ends type arguments, or
 - the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `using`, `raises`, `catch` or `else`.
 
-**Literals.** `42`, `1_000`, `19.90`, `true`, `'a'`, `b'a'`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\r`, `\\`, `\"`, `\{` and `\}`, and `\u{E4}` for any character by its number. A `Char` has `\'` instead of the last three. A `Byte` is one ASCII character or two hexadecimal digits: `b'\xFF'`.
+**Literals.** `42`, `1_000`, `19.90`, `1.5e0`, `true`, `'a'`, `b'a'`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\r`, `\\`, `\"`, `\{` and `\}`, and `\u{E4}` for any character by its number. A `Char` has `\'` instead of the last three. A `Byte` is one ASCII character or two hexadecimal digits: `b'\xFF'`.
 
 **Comments.** `//` to the end of the line.
 
@@ -55,9 +55,9 @@ count += 1
 - A change to a variable that is never read afterwards is a compile error. After `var line = order.lines[0]`, a change to `line` does not change `order`.
 - At module level only `const` is allowed, and its value must be constant: literals, other constants, operators, and records, variants or collections of these. A `Ref` is not constant, neither here nor as the default value of a field: everyone would share its object. A module therefore has no state and no initialisation.
 - There is no null. Absence is `Option<T>`.
-- No value changes its type by itself. An `Int` is not a `Decimal`: the literal is `1.0`, and both sides of an operator have the same type. Text is joined by interpolation, not with `+`.
+- No value changes its type by itself. An `Int` is not a `Decimal` (§3.4), and both sides of an operator have the same type. Text is joined by interpolation, not with `+`.
 
-**Built-in types** are those with literals of their own: `Bool`, `Int` (64-bit signed), `Decimal`, `Char`, `Byte`, `String` (§3.3). Only their names are reserved. Integer overflow and division by zero are defects and stop the program. **Open:** precision and rounding of `Decimal`.
+**Built-in types** are those with literals of their own: `Bool`, `Int`, `Decimal`, `Float` (§3.4), `Char`, `Byte`, `String` (§3.3). Only their names are reserved.
 
 Everything else belongs to the Standard Kilan Library (SKL), a package in Kilan that comes with the compiler. Its names are imported like any others, and a program can use the same names for its own declarations.
 
@@ -152,6 +152,37 @@ fn first_word(text: String) -> String {
 - **Candidate:** `text.graphemes()` for what a reader sees as one character, with `String` elements, as they have no fixed size. It needs the tables of Unicode and comes later.
 
 A native implementation stores UTF-8, so that `bytes()` copies nothing. Others may store a text differently, which must not be observable.
+
+### 3.4 Numbers
+
+| Type | Literal | Content | Suits |
+|---|---|---|---|
+| `Int` | `42` | Whole number with 64 bits and a sign | Counting |
+| `Decimal` | `19.90` | Up to 34 decimal digits with an exponent | Amounts, rates, everything that people write down |
+| `Float` | `1.5e0` | Binary number with 64 bits | Measured values, vectors, statistics |
+
+A point makes a `Decimal`, an exponent a `Float`. `Number-Models.md` gives the reasons.
+
+- **Every number is finite.** Division by zero and a result that is too large are defects. There is no infinity and no "not a number", so `==`, sorting and keys work for all numbers.
+- `Int`: `/` rounds towards zero, and `%` has the sign of the left side. `-7 / 2` is -3, `-7 % 2` is -1. `%` exists only for `Int`.
+- `Decimal`: every operation yields the exact result, rounded once to 34 digits; exactly half-way, to the even digit. `10.0 / 3.0` is `3.333333333333333333333333333333333`. The limits of the exponent are those of Decimal128 in IEEE 754. A literal with more digits is a compile error.
+- `Float`: every operation rounds as in IEEE 754. The compiler neither reorders nor joins operations, so the result is the same on every backend. `0.0` and `-0.0` cannot be distinguished.
+- **Equal numbers have the same text.** Zeros at the end do not count: `19.90` is shown as `19.9`. The text of a `Decimal` or `Float` always contains a point: `20.0`.
+- **Candidate:** the text of a `Float` has the fewest digits that identify it. Below 0.000001 and from 10²¹ on, it has an exponent: `1.5e-7`.
+
+```kl
+const tax = (net * 0.19).round(2, HalfUp)
+const text = tax.with_places(2)
+const pieces = (length / 0.3).round(0, Down).to_int()
+```
+
+| Function | Meaning |
+|---|---|
+| `x.round(places, rounding)` | The rule is always stated: `HalfUp`, `HalfEven`, `Up` or `Down`. They look at the number without its sign: -2.5 becomes -3.0 with `HalfUp` |
+| `x.with_places(2)` | Text with at least two digits after the point, such as `20.00`. It never rounds |
+| `to_int`, `to_float` of a `Decimal` | An `Option`. `to_int` returns `None` if there are digits after the point or the number is too large, `to_float` only if it is too large |
+| `to_decimal` of an `Int` or a `Float`, `to_float` of an `Int` | Always possible. A `Float` turns into the number that its text shows |
+| `x.abs()`, `min(a, b)`, `max(a, b)`, `x.square_root()` | The last one only for `Float`. For a negative number it is a defect |
 
 ## 4. Records, unions and enums
 
@@ -1390,7 +1421,7 @@ init        = lname ":" value ;
 list_literal = "[" list(value [ ":" value ]) "]" ;
 value       = "{" list(init) "}" | expr ;
 head        = expr ;
-literal     = integer | decimal | char | byte | string | "true" | "false" ;
+literal     = integer | decimal | float | char | byte | string | "true" | "false" ;
 ```
 
 Rules the grammar does not express:
@@ -1505,11 +1536,15 @@ Rules the grammar does not express:
 | C-97 | `cleanup` with a call that can fail, without `catch` | Compile error naming the error |
 | C-98 | Compare two sorted maps with the same entries, added in different order | Equal |
 | C-99 | `guard(() => open_file(path))` | Compile error: the file is closed at the end |
+| C-100 | `10.0 / 3.0 * 3.0` | 34 nines, not 10 |
+| C-101 | `"{1.10}"` and `"{1.1}"` | The same text, `1.1` |
+| C-102 | `1.5 + 1.5e0`, or `1.5 == 1.5e0` | Compile error |
+| C-103 | `1e308 * 10e0`, or `0e0 / 0e0` | Defect |
+| C-104 | `2.5.round(0, rule)` and `-2.5` with the same rule | The same digits for each of the four rules |
 
 ## 15. Open points
 
 1. Types for dates and times in the SKL
-2. Precision and rounding of `Decimal` (§3)
-3. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
-4. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
-5. Graphemes, what a reader sees as one character (§3.3)
+2. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
+3. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
+4. Graphemes, what a reader sees as one character (§3.3)

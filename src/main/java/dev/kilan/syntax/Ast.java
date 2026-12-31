@@ -164,7 +164,13 @@ public sealed interface Ast {
 
     record IntegerLiteral(Position at, long value) implements Expression {}
 
-    record DecimalLiteral(Position at, BigDecimal value) implements Expression {}
+    record DecimalLiteral(Position at, BigDecimal value) implements Expression {
+
+        /** The most digits of a {@code Decimal}. */
+        public static final int DIGITS = 34;
+    }
+
+    record FloatLiteral(Position at, double value) implements Expression {}
 
     record BooleanLiteral(Position at, boolean value) implements Expression {}
 
