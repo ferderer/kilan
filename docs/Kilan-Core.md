@@ -223,7 +223,8 @@ fn is_expired(created: Instant) -> Bool using (clock: Clock) {
 - **A day is not a `Duration`,** because it can have 23 or 25 hours. `hours(24)` is exact time, `date.plus_days(1)` follows the calendar.
 - An `Instant` becomes a `DateTime` only for a stated place, so far UTC: `instant.to_utc()` and back `date_time.in_utc()`. Time zones come later.
 - **Texts** follow ISO 8601, also in JSON. `parse_date`, `parse_instant` and the others return an `Option`. They read what is written, a space instead of the `T`, and for an `Instant` a distance to UTC such as `+01:00`. Nothing is cut or guessed: a text with ten digits after the second or an `Instant` without `Z` is `None`.
-- **`Clock`** is a service that the SKL supplies, and a test can replace it. `now()` can jump when the computer sets its clock. `uptime()` never goes back; only the difference between two results means something.
+- **`Clock`** is a service that the SKL supplies, and a test can replace it. `now()` can jump when the computer sets its clock. `uptime()` never goes back; only the difference between two results means something. `sleep(duration)` waits.
+- **`Stopwatch`** measures how long something takes: `const watch = stopwatch()`, later `watch.elapsed()`. It is a value that knows its start. There is no stopping and no reset: whoever wants to keep a result keeps the `Duration`, and a new measurement gets a new one.
 
 ## 4. Records, unions and enums
 
@@ -1320,6 +1321,22 @@ fn extract_all(entries: Vector<String>) -> Vector<Entry> using (llm: LlmClient) 
 - A function that waits looks like any other. There is no `async` and no `await`.
 - How tasks are distributed over threads is a matter of the implementation and cannot be observed.
 
+**Time limit.** `within` cancels an action that takes too long:
+
+```text
+pub fn within<T, E>(limit: Duration, action: task fn() -> T raises E) -> Option<T> using (clock: Clock) raises E
+```
+
+```kl
+fn rating(customer: Customer) -> Rating using (http: HttpClient, clock: Clock) raises HttpError {
+    return within(seconds(2), () => http.rating(customer)).or(unknown_rating())
+}
+```
+
+- The result is `None` if the action has not ended in time, also if it has failed later. A program that needs an error raises its own.
+- The call returns when the action has ended. An action that only calculates is not interrupted and can therefore exceed the limit; its result is then `None` as well.
+- In a `test`, a replaced `Clock` decides: if its `sleep` only adds to its `uptime`, an hour passes at once.
+
 **What may enter.** A task may use only what several tasks can use at once. The trait `ThreadSafe` says so. As with `Value`, the compiler adds it by itself:
 
 | Type | `ThreadSafe` |
@@ -1595,6 +1612,9 @@ Rules the grammar does not express:
 | C-113 | `parallel_each` over an endless iterator, one task fails | Ends; at most `limit` items more were read |
 | C-114 | `test` with several tasks that change a `Shared` | The same result in every run |
 | C-115 | `update` inside of an `update` of the same `Shared`, or a `limit` of 0 | Defect |
+| C-116 | `within` around an action that waits longer than the limit | `None`; the resources of the action are cleaned up |
+| C-117 | `within` in a `test` with a `Clock` that only counts | Decided by this clock, without waiting |
+| C-118 | `within` inside of a `within` with a shorter limit | The outer one cancels both |
 
 ## 15. Open points
 

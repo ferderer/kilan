@@ -1,6 +1,7 @@
-import skl { None, Ref, Resource, Some, ThreadSafe, snapshot }
+import skl { None, Option, Ordering, Ref, Resource, Some, ThreadSafe, snapshot }
 import skl.collections { Deque, Vector }
 import skl.iteration { InputIterator }
+import skl.time { Clock, Duration, stopwatch }
 
 // Tasks that are started together. At most 'limit' of them run at once.
 record Group<E>
@@ -80,4 +81,33 @@ pub fn both<A, B, E>(first: task fn() -> A raises E, second: task fn() -> B rais
         const b = tasks.group.start(second)
         return Both { first: a.result(), second: b.result() }
     }
+}
+
+enum TimeLimit { Reached }
+
+// The result of the action, or 'None' if it takes longer than the limit. The action is then cancelled, and the call returns when it has ended.
+pub fn within<T, E>(limit: Duration, action: task fn() -> T raises E) -> Option<T> using (clock: Clock) raises E {
+    const watch = stopwatch()
+    const value = race(action, () => reach(limit)) catch {
+        Reached => return None
+        error => {
+            if watch.elapsed().compare(limit) == Greater { return None }
+            raise error
+        }
+    }
+    return watch.elapsed().compare(limit) == Greater ? None : Some(value)
+}
+
+fn race<T, E>(action: task fn() -> T raises E, alarm: task fn() -> None raises E) -> T raises E {
+    with (tasks = Tasks(group<E>(2, false))) {
+        const task = tasks.group.start(action)
+        // In a 'test' it has ended already, and only the clock tells whether that was in time
+        if !task.has_ended() { tasks.group.start(alarm) }
+        return task.result()
+    }
+}
+
+fn reach(limit: Duration) -> None using (clock: Clock) raises TimeLimit {
+    clock.sleep(limit)
+    raise Reached
 }
