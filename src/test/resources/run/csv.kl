@@ -1,0 +1,169 @@
+import skl { Option, Path, Result, capture, print }
+import skl.collections { Vector }
+import skl.csv { CsvError, FromCsv, csv_rows, read_csv }
+import skl.files { Files, IoError, TextError, memory_files }
+import skl.json { Json, ToJson, format_json, write_record }
+import skl.memory { Buffer, buffer }
+import skl.time { Date, DateTime, Duration, Instant, Time }
+
+record Customer { id: Int, name: String, city: Option<String>, limit: Decimal = 100.0 }
+impl ToJson for Customer { fn to_json(self) -> Json { return write_record(self) } }
+
+record Everything { a: Float, b: Date, c: Time, d: DateTime, e: Instant, f: Duration, g: Option<Int> }
+
+// A number as it is written in Germany
+record Amount { value: Decimal }
+impl FromCsv for Amount {
+    fn from_csv(text: String) -> Option<Amount> { return text.replace(".", "").replace(",", ".").to_decimal().map(value => Amount(value)) }
+}
+record Payment { amount: Amount }
+
+fn main() raises IoError | TextError | CsvError {
+    print("== records")
+    print_customers("id;name;city;limit;more\r\n1;\"Ann \"\"A\"\"; Dr.\r\nB\";Rome;2.5;x\r\n\r\n2;;;1;\r\n")
+    print_customers("name;id;city\n\"\";01;\"\"")
+    print_customers("id;name;city\n")
+    print("== errors")
+    print_customers("")
+    print_customers("id,name,city\n1,Ann,Rome")
+    print_customers("id;name;city;name\n")
+    print_customers("id;name;city;more;more\n1;Ann;Rome;;")
+    print_customers("id;name;city\n1;Ann")
+    print_customers("id;name;city\n1;Ann;Rome;x")
+    print_customers("id;name;city\n1;\"a\nb\";x\n ;Ann;Rome")
+    print_customers("id;name;city\n1;5\" pipe;Rome")
+    print_customers("id;name;city\n1;\"Ann\"x;Rome")
+    print_customers("id;name;city\n1;\"Ann;Rome\n2;Bob;Oslo\n")
+    print_customers("id;name;city;limit\n1;Ann;Rome;")
+    print("{capture(() => all_rows(no_text(), b';'))}")
+
+    print("== other types and names")
+    for item in read_csv<Everything>(["a,b,c,d,e,f,g\n1.5,2026-12-31,10:00:00,2026-12-31 10:00:00,2026-12-31T10:00:00Z,PT1H,7".bytes()].iterator(), b',', name => name) {
+        print("{item.a} {item.b} {item.c} {item.d} {item.e} {item.f} {item.g}")
+    }
+    for payment in read_csv<Payment>(["Betrag\t\n1.234,50\t".bytes()].iterator(), b'\t', name => name == "amount" ? "Betrag" : name) {
+        print("{payment.amount.value}")
+    }
+
+    print("== after an error")
+    go_on("id;name;city\n1;Ann;\nx;Bob;\n3;Cid\n4;Dan;\n5;D\"an;\n6;Eve;\n")
+
+    print("== rows")
+    print("{all_rows("a\n\nb\n".bytes(), b';')}")
+    print("{all_rows("！;b".bytes(), b';')} {all_rows("\u{FEFF}\"a\";b".bytes(), b';')} {all_rows("\u{FEFF}".bytes(), b';')}")
+    print("{wrong_rows()} wrong")
+
+    print("== files")
+    with (files = memory_files()) {
+        const source = "customers.csv".to_path()
+        const target = "customers.json".to_path()
+        files.write_text(source, "id;name;city\n1;Ann;Rome\n2;Bob;\n")
+        convert(source, target)
+        print(files.read_text(target))
+        print("{customers_in(source).size()}")
+        files.write_text(source, "id;name;city\n3;Cid;\nx;Dan;\n")
+        convert(source, target) catch error => print("{error}")
+        print("{files.read_text(target).lines().count()}")
+    }
+}
+
+fn convert(source: Path, target: Path) using (files: Files) raises IoError | TextError | CsvError {
+    with (input = files.read(source)) {
+        files.write(target, output => {
+            var start = "["
+            for customer in read_csv<Customer>(input, b';', name => name) {
+                output.write("{start}\n{format_json(customer.to_json())}".bytes())
+                start = ","
+            }
+            output.write("\n]".bytes())
+        })
+    }
+}
+
+// The records do not contain the file, so they can leave its block
+fn customers_in(source: Path) -> Vector<Customer> using (files: Files) raises IoError | TextError | CsvError {
+    with (input = files.read(source)) { return read_csv<Customer>(input, b';', name => name).collect() }
+}
+
+fn print_customers(text: String) { print("{capture(() => customers(text))}") }
+
+fn customers(text: String) -> Vector<Customer> raises TextError | CsvError {
+    return read_csv<Customer>([text.bytes()].iterator(), b';', name => name).collect()
+}
+
+fn go_on(text: String) raises TextError | CsvError {
+    var items = read_csv<Customer>([text.bytes()].iterator(), b';', name => name)
+    while true {
+        const item = items.next() catch {
+            error: CsvError => {
+                print("{error}")
+                continue
+            }
+        }
+        match item {
+            Some(customer) => { print(customer.name) }
+            None => { return }
+        }
+    }
+}
+
+fn all_rows(bytes: Buffer<Byte>, separator: Byte) -> Vector<Vector<String>> raises TextError | CsvError {
+    return csv_rows([bytes].iterator(), separator).map(row => row.fields).collect()
+}
+
+// Random fields, written with quotes where they are needed and sometimes where they are not, and cut at random places
+fn wrong_rows() -> Int raises TextError | CsvError {
+    const parts = ["a", "ä", "€", "😀", "\n", "\r\n", "\"", ";", " ", ",", "word"]
+    var random = 1
+    var wrong = 0
+    for _ in 0..150 {
+        var rows: Vector<Vector<String>> = []
+        var lines: Vector<String> = []
+        for _ in 0..3 {
+            var fields: Vector<String> = []
+            var written: Vector<String> = []
+            for _ in 0..3 {
+                var chosen: Vector<String> = []
+                random = next(random)
+                for _ in 0..random / 65_536 % 5 {
+                    random = next(random)
+                    chosen.add(parts[random / 65_536 % parts.size()])
+                }
+                const field = chosen.join("")
+                fields.add(field)
+                random = next(random)
+                const is_quoted = field.contains("\"") || field.contains(";") || field.contains("\n") || random / 65_536 % 3 == 0
+                written.add(is_quoted ? "\"{field.replace("\"", "\"\"")}\"" : field)
+            }
+            rows.add(fields)
+            lines.add(written.join(";"))
+        }
+        random = next(random)
+        const bytes = lines.join(random / 65_536 % 2 == 0 ? "\n" : "\r\n").bytes()
+        random = next(random)
+        const pieces = cut(bytes, 1 + random / 65_536 % 7)
+        const found: Vector<Vector<String>> = csv_rows(pieces.iterator(), b';').map(row => row.fields).collect()
+        if found != rows { wrong += 1 }
+    }
+    return wrong
+}
+
+fn no_text() -> Buffer<Byte> {
+    var bytes = buffer<Byte>(2)
+    bytes.push(b'a')
+    bytes.push(b'\xFF')
+    return bytes
+}
+
+fn next(random: Int) -> Int { return (random * 1_103_515_245 + 12_345) % 2_147_483_648 }
+
+fn cut(bytes: Buffer<Byte>, size: Int) -> Vector<Buffer<Byte>> {
+    var result: Vector<Buffer<Byte>> = []
+    var start = 0
+    while start < bytes.length() {
+        const end = start + size < bytes.length() ? start + size : bytes.length()
+        result.add(bytes.slice(start, end))
+        start = end
+    }
+    return result
+}

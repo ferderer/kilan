@@ -1,0 +1,106 @@
+import skl { Option }
+import skl.collections { Vector }
+import skl.files { TextError }
+import skl.inspection { Field, FieldValue, RecordInfo }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer }
+import skl.time { Date, DateTime, Duration, Instant, Time, parse_date, parse_date_time, parse_duration, parse_instant, parse_time }
+
+// The records of a file whose first row names the columns. 'column_of' returns the column for the name of a field.
+// The header is checked at once. After WrongCount and WrongValue, the next call of 'next' goes on with the next row.
+pub fn read_csv<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<Buffer<Byte>, E>>(
+    pieces: I, separator: Byte, column_of: fn(String) -> String) -> CsvRecords<T, I>
+    raises E | TextError | CsvError
+{
+    var rows = csv_rows(pieces, separator)
+    const header = match rows.next() {
+        Some(row) => row
+        None => CsvRow { line: 1, fields: [] }
+    }
+    const columns: Vector<Option<Int>> = T.fields().iterator().map(f => f.find(header, column_of(f.column_name()))).collect()
+    return CsvRecords { rows: rows, header: header.fields, columns: columns }
+}
+
+pub opaque record CsvRecords<T, I> {
+    rows: CsvRows<I>,
+    header: Vector<String>,
+    // The column of each field, or None if the default value applies
+    columns: Vector<Option<Int>>,
+}
+
+impl<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<Buffer<Byte>, E>> InputIterator<T, E | TextError | CsvError> for CsvRecords<T, I> {
+    fn next(var self) -> Option<T> raises E | TextError | CsvError {
+        while true {
+            const row = match self.rows.next() {
+                Some(row) => row
+                None => return None
+            }
+            if row.fields == [""] && self.header.size() > 1 { continue }
+            if row.fields.size() != self.header.size() { raise WrongCount { line: row.line } }
+            var values: Vector<FieldValue<T>> = []
+            for pair in T.fields().iterator().zip(self.columns.iterator()) {
+                match pair.second {
+                    Some(column) => { values.add(pair.first.read(row, column, self.header[column])) }
+                    None => {}
+                }
+            }
+            return Some(T.create(values))
+        }
+    }
+}
+
+// What a field of a record does with its column.
+pub trait ReadableColumn<T> {
+    fn column_name(self) -> String
+    fn find(self, header: CsvRow, name: String) -> Option<Int> raises CsvError
+    fn read(self, row: CsvRow, column: Int, name: String) -> FieldValue<T> raises CsvError
+}
+
+impl<T, V: FromCsv> ReadableColumn<T> for Field<T, V> {
+    fn column_name(self) -> String { return self.name() }
+
+    fn find(self, header: CsvRow, name: String) -> Option<Int> raises CsvError {
+        var found: Option<Int> = None
+        for index in 0..header.fields.size() {
+            if header.fields[index] != name { continue }
+            if found.is_some() { raise RepeatedColumn { line: header.line, column: name } }
+            found = Some(index)
+        }
+        if found.is_none() && self.default().is_none() { raise MissingColumn { line: header.line, column: name } }
+        return found
+    }
+
+    fn read(self, row: CsvRow, column: Int, name: String) -> FieldValue<T> raises CsvError {
+        return match V.from_csv(row.fields[column]) {
+            Some(value) => self.value(value)
+            None => raise WrongValue { line: row.line, column: name }
+        }
+    }
+}
+
+// Reads the text of a field. None if it is no value of the type.
+pub trait FromCsv {
+    fn from_csv(text: String) -> Option<Self>
+}
+
+impl FromCsv for String { fn from_csv(text: String) -> Option<String> { return Some(text) } }
+impl FromCsv for Int { fn from_csv(text: String) -> Option<Int> { return text.to_int() } }
+impl FromCsv for Decimal { fn from_csv(text: String) -> Option<Decimal> { return text.to_decimal() } }
+impl FromCsv for Float {
+    fn from_csv(text: String) -> Option<Float> {
+        return match text.to_decimal() {
+            Some(number) => number.to_float()
+            None => None
+        }
+    }
+}
+impl FromCsv for Duration { fn from_csv(text: String) -> Option<Duration> { return parse_duration(text) } }
+impl FromCsv for Date { fn from_csv(text: String) -> Option<Date> { return parse_date(text) } }
+impl FromCsv for Time { fn from_csv(text: String) -> Option<Time> { return parse_time(text) } }
+impl FromCsv for DateTime { fn from_csv(text: String) -> Option<DateTime> { return parse_date_time(text) } }
+impl FromCsv for Instant { fn from_csv(text: String) -> Option<Instant> { return parse_instant(text) } }
+
+// An empty field is None.
+impl<V: FromCsv> FromCsv for Option<V> {
+    fn from_csv(text: String) -> Option<Option<V>> { return text.is_empty() ? Some(None) : V.from_csv(text).map(value => Some(value)) }
+}

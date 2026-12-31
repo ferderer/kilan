@@ -9,6 +9,7 @@ A general-purpose programming language for human and AI-assisted software engine
 - [Memory model](docs/Memory-Model.md) — values, references and resources
 - [Texts, characters and bytes](docs/Text-Models.md) — comparison of languages and decision
 - [Files](docs/File-Models.md) — comparison of languages and decision
+- [CSV](docs/CSV-Models.md) — comparison of libraries and decision
 - [Formatter and interfaces](docs/Format-Models.md) — comparison of tools and decision
 - [Language blocks](docs/Block-Models.md) — HTML, SQL and long texts in a program: comparison of languages and decision; not implemented
 - [Packages](docs/Package-Models.md) — comparison of languages and decision; not implemented; [versions](docs/Version-Models.md) and [foreign functions](docs/Foreign-Models.md) as well. [Numeric libraries and views](docs/Tensor-Models.md) — decided, not implemented

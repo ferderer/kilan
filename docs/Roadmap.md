@@ -88,7 +88,7 @@ Text and JSON use ISO 8601.
 | **`skl`, texts** | ✓ `contains`, `starts_with`, `ends_with`, `split`, `lines`, `trim`, `replace`. Upper and lower case come with the graphemes, because both need the tables of Unicode |
 | **`skl`, numbers** | Done, except for operations on bits as functions. They come with the first program that needs them, such as SHA-256 (`Number-Models.md` §7) |
 | **`skl`, `Option`** | ✓ `map`. No function that returns the value or raises an error: `match` calculates the error only when needed |
-| **`skl.csv`** | Reading and writing records through `RecordInfo`, like `skl.json` |
+| **`skl.csv`** | ✓ `read_csv`, `csv_rows`, `FromCsv`. Writing comes with the first program that needs it; it has to decide about formulas (`CSV-Models.md` §1.6) |
 | **`skl`, `System`** | Number of processors |
 | **`skl.random`** | Service `Random`, also needed for identifiers such as UUIDs |
 | Later | Hashes such as SHA-256, Base64, graphemes with upper and lower case, regular expressions |
@@ -204,6 +204,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | B3 | Done; Core §3.5, reasons in `Time-Models.md` |
 | C1 | Done; Core §12.8 |
 | C2 | Done, without `Channel`; Core §12.8 |
+| B4 | Done, reading only; Core §12.10, reasons in `CSV-Models.md` |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
 | C3, D5, D6 | Decided, not implemented |
 | All others | Not started |

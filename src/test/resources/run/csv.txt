@@ -1,0 +1,39 @@
+== records
+Ok([Customer { id: 1, name: Ann "A"; Dr.
+B, city: Some(Rome), limit: 2.5 }, Customer { id: 2, name: , city: None, limit: 1.0 }])
+Ok([Customer { id: 1, name: , city: None, limit: 100.0 }])
+Ok([])
+== errors
+Err(MissingColumn { line: 1, column: id })
+Err(MissingColumn { line: 1, column: id })
+Err(RepeatedColumn { line: 1, column: name })
+Ok([Customer { id: 1, name: Ann, city: Some(Rome), limit: 100.0 }])
+Err(WrongCount { line: 2, column:  })
+Err(WrongCount { line: 2, column:  })
+Err(WrongValue { line: 4, column: id })
+Err(WrongQuote { line: 2, column:  })
+Err(WrongQuote { line: 2, column:  })
+Err(WrongQuote { line: 2, column:  })
+Err(WrongValue { line: 2, column: limit })
+Err(NotUtf8)
+== other types and names
+1.5 2026-12-31 10:00:00 2026-12-31T10:00:00 2026-12-31T10:00:00Z PT1H Some(7)
+1234.5
+== after an error
+Ann
+WrongValue { line: 3, column: id }
+WrongCount { line: 4, column:  }
+Dan
+WrongQuote { line: 6, column:  }
+== rows
+[[a], [], [b]]
+[[！, b]] [[a, b]] []
+0 wrong
+== files
+[
+{"id":1,"name":"Ann","city":"Rome","limit":100.0},
+{"id":2,"name":"Bob","city":null,"limit":100.0}
+]
+2
+WrongValue { line: 3, column: id }
+4

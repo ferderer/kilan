@@ -1,6 +1,6 @@
 # Models of CSV
 
-**Working paper · 2026-12-31 · comparison and proposal, nothing is decided yet**
+**Working paper · 2026-12-31 · variant C is decided and works in the prototype; `Kilan-Core.md` §12.10 has the rules**
 
 Question: how does a Kilan program read a CSV file, so that no value changes silently, a wrong file is reported with its place, and a large one does not fill the memory?
 
@@ -70,7 +70,7 @@ Python and Go write a text such as `=1+1` as it is ✔. A spreadsheet runs it as
 | B | Rows of texts, converted by the program | Nothing hidden; suits files whose columns are not known | Every program converts and checks by itself; a wrong name is found late |
 | **C** | **The record states the columns and their types; it is built on B** | The compiler knows the types; the header is checked before the first row; every error has a line and a column | The record must exist |
 
-**Recommendation: C, with B as its public lower half.**
+**Decided: C, with B as its public lower half.**
 
 ## 3. How C looks
 
@@ -93,7 +93,7 @@ fn convert(source: Path, target: Path) using (files: Files) raises IoError | Tex
 }
 ```
 
-The program runs, with a detour for the type argument (§4.1) ⚙. If a row is wrong, `files.write` keeps the old target.
+If a row is wrong, `files.write` keeps the old target ⚙.
 
 ```kl
 pub fn csv_rows(pieces, separator) -> CsvRows           // InputIterator of CsvRow
@@ -139,11 +139,11 @@ const item = customers.next() catch {
 }
 ```
 
-After `WrongValue` and `WrongCount`, the next call returns the next row ⚙. After `WrongQuote` it is not known where a row starts, so the iterator ends.
+After `WrongValue` and `WrongCount`, the next call returns the next row ⚙. After any other error, bytes that are no UTF-8 included, it is not known where a row starts, so there are no more rows ⚙.
 
 ### 3.4 Left out
 
-- **Writing.** The converter does not need it. The first program that does decides about formulas (§1.6).
+- **Writing.** The converter does not need it. The first program that does has to decide about formulas (§1.6).
 - **Files without a header** are read with `csv_rows`.
 - Comments, other quotes, `\` before a quote, and `\r` alone as the end of a line.
 
@@ -151,15 +151,15 @@ After `WrongValue` and `WrongCount`, the next call returns the next row ⚙. Aft
 
 ### 4.1 Missing in the language: stating only the first type argument
 
-`read_csv<Customer>(input, b';', ...)` is a compile error today, because the function has four type parameters: the type of the record, its fields, the errors and the iterator ⚙. The program would have to write all of them, although it knows only the first. Elsewhere, the expected type decides, but the variable of a `for` has none.
+`read_csv<Customer>(input, b';', ...)` was a compile error, because the function has four type parameters: the type of the record, its fields, the errors and the iterator. The program would have had to write all of them, although it knows only the first. Elsewhere, the expected type decides, but the variable of a `for` has none.
 
 | Way | Example |
 |---|---|
 | The first ones can be stated, the others are inferred | C++: `read<Customer>(input)` |
 | A placeholder for each other one | Rust: `read::<Customer, _, _>(input)`, Kotlin: `read<Customer, _>(input)` |
-| All or none | Java, TypeScript, Kilan today |
+| All or none | Java, TypeScript |
 
-**Recommendation: the first ones can be stated.** Core §9 already shows it: `read<Customer>(input)`. In the type checker it takes two changed lines, and all 639 tests stay green ⚙. If one of the others cannot be inferred, the existing message names it.
+**Decided: the first ones can be stated** (Core §9). In the type checker it takes two changed lines. If one of the others cannot be inferred, the message names it ⚙. A function begins with the type parameters that its callers have to state.
 
 ### 4.2 Is the binding to scopes too strict?
 
@@ -172,12 +172,16 @@ No place in the program needed a detour for it. A database cursor is still to be
 
 ### 4.3 Memory and speed
 
-- Only one row is in memory. 495 KB were converted with a heap of 80 MB ⚙. A file of several gigabytes was not tried because of the speed. A row has no limit: if a closing quote is missing, the rest of the file can be read into memory before the error appears.
-- The interpreter needs about 4 ms per row: 10,000 rows took 40 s. Reading rows takes a tenth of it, 4 s. The rest are the records and, above all, `format_json` ⚙. This is one more reason for a compiler, not for foreign functions in `skl.csv`.
+- **The memory is constant.** 1,000 and 100,000 rows are converted with the same heap of 16 MB, and all records are right ⚙. After each garbage collection, 8.1 MB are in use, at the beginning as well as later.
+- The first attempt failed after a part of the file. The cause was not the module but the interpreter: each `[...]` left the types that it had found out in a list that nobody emptied. Only a long run could show it.
+- A row has no limit. If a closing quote is missing, the rest of the file can be read into memory before the error appears.
+- The interpreter needs about 3.5 ms per row: 37 s for 10,000 rows, and 67 s with only 16 MB. Most of it goes into the records and `format_json`. This is one more reason for a compiler, not for foreign functions in `skl.csv`.
+
+`convert.kl` is the program, `large.py` writes the file.
 
 ### 4.4 Checked
 
-A text with quotes, umlauts, `€`, ends of lines inside of a field and a byte order mark was cut into pieces of 1 to 39 bytes: the rows were the same each time ⚙.
+150 files with random fields, among them quotes, separators, umlauts, `€`, `😀` and ends of lines, were cut into pieces of 1 to 7 bytes: all rows were as before ⚙.
 
 ## Sources
 

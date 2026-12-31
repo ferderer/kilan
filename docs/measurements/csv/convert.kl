@@ -1,0 +1,21 @@
+import skl { Option, System }
+import skl.csv { CsvError, read_csv }
+import skl.files { Files, IoError, TextError }
+import skl.json { Json, ToJson, format_json, write_record }
+
+record Customer { id: Int, name: String, city: Option<String>, limit: Decimal = 100.0 }
+impl ToJson for Customer { fn to_json(self) -> Json { return write_record(self) } }
+
+fn main() using (files: Files, system: System) raises IoError | TextError | CsvError {
+    const arguments = system.arguments()
+    with (input = files.read(arguments[0].to_path())) {
+        files.write(arguments[1].to_path(), output => {
+            var start = "["
+            for customer in read_csv<Customer>(input, b';', name => name) {
+                output.write("{start}\n{format_json(customer.to_json())}".bytes())
+                start = ","
+            }
+            output.write("\n]\n".bytes())
+        })
+    }
+}
