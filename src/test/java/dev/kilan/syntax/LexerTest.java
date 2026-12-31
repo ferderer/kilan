@@ -30,6 +30,7 @@ class LexerTest {
         assertEquals("a + b", lex("a +\n b"));
         assertEquals("a . b ( )", lex("a\n    .b()"));
         assertEquals("fn f ( ) raises E {", lex("fn f()\n    raises E {"));
+        assertEquals("fn f ( ) {", lex("fn f()\n{"));
         assertEquals("[ 1 , ]", lex("[\n  1,\n]"));
         assertEquals("fn f ( ) -> Vector < Int > / fn", lex("fn f() -> Vector<Int>\nfn"));
     }

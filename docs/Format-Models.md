@@ -1,6 +1,6 @@
 # Models of Formatters and Interfaces
 
-**Working paper · 2026-12-31 · proposal for package D3, not decided yet**
+**Working paper · 2026-12-31 · decided by the author and implemented; `Kilan-Core.md` §2 and §11 have the rules**
 
 Questions: who decides where a line breaks, the formatter or the author? And what does `kilan api` show?
 
@@ -46,21 +46,22 @@ Whether a short block stands on one line is a choice today: `if` with a `return`
 | B | A width decides everything, as in rustfmt | One form for each program | Needs a printer for every construct and for comments in every place. Small changes move lines that nobody has touched |
 | C | As A, but every block gets its own lines | Fewer forms | 370 places become three lines each |
 
-**Recommendation: A.**
+**Decision: A,** with one exception for `{` (§4, rule 3).
 
-- **It is safe by construction.** The formatter changes only spaces, indentation and blank lines, never a token and never whether a line ends. This can be checked after every run by comparing the tokens.
+- **It is safe by construction.** The formatter changes only spaces, indentation and blank lines, never a token and never where a statement ends. A test compares the tokens of all Kilan files after their layout was destroyed at random.
 - **It suits agents.** They change a file by naming the text that is to be replaced. A formatter that moves other lines makes the text they have read outdated.
-- **It is small.** The throwaway program has about 70 lines and changes 17 of the 3,525 lines ✔: each time, `{ }` becomes `{}`. A second run changes nothing.
+- **It is small.** The throwaway program has about 70 lines and changed 17 of the 3,525 lines ✔: each time, `{ }` became `{}`. A second run changes nothing.
 - One form for each program is not needed for the tests: their hash ignores layout already (Core §12.7).
 - B can follow later without making a program invalid. The way back would be as easy, but each change reformats all code.
 
-## 4. The rules of variant A
+## 4. The rules
 
 1. Four spaces for each level. Several brackets that open on one line are one level.
-2. A line that continues a statement is indented by one level: after an operator, or before `.`, `->`, `using`, `raises`, `catch`, `else`, `?` and `:`. The body after a continued signature is indented like any other.
-3. One space around operators, after a comma and after the colon of a type; none inside of `(...)` and `[...]`, one inside of `{ ... }`, and `{}` if it is empty.
-4. At most one blank line, none at the start and at the end of a file. A file ends with a line break.
-5. Spaces before a comment at the end of a line stay, so that several can be aligned. gofmt aligns them itself, which changes neighbouring lines.
+2. A line that continues a statement is indented by one level: after an operator, or before `.`, `->`, `using`, `raises`, `catch`, `?` and `:`.
+3. **`{` separates a head from its body** (idea of the author). If the line before is indented deeper than the start of the function or statement, `{` has its own line. Otherwise head and body would have the same indentation and look like one block. In all other cases it stands at the end of the line. rustfmt does the same after `where`. A body on one line stays: `raises E { return x }`.
+4. One space around operators, after a comma and after the colon of a type; none inside of `(...)` and `[...]`, one inside of `{ ... }`, and `{}` if it is empty.
+5. At most one blank line, none at the start and at the end of a file. A file ends with a line break.
+6. Spaces before a comment at the end of a line stay, so that several can be aligned. gofmt aligns them itself, which changes neighbouring lines.
 
 Not part of it: sorting imports (all are sorted already ✔), commas at the end, a limit for the length of a line. There are no settings.
 

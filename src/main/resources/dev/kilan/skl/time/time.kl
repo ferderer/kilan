@@ -353,12 +353,12 @@ fn read_duration(var self: Reader) -> Duration raises TextError {
 // 0 if the next part has another unit. Only seconds can have a point.
 fn read_part(var self: Reader, unit: Char) -> Decimal raises TextError {
     const start = self.position
-    if self.skip('-') { }
+    if self.skip('-') {}
     if self.digit().is_none() {
         self.position = start
         return 0.0
     }
-    while self.digit().is_some() { }
+    while self.digit().is_some() {}
     if unit == 'S' { self.read_fraction() }
     const number = self.chars.slice(start, self.position)
     if !self.skip(unit) {

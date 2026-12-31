@@ -152,7 +152,7 @@ impl<T, U, E, F, G, I: InputIterator<T, E>, J: InputIterator<U, G>> InputIterato
                     self.current = Some(items)
                     if item.is_some() { return item }
                 }
-                None => { }
+                None => {}
             }
             match self.source.next() {
                 Some(value) => { self.current = Some(self.f(value)) }

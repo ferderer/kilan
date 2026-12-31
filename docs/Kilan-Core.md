@@ -33,11 +33,22 @@ A lowercase name in a pattern therefore always binds a variable, and an uppercas
 A newline does not end a statement if
 
 - the line ends with a comma, an opening bracket, `=`, `=>`, `->`, `?`, `:` or a binary operator, except `>`, which also ends type arguments, or
-- the next line starts with a closing bracket, `.`, `->`, `?`, `:`, `using`, `raises`, `catch` or `else`.
+- the next line starts with a bracket that closes, with `{`, `.`, `->`, `?`, `:`, `using`, `raises`, `catch` or `else`.
 
 **Literals.** `42`, `1_000`, `19.90`, `1.5e0`, `true`, `'a'`, `b'a'`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\r`, `\\`, `\"`, `\{` and `\}`, and `\u{E4}` for any character by its number. A `Char` has `\'` instead of the last three. A `Byte` is one ASCII character or two hexadecimal digits: `b'\xFF'`.
 
 **Comments.** `//` to the end of the line.
+
+**Layout** has no meaning besides these line breaks. `kilan format` derives spaces, indentation and blank lines and keeps the line breaks of the author, with one exception: a `{` stands at the end of the line, but on a line of its own if the line before it is indented deeper than the start of the function or statement. `Format-Models.md` has the reasons.
+
+```kl
+pub fn create_policy(request: CreatePolicy, id: Int) -> PolicyCreated
+    using (repository: PolicyRepository)
+    raises PolicyError | DatabaseError
+{
+    return repository.create(request, id)
+}
+```
 
 ## 3. Values and bindings
 
@@ -817,8 +828,8 @@ Errors are values of enums. `raises` names every error that can reach the caller
 
 ```kl
 pub fn load_config(path: Path) -> Config
-    raises IoError | ConfigError {
-
+    raises IoError | ConfigError
+{
     const text = read_file(path)
     if text.is_empty() {
         raise ConfigMissing
@@ -1651,6 +1662,7 @@ Rules the grammar does not express:
 | C-121 | The disk is full when `files.write` or `files.append` ends | `StorageFull` at the call |
 | C-122 | `uploads.child("../a")` or `uploads.child("/etc/passwd")` | `None` |
 | C-123 | A `test` calls a function with `using (files: Files)` | Compile error showing the way; accepted with `memory_files()` |
+| C-124 | `{` of a function or statement on the next line | Accepted; the same program |
 
 ## 15. Open points
 
