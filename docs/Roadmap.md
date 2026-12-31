@@ -194,6 +194,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | A4 | Done; Core §3.4, reasons in `Number-Models.md` |
 | A5 | Done; Core §12.8, reasons in `Concurrency.md` |
 | B1 | Done; Core §8.2 and §8.5 |
+| B2 | Comparison and proposal in `File-Models.md`, decisions open |
 | B3 | Done; Core §3.5, reasons in `Time-Models.md` |
 | C1 | Done; Core §12.8 |
 | C2 | Done, without `Channel`; Core §12.8 |

@@ -1,0 +1,144 @@
+import skl { Option, Ref, Resource, print, replace, snapshot }
+import skl.collections { Map, Vector }
+import skl.memory { Buffer, buffer }
+
+enum IoError: IoFailure { NotFound, StorageFull, Other }
+record IoFailure { path: String }
+
+// The second service, beside Files
+
+trait Storage {
+    type File: StoredFile
+    fn open(self, path: String) -> File raises IoError
+}
+
+trait StoredFile {
+    fn size(self) -> Int raises IoError
+    fn read(self, offset: Int, count: Int) -> Buffer<Byte> raises IoError
+    fn write(self, offset: Int, bytes: Buffer<Byte>) raises IoError
+    fn resize(self, size: Int) raises IoError
+    fn sync(self) raises IoError
+}
+
+// A database that adds each change at the end: length of key, length of value, check, key, value
+
+record Database<F> { file: F, places: Ref<Map<String, Place>>, end: Ref<Int> }
+record Place { offset: Int, count: Int }
+const head = 6
+
+fn open_database<S: Storage>(storage: S, path: String) -> Database<S.File> raises IoError {
+    const file = storage.open(path)
+    const database = Database { file: file, places: Ref([]), end: Ref(0) }
+    const size = file.size()
+    var offset = 0
+    while offset + head <= size {
+        const lengths = file.read(offset, head)
+        const key_count = number(lengths, 0)
+        const count = key_count + number(lengths, 2)
+        if offset + head + count > size { break }
+        const content = file.read(offset + head, count)
+        if check(content) != number(lengths, 4) { break }
+        const key = content.slice(0, key_count).to_string().or("?")
+        database.places.put(key, Place { offset: offset + head + key_count, count: count - key_count })
+        offset += head + count
+    }
+    // What a crash has left behind
+    file.resize(offset)
+    replace(database.end, offset)
+    return database
+}
+
+fn get<F: StoredFile>(self: Database<F>, key: String) -> Option<String> raises IoError {
+    return match self.places.get(key) {
+        Some(place) => self.file.read(place.offset, place.count).to_string()
+        None => None
+    }
+}
+
+fn put<F: StoredFile>(self: Database<F>, key: String, value: String) raises IoError {
+    const content = "{key}{value}".bytes()
+    const key_count = key.bytes().length()
+    var entry = buffer<Byte>(head + content.length())
+    add(var entry, key_count)
+    add(var entry, content.length() - key_count)
+    add(var entry, check(content))
+    for byte in content { entry.push(byte) }
+    const offset = snapshot(self.end)
+    self.file.write(offset, entry)
+    self.file.sync()
+    self.places.put(key, Place { offset: offset + head + key_count, count: content.length() - key_count })
+    replace(self.end, offset + entry.length())
+}
+
+fn add(var target: Buffer<Byte>, number: Int) {
+    target.push((number / 256).to_byte().or(b'0'))
+    target.push((number % 256).to_byte().or(b'0'))
+}
+fn number(bytes: Buffer<Byte>, index: Int) -> Int { return bytes[index].to_int() * 256 + bytes[index + 1].to_int() }
+fn check(bytes: Buffer<Byte>) -> Int { return bytes.iterator().fold(1, (sum, byte) => (sum * 31 + byte.to_int()) % 65_521) }
+
+// In memory. After 'left' bytes the power fails: the rest of a write is lost.
+
+record MemoryStorage { content: Ref<Vector<Byte>>, left: Ref<Int> }
+record MemoryFile { content: Ref<Vector<Byte>>, left: Ref<Int> }
+
+impl Resource for MemoryFile { fn cleanup(self) { } }
+impl Storage for MemoryStorage {
+    type File = MemoryFile
+    fn open(self, path: String) -> File raises IoError { return MemoryFile { content: self.content, left: self.left } }
+}
+impl StoredFile for MemoryFile {
+    fn size(self) -> Int raises IoError { return self.content.size() }
+    fn read(self, offset: Int, count: Int) -> Buffer<Byte> raises IoError {
+        var result = buffer<Byte>(count)
+        for index in offset..offset + count { result.push(self.content[index]) }
+        return result
+    }
+    fn write(self, offset: Int, bytes: Buffer<Byte>) raises IoError {
+        var index = offset
+        for byte in bytes {
+            if snapshot(self.left) == 0 { raise Other { path: "power" } }
+            replace(self.left, snapshot(self.left) - 1)
+            if index == self.content.size() { self.content.add(byte) } else { self.content[index] = byte }
+            index += 1
+        }
+    }
+    fn resize(self, size: Int) raises IoError { while self.content.size() > size { self.content.remove_last() } }
+    fn sync(self) raises IoError { }
+}
+
+fn fill(storage: MemoryStorage) -> Int {
+    var done = 0
+    with (database = open_database(storage, "db") catch _ => return 0) {
+        for step in 1..5 {
+            database.put("a", "value {step}") catch _ => return done
+            database.put("b{step}", "ä{step}") catch _ => return done
+            done = step
+        }
+    }
+    return done
+}
+
+// Fails at every byte once and opens the file again
+fn main() raises IoError {
+    var wrong = 0
+    var lost = 0
+    for bytes in 0..120 {
+        const content: Ref<Vector<Byte>> = Ref([])
+        const done = fill(MemoryStorage { content: content, left: Ref(bytes) })
+        with (database = open_database(MemoryStorage { content: content, left: Ref(1_000) }, "db")) {
+            const a = database.get("a").or("none")
+            const half = "value {done + 1}"
+            if done > 0 && a != "value {done}" && a != half { wrong += 1 }
+            if done > 0 && database.get("b{done}").or("none") != "ä{done}" { wrong += 1 }
+            if done < 4 { lost += 1 }
+            database.put("a", "after")
+        }
+        // An entry behind the remains of a crash must be found, too
+        with (database = open_database(MemoryStorage { content: content, left: Ref(0) }, "db")) {
+            if database.get("a").or("none") != "after" { wrong += 1 }
+            if done > 0 && database.get("b{done}").or("none") != "ä{done}" { wrong += 1 }
+        }
+    }
+    print("120 crashes, {lost} before the end, {wrong} wrong")
+}

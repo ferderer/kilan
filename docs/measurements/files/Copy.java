@@ -1,0 +1,2 @@
+import java.nio.file.*;
+class Copy{public static void main(String[] a)throws Exception{ for(int s:new int[]{4096,65536,1<<20}){ long best=Long.MAX_VALUE; for(int k=0;k<5;k++){long t=System.nanoTime(); try(var i=Files.newInputStream(Path.of("big"));var o=Files.newOutputStream(Path.of("copy"))){byte[] b=new byte[s];int n;while((n=i.read(b))>0)o.write(b,0,n);} best=Math.min(best,System.nanoTime()-t);} System.out.printf("java chunks of %d: %.0f ms%n",s,best/1e6);} }}
