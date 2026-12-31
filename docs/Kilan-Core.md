@@ -12,7 +12,8 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); tests (§12.7) |
-| **Later** | Language blocks, `spec`, concurrency, `catch` for blocks |
+| **Stage 3** | Tasks (§12.8); decided, not yet in the prototype |
+| **Later** | Language blocks, `spec`, `catch` for blocks |
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
 
@@ -78,6 +79,7 @@ import skl.collections { Map, Vector }
 | End of a scope | `Resource` |
 | Type arguments that may differ (§9) | `Some`, `Ok`, `Err` |
 | Check of what can be bound to a scope | `Value` |
+| Check of what may enter a task (§12.8) | `ThreadSafe` |
 
 They are otherwise ordinary declarations without special rules. The other examples in this document omit imports.
 
@@ -695,7 +697,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 }
 ```
 
-- Conformance is declared with `impl`. Only the compiler adds traits by itself, and only those that follow from the structure of a type: `Equatable`, `Hashable` and `Value`.
+- Conformance is declared with `impl`. Only the compiler adds traits by itself, and only those that follow from the structure of a type: `Equatable`, `Hashable`, `Value` and `ThreadSafe`.
 - An `impl` must be in the module of the trait or of the type. At most one exists for each pair.
 - Several bounds are joined with `&`.
 - A trait can build on others: `trait Bidirectional<T>: Forward<T>`. A type that implements it must also implement those.
@@ -756,7 +758,7 @@ There is no `catch` for blocks. To handle the errors of several statements toget
 - `catch` uses the patterns of §4.4. The type of a name without a type is the union of the errors that are left.
 - Errors without a matching arm propagate. A set names whole enums: if an arm is missing for one variant, the function declares the enum.
 - A `catch` where nothing can fail is a compile error.
-- Defects are not errors and cannot be caught.
+- Defects are not errors, and `catch` does not see them. Only `guard` is a boundary for them (§12.8).
 - The SKL function `capture` turns the outcome into a value of type `Result<T, E>`. It is written in Kilan and needs no support by the language:
 
 ```kl
@@ -1149,19 +1151,19 @@ impl Resource for Transaction {
 
 - A resource has an identity like the object behind a `Ref`, but it belongs to a scope. Copying copies only the access to it, `==` compares the identity, and it can be changed through a `const`.
 - The scope cleans up its resources in reverse order of their creation, each exactly once, also when an error, `return`, `break` or `continue` leaves the block. Only the compiler calls `cleanup`, and it cannot raise errors. What can fail, such as `commit`, is called by the program before.
+- Inside of `cleanup`, an error must be handled with `catch` like in every function without `raises`. A defect in it is a defect like any other; if the program continues, the remaining resources are still cleaned up, and the first defect counts.
+- If the end can fail and the caller must know, a function with a callback takes the place of the `with`. It can raise errors: `write_file(path, writer => ...)` closes the file and reports a full disk.
 - `main` and `with` blocks are scopes, functions are not. A new resource belongs to the innermost scope that is active when it is created, or to the scope of the service that a `provide` function builds.
 - What contains access to a resource is bound to its scope: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one. If there are several, the innermost scope counts. It can neither be returned from the block of that scope nor stored outside of it.
 - The compiler assumes that a resource passed to a function may be contained in the result or in the object that the function changes. Behind a trait or a function type there can be a resource, unless the trait builds on `Value`: `trait Event: Value`.
 - `Value` is satisfied automatically by every type without `Ref`, without a resource and without a function type. It cannot be implemented.
-- Only records can be resources. A defect that stops the program leaves everything as it is; in a test (§12.7) its scopes are cleaned up. A function in an `impl` cannot store a parameter that may contain a resource in an object that `self` refers to, because the caller sees only the trait.
+- Only records can be resources. A defect that stops the program leaves everything as it is; in a test (§12.7) and inside of `guard` (§12.8) the scopes are cleaned up. A function in an `impl` cannot store a parameter that may contain a resource in an object that `self` refers to, because the caller sees only the trait.
 
 ```kl
 with (file = open_file(path)) {
     for customer in read_customers(file) { print(customer.name) }
 }
 ```
-
-**Open:** where a failure inside of `cleanup` is reported.
 
 ### 12.7 Tests
 
@@ -1189,6 +1191,7 @@ A test has a name and a body, no parameters and no result. It stands beside the 
 - A defect ends only its test. The scopes of the test are cleaned up, because the program continues.
 - The compiler names the way to the foreign function (§11) that leads outside: `'greet' -> 'config' -> 'system' -> 'System' for 'OperatingSystem' -> 'environment_variable'`. A service that is replaced with `with` is not on it. Code that a `test` could reach but does not run counts, too.
 - `print` is allowed for now, because the output is caught.
+- In a `test`, tasks (§12.8) run one after another in the order of the input, so that the result is the same in every run. In `verify` they run in parallel.
 
 **What runs again.** Not the changes since the last run count, but what is not known to be green in the present state. Two hashes answer this:
 
@@ -1196,6 +1199,91 @@ A test has a name and a body, no parameters and no result. It stands beside the 
 - The hash of a test covers all declarations within its reach. An `impl` belongs to it as soon as its type does. The compiler with the SKL counts as well.
 
 `.kilan/green` in the root directory contains the hashes of green tests. A red test is not in it and therefore runs again. Older states stay, so that going back to one needs no new run. The same analysis tells which functions no test reaches.
+
+### 12.8 Tasks (stage 3)
+
+A task runs beside others. No program starts one directly, only through functions of `skl.concurrent`:
+
+```text
+pub fn parallel_map<T: ThreadSafe, U, E, F, I: InputIterator<T, E>>(
+    items: I, limit: Int, action: task fn(T) -> U raises F) -> Vector<U> raises E | F
+
+pub fn parallel_each<T: ThreadSafe, E, F, I: InputIterator<T, E>>(
+    items: I, limit: Int, action: task fn(T) raises F) raises E | F
+
+pub fn both<A, B, E, F>(
+    first: task fn() -> A raises E, second: task fn() -> B raises F) -> Both<A, B> raises E | F
+```
+
+```kl
+fn extract_all(entries: Vector<String>) -> Vector<Entry> using (llm: LlmClient) raises LlmError {
+    return parallel_map(entries.iterator(), 8, entry => llm.extract(entry))
+}
+```
+
+- The call returns when all of its tasks have ended. No task outlives it.
+- At most `limit` tasks run at once. The next item is read only when one of them has ended. A `limit` below 1 is a defect.
+- A function that waits looks like any other. There is no `async` and no `await`.
+- How tasks are distributed over threads is a matter of the implementation and cannot be observed.
+
+**What may enter.** A task may use only what several tasks can use at once. The trait `ThreadSafe` says so. As with `Value`, the compiler adds it by itself:
+
+| Type | `ThreadSafe` |
+|---|---|
+| Basic types; records, unions, enums and collections whose parts are | yes |
+| `Shared<T>` | yes |
+| `task fn` | yes |
+| `Ref<T>`, any other function | no |
+| Resource | only with an `impl` |
+
+- A trait demands it for the types that implement it: `trait LlmClient: ThreadSafe`. The error then appears at the `impl` that contains a `Ref`. In `using`, it cannot be demanded in addition.
+- Only a service that is passed into a task needs it, not one that is built inside of it.
+- A resource can be changed by everyone who has access to it, whatever its fields are. `impl ThreadSafe for Pool {}` promises that its functions allow this from several tasks at once. The compiler cannot check it, so it is possible only for resources and only in a package with `foreign = true`.
+- It excludes that two tasks change the same memory at once, but not a wrong order of steps: after `if !repo.exists(id)`, another task can be faster.
+
+**`task fn`** is the type of a function that has captured only what is `ThreadSafe`, services included. The compiler checks this where a lambda or a function is passed on as a `task fn`. What the function calls needs no check, because without module state it reaches only what it was given. A `task fn` fits wherever the same type without `task` is expected, but not the other way round. `task` is an ordinary name everywhere else.
+
+- Services that a task needs are built before it starts.
+- The result can contain everything except a resource, also a `Ref`: nobody else knows it.
+
+**Errors.** `parallel_map` and `parallel_each` fail like a loop. If a task fails, no new one starts, those of later items are cancelled, those of earlier items run to their end, and the error of the first item in the order of the input leaves the call. An error of the iterator stands behind all items read before. Results have the order of the input. With `both`, a failure of one side cancels the other at once. To keep single failures, the program uses `capture` inside of the task.
+
+**Cancellation** ends a task whose result nobody needs any more. It is neither an error nor a defect: no signature mentions it, and nothing can stop it. It takes effect only where a task waits, such as for input and output, for a `Shared` or for its inner tasks. Scopes are cleaned up, and `cleanup` itself is not interrupted.
+
+**Defects.** A defect in a task stops the program. `guard` is the only boundary, for example around each request of a server:
+
+```text
+pub fn guard<T, E>(action: task fn() -> T raises E) -> Result<T, Defect> raises E
+```
+
+```kl
+match guard(() => answer(request)) {
+    Ok(response) => { request.reply(response) }
+    Err(defect) => { request.reply(internal_error(defect)) }
+}
+```
+
+`guard` starts no task. It accepts only a `task fn`, so that nobody can see afterwards what was half changed. It is a scope, which is cleaned up after a defect. Errors pass through it.
+
+**Common state.** `Shared<T: ThreadSafe>` holds a value that several tasks read and replace. It has two functions:
+
+```kl
+const counter = shared(0)
+const id = counter.update(n => n + 1)
+
+cache.update(old => {
+    var entries = old
+    entries.put(key, value)
+    return entries
+})
+
+const current = cache.get()
+```
+
+- `get` returns the present value and does not wait for an `update` that is running.
+- `update` calls the function once, while no other task can replace the value, and returns the new one. If the function ends early, through an error, a defect or cancellation, the old value stays.
+- An `update` of a `Shared` inside of its own `update` is a defect. Two tasks that nest the updates of two objects in different order can block each other.
+- `shared(value)` creates one.
 
 ## 13. Grammar
 
@@ -1233,7 +1321,7 @@ type        = simple_type { "|" simple_type } ;
 simple_type = uname [ type_args ] [ "." uname ] | function_type | "(" type ")" ;
 type_args   = "<" list(type_arg) ">" ;
 type_arg    = "none" | type ;
-function_type = "fn" "(" list(type) ")" [ "->" type ] [ "using" "(" list(type) ")" ] [ "raises" type ] ;
+function_type = [ "task" ] "fn" "(" list(type) ")" [ "->" type ] [ "using" "(" list(type) ")" ] [ "raises" type ] ;
 
 block       = "{" [ statement { NL statement } ] "}" ;
 statement   = binding | assignment | if | while | for | with | exit | expr ;
@@ -1375,13 +1463,20 @@ Rules the grammar does not express:
 | C-86 | Record with a function inside of an `Option`, compared with `==` | Compile error |
 | C-87 | `sort_by` with a key that raises an error for one item | The items are unchanged |
 | C-88 | `find_if(customers, c => c.age > 30)` without a type for `c` | Accepted; the bound of the first parameter determines it |
+| C-89 | Lambda that captures a `Ref`, passed as a `task fn` | Compile error naming the variable |
+| C-90 | Function type without `task` where a `task fn` is expected, and the reverse | Compile error; the reverse is accepted |
+| C-91 | `impl` of a trait that builds on `ThreadSafe`, for a record with a `Ref` | Compile error naming the field |
+| C-92 | `impl ThreadSafe` in a package without `foreign = true`, or for a record that is no resource | Compile error |
+| C-93 | `parallel_map` where the third item fails first and the second one later | The error of the second item |
+| C-94 | `parallel_map` with `capture` in the task and one failure | All results, one of them an `Err` |
+| C-95 | Defect inside of `guard` with an open resource | The resource is cleaned up, the result is an `Err` |
+| C-96 | Error in the function of `update` | The old value stays |
+| C-97 | `cleanup` with a call that can fail, without `catch` | Compile error naming the error |
 
 ## 15. Open points
 
 1. Types for dates and times in the SKL
 2. Precision and rounding of `Decimal` (§3)
-3. A defect stops the program (§3). A test confines it (§12.7); a server must confine it to one request, to be decided with concurrency.
-4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
-5. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
-6. Graphemes, what a reader sees as one character (§3.3)
-7. Failures inside of `cleanup` (§12.6)
+3. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
+4. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
+5. Graphemes, what a reader sees as one character (§3.3)
