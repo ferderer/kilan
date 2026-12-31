@@ -115,6 +115,12 @@ public final class Parser {
             }
             return provided(exported, Visibility.PROVIDED_BY_DEFAULT);
         }
+        if (at(TokenType.NAME) && (current().text().equals("test") || current().text().equals("verify"))) {
+            if (exported) {
+                throw error("a test cannot be 'pub'", "nothing can call it");
+            }
+            return test(at, next().text().equals("verify"));
+        }
         return switch (current().type() == TokenType.KEYWORD ? current().text() : "") {
             case "record", "opaque" -> {
                 if (at("opaque") && !exported) {
@@ -168,6 +174,15 @@ public final class Parser {
             case "var" -> throw error("a module has no variables", "use 'const', or pass the value to the functions that need it");
             default -> throw error("expected a declaration, found " + current().describe(), "");
         };
+    }
+
+    private TestDeclaration test(Position at, boolean outside) {
+        String name = name();
+        if (!at("{")) {
+            throw error("expected '{' after the name of the test, found " + current().describe(), "a test has only a name and a body");
+        }
+        Signature signature = new Signature(at, name, List.of(), List.of(), List.of(), Optional.empty(), false, Optional.empty());
+        return new TestDeclaration(at, outside, new FunctionDeclaration(at, Visibility.PRIVATE, signature, Optional.of(block())));
     }
 
     private FunctionDeclaration provided(boolean exported, Visibility visibility) {

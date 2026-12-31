@@ -63,7 +63,7 @@ public final class Facts {
         return patterns.get(pattern);
     }
 
-    /** The function of an impl. */
+    /** The function of an impl or a test. */
     public Function function(Ast.FunctionDeclaration declaration) {
         return functions.get(declaration);
     }

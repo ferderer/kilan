@@ -75,6 +75,7 @@ final class Lifetimes {
         for (Declaration declaration : file.file().syntax().declarations()) {
             switch (declaration) {
                 case FunctionDeclaration d -> d.body().ifPresent(b -> function(types.function(d), b, false));
+                case TestDeclaration d -> function(facts.function(d.function()), d.function().body().orElseThrow(), false);
                 case ImplDeclaration d -> d.items().forEach(i -> {
                     if (i instanceof FunctionDeclaration f && facts.function(f) != null) {
                         f.body().ifPresent(b -> function(facts.function(f), b, true));

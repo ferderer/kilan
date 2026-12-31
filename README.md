@@ -15,11 +15,14 @@ Requires JDK 21 or later and Maven.
 mvn verify
 java -jar target/kilan.jar check example
 java -jar target/kilan.jar run example
+java -jar target/kilan.jar test example
 ```
 
 `check` takes the root directory of a program or a single file. It reports syntax errors, names that are unknown, not visible, ambiguous or used in the wrong place, and wrong types, one per line, and exits with 1 if there are any. The types of a file are checked once it has no other errors.
 
 `run` checks the program and then calls `main` in `main.kl` or in the given file. The exit code is 1 after an error that nobody handled, and 3 after a defect.
+
+`test` runs the tests that are not known to be green, `verify` those that may reach the outside world. A second name chooses a module or a single test: `test example policy.creation`. With `--unreached` both list the functions that no test reaches; `verify --changed` skips what is green and unchanged. The exit code is 1 if a test is red.
 
 ## Structure
 
@@ -31,6 +34,7 @@ java -jar target/kilan.jar run example
 | `names`: `Program`, `Module`, `Package`, `ModuleSettings`, `Resolver` | Modules, `module.toml`, visibility and the meaning of names |
 | `types`: `Types`, `TypeChecker`, `Coverage`, `Services`, `Flow`, `Lifetimes` | Which type fits where, the types of all expressions, cases that a `match` leaves out, where services come from, which changes are lost, which iterators are used up, what would outlive a resource |
 | `run`: `Interpreter`, `Value`, `Place` | Runs the syntax tree; copies a value only when somebody changes it while others still hold it |
+| `tests`: `TestRun`, `Reach`, `GreenTests` | Runs tests, finds what can influence them, remembers which were green |
 | `skl` (resources) | Standard Kilan Library, written in Kilan |
 
 `SpecificationTest` parses every example in the specification, so the document and the parser cannot drift apart.

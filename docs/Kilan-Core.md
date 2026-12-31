@@ -11,7 +11,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 | Stage | Content |
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
-| **Stage 2** | Services: `using`, `with`, `provide` (§12); built-in `test` blocks |
+| **Stage 2** | Services: `using`, `with`, `provide` (§12); tests (§12.7) |
 | **Later** | Language blocks, `spec`, concurrency, compound assignment, `catch` for blocks |
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
@@ -1142,7 +1142,7 @@ impl Resource for Transaction {
 - What contains access to a resource is bound to its scope: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one. If there are several, the innermost scope counts. It can neither be returned from the block of that scope nor stored outside of it.
 - The compiler assumes that a resource passed to a function may be contained in the result or in the object that the function changes. Behind a trait or a function type there can be a resource, unless the trait builds on `Value`: `trait Event: Value`.
 - `Value` is satisfied automatically by every type without `Ref`, without a resource and without a function type. It cannot be implemented.
-- Only records can be resources. After a defect nothing is cleaned up. A function in an `impl` cannot store a parameter that may contain a resource in an object that `self` refers to, because the caller sees only the trait.
+- Only records can be resources. A defect that stops the program leaves everything as it is; in a test (§12.7) its scopes are cleaned up. A function in an `impl` cannot store a parameter that may contain a resource in an object that `self` refers to, because the caller sees only the trait.
 
 ```kl
 with (file = open_file(path)) {
@@ -1151,6 +1151,39 @@ with (file = open_file(path)) {
 ```
 
 **Open:** where a failure inside of `cleanup` is reported.
+
+### 12.7 Tests
+
+```kl
+test rejects_missing_at {
+    assert(parse_email("example.com").is_none())
+}
+
+verify reads_the_path {
+    with (system: System) { assert(system.env("PATH").is_some()) }
+}
+```
+
+A test has a name and a body, no parameters and no result. It stands beside the code that it tests, sees everything that its file sees, and cannot be called. Its name is unique among the tests of its module and does not collide with functions. `test` and `verify` are ordinary names everywhere else.
+
+| | `test` | `verify` |
+|---|---|---|
+| Command | `kilan test` | `kilan verify` |
+| `System` | only a replacement given with `with`, otherwise a compile error | the real one |
+| Result depends on | the program | also on the world outside |
+| Green and unchanged | is skipped | runs again, unless `--changed` is stated |
+
+- `assert(condition)` of the SKL is a defect if the condition does not hold. If the condition is a comparison, the message shows both sides: `assertion failed: 3 == 4`.
+- An error that nobody handles makes the test red. Tests therefore have no `raises`.
+- A defect ends only its test. The scopes of the test are cleaned up, because the program continues.
+- A foreign function that reaches the outside world without requiring `System` escapes the rule for `test`. **Open:** with the connection of foreign functions (§11).
+
+**What runs again.** Not the changes since the last run count, but what is not known to be green in the present state. Two hashes answer this:
+
+- The hash of a declaration covers its syntax without comments, layout and place, and what its names stand for, including the services that the compiler has chosen.
+- The hash of a test covers all declarations within its reach. An `impl` belongs to it as soon as its type does. The compiler with the SKL counts as well.
+
+`.kilan/green` in the root directory contains the hashes of green tests. A red test is not in it and therefore runs again. Older states stay, so that going back to one needs no new run. The same analysis tells which functions no test reaches.
 
 ## 13. Grammar
 
@@ -1162,7 +1195,8 @@ import      = "import" lname { "." lname } "{" list(name) "}" ;
 name        = lname | uname ;
 
 declaration = [ "pub" ] ( record | union | enum | trait | function | foreign | constant )
-            | "pub" "opaque" record | [ "default" ] "provide" function | impl ;
+            | "pub" "opaque" record | [ "default" ] "provide" function | impl | test ;
+test        = ( "test" | "verify" ) lname block ;
 foreign     = "foreign" signature ;
 constant    = "const" lname [ ":" type ] "=" expr ;
 record      = "record" uname [ type_params ] [ "{" list(field) "}" ] ;
@@ -1316,12 +1350,17 @@ Rules the grammar does not express:
 | C-73 | `text[0]` or `for char in text` | Compile error naming `chars` and `bytes` |
 | C-74 | `b'ä'`, or a letter with a separate accent as a `Char` | Compile error |
 | C-75 | `"{user}"` with an opaque `Password` without `ToText` in a field | Shows the name `Password`, not its content |
+| C-76 | `test` that needs the real `System`, also through a `provide` function | Compile error; accepted in `verify` or with a replacement |
+| C-77 | `assert(a == b)` that does not hold | The message shows both values |
+| C-78 | Defect in a test with an open resource | The resource is cleaned up, the next test runs |
+| C-79 | Change a function that only one of two green tests reaches | Only this test runs |
+| C-80 | Change only a comment, or go back to an earlier state | No `test` runs |
 
 ## 15. Open points
 
 1. Types for dates and times in the SKL
 2. Precision and rounding of `Decimal` (§3)
-3. A defect stops the program (§3). A server must confine it to one request; to be decided with concurrency.
+3. A defect stops the program (§3). A test confines it (§12.7); a server must confine it to one request, to be decided with concurrency.
 4. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
 5. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
 6. Graphemes, what a reader sees as one character (§3.3)

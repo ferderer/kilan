@@ -59,6 +59,18 @@ public sealed interface Ast {
     /** Only foreign functions have no body. */
     record FunctionDeclaration(Position at, Visibility visibility, Signature signature, Optional<Block> body) implements Declaration, ImplItem {}
 
+    /**
+     * {@code test} or {@code verify}. The function has neither parameters nor a result, and any error can leave it.
+     *
+     * @param outside whether it may reach the outside world, as only 'verify' does
+     */
+    record TestDeclaration(Position at, boolean outside, FunctionDeclaration function) implements Declaration {
+
+        public String name() {
+            return function.signature().name();
+        }
+    }
+
     record ValueDeclaration(Position at, boolean exported, Binding binding) implements Declaration {}
 
     /**

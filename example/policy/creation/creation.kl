@@ -1,6 +1,8 @@
-import common { DatabaseError, Money }
+import common { Currency, DatabaseError, DatabaseFailure, Money }
 import policy { PolicyCreated }
 import policy.common { PolicyDraft, PolicyError, PolicyRepository }
+import skl { Option, Ref, Result, assert, capture, snapshot }
+import skl.collections { Vector }
 
 pub record CreatePolicy { holder: String, coverage: Money }
 
@@ -15,4 +17,38 @@ pub fn create_policy(request: CreatePolicy, id: Int)
     const draft = PolicyDraft { id: id, holder: request.holder, coverage: request.coverage }
     repository.save(draft) catch _error => raise ConnectionLost
     return PolicyCreated(id)
+}
+
+record MemoryRepository { drafts: Ref<Vector<PolicyDraft>> }
+
+impl PolicyRepository for MemoryRepository {
+    fn all(self) -> Vector<PolicyDraft> { return snapshot(self.drafts) }
+
+    fn find(self, id: Int) -> Option<PolicyDraft> {
+        for draft in self.drafts { if draft.id == id { return Some(draft) } }
+        return None
+    }
+
+    fn save(self, draft: PolicyDraft) raises DatabaseFailure { self.drafts.add(draft) }
+}
+
+test saves_the_draft {
+    const repository = MemoryRepository(Ref([]))
+    with (repository) {
+        const created = create_policy(CreatePolicy { holder: "Ada", coverage: { amount: 100.0, currency: Euro } }, 7)
+        assert(created == PolicyCreated(7))
+    }
+    assert(repository.find(7).is_some())
+}
+
+test rejects_a_missing_holder {
+    const repository = MemoryRepository(Ref([]))
+    with (repository) {
+        const result = capture(() => create_policy(CreatePolicy { holder: "", coverage: { amount: 100.0, currency: Euro } }, 7))
+        assert(match result {
+            Err(HolderMissing) => true
+            _ => false
+        })
+    }
+    assert(repository.all().is_empty())
 }

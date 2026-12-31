@@ -19,3 +19,12 @@ pub record Err<E> { error: E }
 pub fn capture<T, E>(action: fn() -> T raises E) -> Result<T, E> {
     return Ok(action()) catch error => Err(error)
 }
+
+pub fn is_some<T>(self: Option<T>) -> Bool {
+    return match self {
+        Some(_) => true
+        None => false
+    }
+}
+
+pub fn is_none<T>(self: Option<T>) -> Bool { return !self.is_some() }

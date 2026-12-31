@@ -81,6 +81,8 @@ public final class TypeChecker {
     private List<Level> levels = new ArrayList<>();
     /** Whether every service can be built here. */
     private boolean root = false;
+    /** The test whose body is being checked, or null. */
+    private TestDeclaration test;
     private int lambda = 0;
     private boolean leavesLoop = false;
 
@@ -169,6 +171,13 @@ public final class TypeChecker {
                 Function function = types.function(d);
                 signature(function);
                 d.body().ifPresent(b -> body(function, b));
+            }
+            case TestDeclaration d -> {
+                Function function = types.function(names, d.function().signature(), d.function().visibility(), Map.of(), List.of());
+                facts.functions.put(d.function(), function);
+                test = d;
+                body(function, d.function().body().orElseThrow());
+                test = null;
             }
             case ValueDeclaration d -> {
                 d.binding().type().ifPresent(this::written);
@@ -452,7 +461,9 @@ public final class TypeChecker {
             enter(function);
             boolean completes = block(body);
             blocks.pop();
-            checkEscapes(function.raises(), "'" + function.name() + "'");
+            if (test == null) {
+                checkEscapes(function.raises(), "'" + function.name() + "'");
+            }
             if (completes && result != Special.NOTHING) {
                 error(function.syntax().at(), "'" + function.name() + "' can end without 'return'", "every path must return a value of type '" + result + "'");
             }
@@ -470,9 +481,9 @@ public final class TypeChecker {
     private void enter(Function function) {
         Level own = new Level();
         Services.needs(function).forEach(n -> own.entries.add(new Entry(n.name(), n.type(), n.all())));
-        root = function.name().equals("main") && names.file().directory().isEmpty() && function.receiver() == null;
+        root = test != null || function.name().equals("main") && names.file().directory().isEmpty() && function.receiver() == null;
         levels = new ArrayList<>();
-        if (root) {
+        if (root && test == null) {
             // Nobody calls 'main', so the program itself provides what it needs
             levels.add(new Level());
             facts.services.put(function.syntax(), supply(function.syntax().at(), "'main'", Services.needs(function), Set.of()));
@@ -493,11 +504,22 @@ public final class TypeChecker {
             if (answer.problem() != null) {
                 error(at, who + " needs " + answer.problem(), answer.hint());
             } else {
+                if (test != null && !test.outside()) {
+                    checkOutside(at, who, answer.plan());
+                }
                 answer.plan().providers().distinct().forEach(p -> escape(at, "'" + p.name() + "'", p.raises()));
             }
             result.add(answer.plan());
         }
         return result;
+    }
+
+    /** A 'test' depends only on the program, so that its result stays valid until something in the program changes. */
+    private void checkOutside(Position at, String who, Service service) {
+        if (service.providers().anyMatch(p -> p.names().moduleName().equals("skl") && p.name().equals("system"))) {
+            String first = service instanceof Service.Built b && !b.provider().name().equals("system") ? "'" + b.provider().name() + "', which needs " : "";
+            error(at, who + " needs " + first + "the real 'System'", "give a replacement with 'with', or write 'verify' instead of 'test'");
+        }
     }
 
     private void checkProvided(Position at, Type type) {

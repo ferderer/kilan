@@ -96,6 +96,7 @@ final class Flow {
         for (Declaration declaration : file.file().syntax().declarations()) {
             switch (declaration) {
                 case FunctionDeclaration d -> d.body().ifPresent(b -> flow.function(d.signature(), b));
+                case TestDeclaration d -> flow.function(d.function().signature(), d.function().body().orElseThrow());
                 case ImplDeclaration d -> d.items().forEach(i -> {
                     if (i instanceof FunctionDeclaration f) {
                         f.body().ifPresent(b -> flow.function(f.signature(), b));

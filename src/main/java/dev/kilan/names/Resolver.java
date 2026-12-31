@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Stream;
 
 /**
  * Checks every name of one file: whether it exists, is visible, is unambiguous and may be used in this place.
@@ -284,6 +285,14 @@ final class Resolver {
                         + (module.owner().name() == null ? "the root directory" : "the package"));
                 }
                 function(d.signature(), d.body().orElse(null));
+            }
+            case TestDeclaration d -> {
+                Stream<TestDeclaration> before = tests(file).takeWhile(t -> t != d);
+                Stream<TestDeclaration> elsewhere = siblings(file).stream().filter(f -> f.name().compareTo(file.name()) < 0).flatMap(Resolver::tests);
+                if (Stream.concat(before, elsewhere).anyMatch(t -> t.name().equals(d.name()))) {
+                    error(d.at(), "this module already has a test '" + d.name() + "'", "");
+                }
+                function(d.function().signature(), d.function().body().orElseThrow());
             }
             case ValueDeclaration d -> {
                 d.binding().type().ifPresent(this::type);
@@ -835,6 +844,7 @@ final class Resolver {
             case FunctionDeclaration d -> d.signature().name();
             case ValueDeclaration d -> d.binding().name();
             case ImplDeclaration d -> null;
+            case TestDeclaration d -> null;
         };
     }
 
@@ -847,8 +857,13 @@ final class Resolver {
             case ValueDeclaration d -> d.exported();
             case FunctionDeclaration d -> d.visibility() == Visibility.EXPORTED;
             case ImplDeclaration d -> false;
+            case TestDeclaration d -> false;
         };
         return declaration instanceof FunctionDeclaration f ? f.visibility() : exported ? Visibility.EXPORTED : Visibility.PRIVATE;
+    }
+
+    private static Stream<TestDeclaration> tests(SourceFile file) {
+        return file.syntax().declarations().stream().filter(d -> d instanceof TestDeclaration).map(d -> (TestDeclaration) d);
     }
 
     private static Optional<Parameter> receiver(Signature signature) {

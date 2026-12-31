@@ -27,3 +27,6 @@ pub trait ToText {
 }
 
 pub foreign fn print(text: String)
+
+// A defect if the condition does not hold. For a comparison, the message shows both sides.
+pub foreign fn assert(condition: Bool)

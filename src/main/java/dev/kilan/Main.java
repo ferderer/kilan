@@ -5,36 +5,64 @@ import dev.kilan.run.Defect;
 import dev.kilan.run.Interpreter;
 import dev.kilan.run.Raised;
 import dev.kilan.syntax.Ast.FunctionDeclaration;
+import dev.kilan.tests.GreenTests;
+import dev.kilan.tests.TestRun;
 import java.io.BufferedOutputStream;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.function.IntSupplier;
 import java.util.stream.Stream;
 
-/** Command line: {@code kilan check [<directory or file>]} and {@code kilan run [<directory or file>]}. */
+/** The command line. */
 public final class Main {
 
     private static final long STACK = 512L * 1024 * 1024;
+    private static final String USAGE = """
+        usage: kilan check  [<directory or file>]
+               kilan run    [<directory or file>]
+               kilan test   [--unreached] [<directory or file> [<module or test>]]
+               kilan verify [--changed] [--unreached] [<directory or file> [<module or test>]]""";
+    private static final Map<String, List<String>> COMMANDS = Map.of("check", List.of(), "run", List.of(), "test", List.of("--unreached"),
+        "verify", List.of("--changed", "--unreached"));
 
     private Main() {}
 
     public static void main(String[] args) throws IOException, InterruptedException {
-        Path root = Path.of(args.length == 2 ? args[1] : ".");
-        if (args.length < 1 || args.length > 2 || !List.of("check", "run").contains(args[0]) || !Files.exists(root)) {
-            System.err.println("usage: kilan check|run [<directory or file>]");
+        String command = args.length == 0 ? "" : args[0];
+        List<String> options = Stream.of(args).filter(a -> a.startsWith("--")).toList();
+        List<String> names = Stream.of(args).skip(1).filter(a -> !a.startsWith("--")).toList();
+        boolean tests = command.equals("test") || command.equals("verify");
+        if (!COMMANDS.containsKey(command) || !COMMANDS.get(command).containsAll(options) || names.size() > (tests ? 2 : 1)) {
+            System.err.println(USAGE);
+            System.exit(2);
+        }
+        Path root = Path.of(names.isEmpty() ? "." : names.getFirst());
+        if (!Files.exists(root)) {
+            System.err.println("there is no directory or file '" + root + "'");
             System.exit(2);
         }
         Program.Analysis program = Program.analyse(read(root));
-        program.findings().forEach(args[0].equals("run") ? System.err::println : System.out::println);
-        if (!program.findings().isEmpty() || args[0].equals("check")) {
+        program.findings().forEach(command.equals("check") ? System.out::println : System.err::println);
+        if (!program.findings().isEmpty() || command.equals("check")) {
             System.exit(program.findings().isEmpty() ? 0 : 1);
+        }
+        if (tests) {
+            TestRun.Options chosen = new TestRun.Options(command.equals("verify"), command.equals("test") || options.contains("--changed"),
+                names.size() > 1 ? names.get(1) : "", options.contains("--unreached"));
+            System.exit(withDeepStack(() -> test(program, root, chosen)));
         }
         String file = Files.isRegularFile(root) ? root.getFileName().toString() : "main.kl";
         FunctionDeclaration main = program.files().stream().filter(n -> n.file().name().equals(file)).flatMap(n -> n.file().syntax().declarations().stream())
@@ -45,12 +73,41 @@ public final class Main {
             System.err.println(problem);
             System.exit(2);
         }
+        System.exit(withDeepStack(() -> run(program, main)));
+    }
+
+    /** Deep recursion needs more than the usual stack. */
+    private static int withDeepStack(IntSupplier content) throws InterruptedException {
         int[] status = {70};       // if the interpreter itself fails
-        // Deep recursion needs more than the usual stack
-        Thread thread = new Thread(null, () -> status[0] = run(program, main), "kilan", STACK);
+        Thread thread = new Thread(null, () -> status[0] = content.getAsInt(), "kilan", STACK);
         thread.start();
         thread.join();
-        System.exit(status[0]);
+        return status[0];
+    }
+
+    private static int test(Program.Analysis program, Path root, TestRun.Options options) {
+        PrintStream report = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+        try {
+            Path directory = Files.isDirectory(root) ? root : root.toAbsolutePath().getParent();
+            GreenTests known = GreenTests.in(directory.resolve(".kilan"));
+            int status = new TestRun(program, compiler(), known, report).run(options);
+            known.save();
+            return status;
+        } catch (IOException e) {
+            System.err.println("the results of the tests cannot be read or written: " + e);
+            return 2;
+        }
+    }
+
+    /** Identifies this compiler. It contains the standard library. */
+    private static String compiler() throws IOException {
+        try {
+            Path place = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            // Without a jar file, as during development, nothing tells whether the compiler has changed
+            return Files.isRegularFile(place) ? HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(place))) : UUID.randomUUID().toString();
+        } catch (URISyntaxException | NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
     }
 
     private static int run(Program.Analysis program, FunctionDeclaration main) {

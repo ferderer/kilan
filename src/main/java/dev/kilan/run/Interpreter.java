@@ -122,11 +122,13 @@ public final class Interpreter {
     private static final String ITERATION = "skl.iteration";
     private static final java.util.regex.Pattern DECIMAL = java.util.regex.Pattern.compile("-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?");
     private static final int DEEPEST = 20_000;
+    private static final String FAILED = "assertion failed";
+    private static final Set<String> COMPARISONS = Set.of("==", "!=", "<", "<=", ">", ">=");
     private static final Environment EMPTY = new Environment(Map.of());
 
     private final Types types;
     private final Facts facts;
-    private final PrintStream output;
+    private PrintStream output;
     private final Map<Function, Definition> traits = new IdentityHashMap<>();
     private final Map<Map<Type.Parameter, Type>, Environment> environments = new HashMap<>();
     private final Map<Expression, Map<Environment, Resolved>> calls = new IdentityHashMap<>();
@@ -137,6 +139,8 @@ public final class Interpreter {
     /** The innermost scope, to which new resources belong. */
     private Scope active = new Scope(List.of());
     private int depth = 0;
+    /** Whether a defect ends only a part of the program, so that resources must be closed. */
+    private boolean confined = false;
 
     public Interpreter(TypeChecker.Result program, PrintStream output) {
         this.types = program.types();
@@ -145,9 +149,19 @@ public final class Interpreter {
         types.traits().forEach(t -> types.functions(t).values().forEach(f -> traits.put(f, t)));
     }
 
+    /** Runs a test. The next one can follow even after a defect. */
+    public void test(TestDeclaration test, PrintStream output) {
+        this.output = output;
+        confined = true;
+        run(facts.function(test.function()), test.function());
+    }
+
     /** Runs a function without parameters. */
     public void run(FunctionDeclaration main) {
-        Function function = types.function(main);
+        run(types.function(main), main);
+    }
+
+    private void run(Function function, FunctionDeclaration main) {
         Scope application = new Scope(new ArrayList<>());
         List<Scope> scopes = List.of(application);
         try {
@@ -464,7 +478,7 @@ public final class Interpreter {
         }
     }
 
-    /** Runs something in a scope and closes its resources afterwards, the last one first. A defect stops the program without that. */
+    /** Runs something in a scope and closes its resources afterwards, the last one first. A defect that stops the program leaves them open. */
     private <T> T inside(Scope scope, Supplier<T> content) {
         Scope outer = active;
         active = scope;
@@ -475,13 +489,37 @@ public final class Interpreter {
             active = outer;
             close(scope);
             throw e;
+        } catch (Defect e) {
+            active = outer;
+            closeAfterDefect(scope);
+            throw e;
         }
         active = outer;
         close(scope);
         return result;
     }
 
+    /** Only the first defect counts, the others can be a consequence of it. */
+    private void closeAfterDefect(Scope scope) {
+        while (confined && !scope.resources.isEmpty()) {
+            try {
+                cleanUp(scope);
+            } catch (Defect e) {
+                // Every resource is taken out before its cleanup, so this ends
+            }
+        }
+    }
+
     private void close(Scope scope) {
+        try {
+            cleanUp(scope);
+        } catch (Defect e) {
+            closeAfterDefect(scope);
+            throw e;
+        }
+    }
+
+    private void cleanUp(Scope scope) {
         Definition trait = types.library("skl", "Resource");
         Function cleanup = types.functions(trait).get("cleanup");
         while (!scope.resources.isEmpty()) {
@@ -517,6 +555,12 @@ public final class Interpreter {
         return switch (name) {
             case "skl.print" -> {
                 output.println(arguments[0]);
+                yield null;
+            }
+            case "skl.assert" -> {
+                if (!(Boolean) arguments[0]) {
+                    throw new Defect(FAILED);
+                }
                 yield null;
             }
             case "skl.environment_variable" -> {
@@ -1279,6 +1323,10 @@ public final class Interpreter {
     /** Calls a declared function. The result is a place if the function returns one. */
     private Object invoke(Call call, Target target, Frame frame) {
         Function function = target.function();
+        if (function.name().equals("assert") && function.names().moduleName().equals("skl") && call.arguments().getFirst() instanceof Binary b
+            && COMPARISONS.contains(b.operator())) {
+            return compared(b, frame);
+        }
         Argument receiver = function.receiver();
         boolean changes = receiver != null && receiver.mutable() || function.parameters().stream().anyMatch(Argument::mutable);
         Object self = null;
@@ -1321,6 +1369,24 @@ public final class Interpreter {
                 busy.get(i).busy = before[i];
             }
         }
+    }
+
+    /** An 'assert' with a comparison shows both sides if it fails. */
+    private Object compared(Binary condition, Frame frame) {
+        Object left = Value.share(evaluate(condition.left(), frame));
+        Object right = evaluate(condition.right(), frame);
+        if (!compare(condition.operator(), left, right)) {
+            throw new Defect(FAILED + ": " + quoted(left) + " " + condition.operator() + " " + quoted(right));
+        }
+        return null;
+    }
+
+    private String quoted(Object value) {
+        return switch (value) {
+            case String s -> "\"" + s + "\"";
+            case Integer c -> "'" + text(c) + "'";
+            default -> text(value);
+        };
     }
 
     /** @param changes whether the call changes a place, so that the other arguments must keep their content */
@@ -1395,15 +1461,23 @@ public final class Interpreter {
             Value.share(left);
         }
         Object right = evaluate(binary.right(), frame);
+        if (COMPARISONS.contains(binary.operator())) {
+            return compare(binary.operator(), left, right);
+        }
         return switch (binary.operator()) {
+            case ".." -> new Value.Record(new Named(types.library(ITERATION, "Range"), List.of()), new Object[] {left, right});
+            default -> left instanceof Long a ? calculate(binary.operator(), a, (Long) right) : calculate(binary.operator(), (BigDecimal) left, (BigDecimal) right);
+        };
+    }
+
+    private boolean compare(String operator, Object left, Object right) {
+        return switch (operator) {
             case "==" -> equal(left, right);
             case "!=" -> !equal(left, right);
-            case ".." -> new Value.Record(new Named(types.library(ITERATION, "Range"), List.of()), new Object[] {left, right});
             case "<" -> compare(left, right) < 0;
             case "<=" -> compare(left, right) <= 0;
             case ">" -> compare(left, right) > 0;
-            case ">=" -> compare(left, right) >= 0;
-            default -> left instanceof Long a ? calculate(binary.operator(), a, (Long) right) : calculate(binary.operator(), (BigDecimal) left, (BigDecimal) right);
+            default -> compare(left, right) >= 0;
         };
     }
 
