@@ -114,6 +114,9 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **A5 Concurrency, decisions.** Way of starting tasks, `ThreadSafe`, `task fn`, cancellation, `guard`, `Shared`, and what happens to a failure in `cleanup` (Core §12.6).
 *Done when* the rules stand in Core.
 
+**A6 `Float`** (proposed, after C1). Binary numbers with 64 bits; reasons and rules in `Number-Models.md` §5. Changes the type checker.
+*Done when* the search of §5.3 runs in Kilan, and the results agree to the last bit on every backend.
+
 ### Group B: builds on A
 
 **B1 More collections** (needs A2, A3). `Deque`, `SortedMap`, `SortedSet`, `PriorityQueue`, and what `Vector` lacks.
@@ -188,6 +191,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 |---|---|
 | A2 | Done; Core §8.1 and §8.3 |
 | A3 | Done; Core §5 and §4.1 |
+| A4 | Comparison and proposal in `Number-Models.md`, decisions open |
 | A5 | Done; Core §12.8, reasons in `Concurrency.md` |
 | B1 | Done; Core §8.2 and §8.5 |
 | C1 | Done; Core §12.8 |
