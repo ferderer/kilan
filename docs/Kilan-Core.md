@@ -196,6 +196,35 @@ const pieces = (length / 0.3).round(0, Down).to_int()
 | `to_decimal` of an `Int` or a `Float`, `to_float` of an `Int` | Always possible. A `Float` turns into the number that its text shows |
 | `x.abs()`, `min(a, b)`, `max(a, b)`, `x.square_root()` | The last one only for `Float`. For a negative number it is a defect |
 
+### 3.5 Date and time
+
+`skl.time` has six types, all of them `Comparable`. `Time-Models.md` has the reasons.
+
+```kl
+fn due(invoice: Date, months: Int) -> Date { return invoice.plus_months(months) }
+
+fn is_expired(created: Instant) -> Bool using (clock: Clock) {
+    return clock.now().since(created).compare(minutes(30)) == Greater
+}
+```
+
+| Type | Content | Text |
+|---|---|---|
+| `Duration` | Exact time, also negative | `PT1H30M`, `PT-1.5S` |
+| `Instant` | A point in time, the same everywhere | `2026-12-31T10:00:00Z` |
+| `Date` | A day of the Gregorian calendar | `2026-12-31` |
+| `Time` | What a clock shows | `10:00:00`, `10:00:00.5` |
+| `DateTime` | A `Date` and a `Time` without a place: `date.at(time)` | `2026-12-31T10:00:00` |
+| `DayOfWeek` | An enum from `Monday` to `Sunday` | |
+
+- **Range:** the years 1 to 9999, exact to a nanosecond. A result outside of them is a defect. A `Duration` can be longer.
+- **A day that does not exist cannot be created.** `date(2026, 2, 30)` and `time(24, 0, 0, 0)` return `None`. There are no leap seconds.
+- `plus_months` keeps the day, or takes the last one of a shorter month: 31 January plus one month is 28 February.
+- **A day is not a `Duration`,** because it can have 23 or 25 hours. `hours(24)` is exact time, `date.plus_days(1)` follows the calendar.
+- An `Instant` becomes a `DateTime` only for a stated place, so far UTC: `instant.to_utc()` and back `date_time.in_utc()`. Time zones come later.
+- **Texts** follow ISO 8601, also in JSON. `parse_date`, `parse_instant` and the others return an `Option`. They read what is written, a space instead of the `T`, and for an `Instant` a distance to UTC such as `+01:00`. Nothing is cut or guessed: a text with ten digits after the second or an `Instant` without `Z` is `None`.
+- **`Clock`** is a service that the SKL supplies, and a test can replace it. `now()` can jump when the computer sets its clock. `uptime()` never goes back; only the difference between two results means something.
+
 ## 4. Records, unions and enums
 
 Three constructs build new types, each with one task:
@@ -1555,10 +1584,13 @@ Rules the grammar does not express:
 | C-104 | `2.5.round(0, rule)` and `-2.5` with the same rule | The same digits for each of the four rules |
 | C-105 | `",a,".split(",")` and `"a\r\nb\n".lines()` | Three parts, two of them empty; two lines |
 | C-106 | `text.split("")` | Defect |
+| C-107 | `date(2026, 2, 30)`, `parse_time("23:59:60")` or `parse_instant("2026-12-31T10:00:00")` | `None` |
+| C-108 | One month after 31 January 2026 | 28 February 2026 |
+| C-109 | One day after 31 December 9999 | Defect |
+| C-110 | `parse_date_time("2026-12-31 10:00:00")` | Accepted; its text has a `T` |
 
 ## 15. Open points
 
-1. Types for dates and times in the SKL
-2. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
-3. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
-4. Graphemes, what a reader sees as one character (§3.3)
+1. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
+2. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
+3. Graphemes, what a reader sees as one character (§3.3)

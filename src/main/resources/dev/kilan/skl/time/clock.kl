@@ -1,0 +1,23 @@
+pub trait Clock {
+    // Can jump, also back, when the computer sets its clock.
+    fn now(self) -> Instant
+
+    // Never goes back. Its start is unknown, so only the difference between two results means something.
+    fn uptime(self) -> Duration
+}
+
+record SystemClock
+
+impl Clock for SystemClock {
+    fn now(self) -> Instant { return Instant { whole: seconds_until_1970, nanos: 0 }.plus(nanoseconds(nanoseconds_since_1970())) }
+    fn uptime(self) -> Duration { return nanoseconds(nanoseconds_of_uptime()) }
+}
+
+const seconds_until_1970 = 62_135_596_800
+
+// Fits into an 'Int' until the year 2262.
+foreign fn nanoseconds_since_1970() -> Int
+foreign fn nanoseconds_of_uptime() -> Int
+
+// A program or a test can provide another one.
+default provide fn clock() -> Clock { return SystemClock }

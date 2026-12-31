@@ -1,0 +1,389 @@
+import skl { Chars, CharPosition, Comparable, Option, Ordering, Rounding, ToText, assert, min }
+import skl.json { FromJson, Json, JsonError, ToJson }
+
+const billion = 1_000_000_000
+const seconds_per_day = 86_400
+
+// Exact time, also negative. 'nanos' is always from 0 to 999_999_999, so that equal durations have equal fields.
+pub opaque record Duration { whole: Int, nanos: Int }
+
+pub fn hours(count: Int) -> Duration { return seconds(count * 3_600) }
+pub fn minutes(count: Int) -> Duration { return seconds(count * 60) }
+pub fn seconds(count: Int) -> Duration { return duration(count, 0) }
+pub fn milliseconds(count: Int) -> Duration { return duration(count / 1_000, count % 1_000 * 1_000_000) }
+pub fn nanoseconds(count: Int) -> Duration { return duration(0, count) }
+
+fn duration(whole: Int, nanos: Int) -> Duration {
+    const rest = (nanos % billion + billion) % billion
+    return Duration { whole: whole + (nanos - rest) / billion, nanos: rest }
+}
+
+pub fn plus(self: Duration, other: Duration) -> Duration { return duration(self.whole + other.whole, self.nanos + other.nanos) }
+pub fn minus(self: Duration, other: Duration) -> Duration { return duration(self.whole - other.whole, self.nanos - other.nanos) }
+
+pub fn times(self: Duration, factor: Int) -> Duration {
+    return duration(self.whole * factor + self.nanos * (factor / billion), self.nanos * (factor % billion))
+}
+
+// None beyond about 292 years.
+pub fn total_nanoseconds(self: Duration) -> Option<Int> {
+    return (self.whole.to_decimal() * billion.to_decimal() + self.nanos.to_decimal()).to_int()
+}
+
+impl Comparable for Duration {
+    fn compare(self, other: Self) -> Ordering { return self.whole.compare(other.whole).then(self.nanos.compare(other.nanos)) }
+}
+
+// Such as "PT1H30M" or "PT-1.5S". Every part has the sign.
+impl ToText for Duration {
+    fn to_text(self) -> String {
+        const is_negative = self.whole < 0
+        const whole = is_negative && self.nanos > 0 ? self.whole + 1 : self.whole
+        const nanos = is_negative && self.nanos > 0 ? billion - self.nanos : self.nanos
+        const hours = whole / 3_600
+        const minutes = whole % 3_600 / 60
+        const seconds = whole % 60
+        const sign = is_negative && seconds == 0 ? "-" : ""
+        const has_seconds = seconds != 0 || nanos != 0 || whole == 0
+        const last = has_seconds ? "{sign}{seconds}{fraction(nanos)}S" : ""
+        return "PT{part(hours, "H")}{part(minutes, "M")}{last}"
+    }
+}
+
+fn part(count: Int, unit: String) -> String { return count == 0 ? "" : "{count}{unit}" }
+
+// Reads what 'to_text' writes, and larger parts such as "PT90M".
+pub fn parse_duration(text: String) -> Option<Duration> {
+    var reader = reader(text)
+    const result = reader.read_duration() catch _ => return None
+    return reader.finished(result)
+}
+
+// A day of the Gregorian calendar, from the year 1 to 9999.
+pub opaque record Date { year: Int, month: Int, day: Int }
+
+// None if there is no such day.
+pub fn date(year: Int, month: Int, day: Int) -> Option<Date> {
+    if year < 1 || year > 9_999 || month < 1 || month > 12 || day < 1 || day > days_in(year, month) { return None }
+    return Some(Date { year: year, month: month, day: day })
+}
+
+fn days_in(year: Int, month: Int) -> Int {
+    if month == 2 { return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28 }
+    return month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31
+}
+
+pub fn year(self: Date) -> Int { return self.year }
+pub fn month(self: Date) -> Int { return self.month }
+pub fn day(self: Date) -> Int { return self.day }
+
+pub enum DayOfWeek { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+pub fn day_of_week(self: Date) -> DayOfWeek {
+    return [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday][self.number() % 7]
+}
+
+// A defect outside of the years 1 to 9999.
+pub fn plus_days(self: Date, count: Int) -> Date { return date_of(self.number() + count) }
+
+// Keeps the day, or takes the last one of a shorter month. A defect outside of the years 1 to 9999.
+pub fn plus_months(self: Date, count: Int) -> Date {
+    const months = self.year * 12 + self.month - 1 + count
+    const year = months / 12
+    assert(year >= 1)
+    assert(year <= 9_999)
+    const month = months % 12 + 1
+    return Date { year: year, month: month, day: min(self.day, days_in(year, month)) }
+}
+
+pub fn days_since(self: Date, other: Date) -> Int { return self.number() - other.number() }
+
+// The days since 1 January of the year 1, a Monday. Years are counted from March, so that the leap day is the last one.
+fn number(self: Date) -> Int {
+    const year = self.month > 2 ? self.year : self.year - 1
+    const month = self.month > 2 ? self.month - 3 : self.month + 9
+    return year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + self.day - 307
+}
+
+const last_day = 3_652_058
+
+fn date_of(number: Int) -> Date {
+    assert(number >= 0)
+    assert(number <= last_day)
+    const days = number + 306
+    const rest = days % 146_097
+    const year = (rest - rest / 1_460 + rest / 36_524 - rest / 146_096) / 365
+    const day = rest - (year * 365 + year / 4 - year / 100)
+    const month = (day * 5 + 2) / 153
+    return Date {
+        year: days / 146_097 * 400 + year + (month < 10 ? 0 : 1),
+        month: month < 10 ? month + 3 : month - 9,
+        day: day - (month * 153 + 2) / 5 + 1
+    }
+}
+
+impl Comparable for Date { fn compare(self, other: Self) -> Ordering { return self.number().compare(other.number()) } }
+
+impl ToText for Date {
+    fn to_text(self) -> String { return "{padded(self.year, 4)}-{padded(self.month, 2)}-{padded(self.day, 2)}" }
+}
+
+pub fn parse_date(text: String) -> Option<Date> {
+    var reader = reader(text)
+    const result = reader.read_date() catch _ => return None
+    return reader.finished(result)
+}
+
+// What a clock shows, from 00:00:00 to 23:59:59.999999999.
+pub opaque record Time { hour: Int, minute: Int, second: Int, nanos: Int }
+
+// None if no clock shows this. There are no leap seconds.
+pub fn time(hour: Int, minute: Int, second: Int, nanosecond: Int) -> Option<Time> {
+    const is_valid = hour >= 0 && hour < 24 && minute >= 0 && minute < 60 && second >= 0 && second < 60 && nanosecond >= 0 && nanosecond < billion
+    return is_valid ? Some(Time { hour: hour, minute: minute, second: second, nanos: nanosecond }) : None
+}
+
+pub fn hour(self: Time) -> Int { return self.hour }
+pub fn minute(self: Time) -> Int { return self.minute }
+pub fn second(self: Time) -> Int { return self.second }
+pub fn nanosecond(self: Time) -> Int { return self.nanos }
+
+// The whole seconds since midnight.
+fn second_of_day(self: Time) -> Int { return self.hour * 3_600 + self.minute * 60 + self.second }
+
+impl Comparable for Time {
+    fn compare(self, other: Self) -> Ordering { return self.second_of_day().compare(other.second_of_day()).then(self.nanos.compare(other.nanos)) }
+}
+
+impl ToText for Time {
+    fn to_text(self) -> String { return "{padded(self.hour, 2)}:{padded(self.minute, 2)}:{padded(self.second, 2)}{fraction(self.nanos)}" }
+}
+
+pub fn parse_time(text: String) -> Option<Time> {
+    var reader = reader(text)
+    const result = reader.read_time() catch _ => return None
+    return reader.finished(result)
+}
+
+// Without a place, so it does not say which instant is meant.
+pub opaque record DateTime { date: Date, time: Time }
+
+pub fn at(self: Date, time: Time) -> DateTime { return DateTime { date: self, time: time } }
+
+pub fn date(self: DateTime) -> Date { return self.date }
+pub fn time(self: DateTime) -> Time { return self.time }
+
+// The instant at which the clocks in UTC show this.
+pub fn in_utc(self: DateTime) -> Instant {
+    return Instant { whole: self.date.number() * seconds_per_day + self.time.second_of_day(), nanos: self.time.nanos }
+}
+
+impl Comparable for DateTime {
+    fn compare(self, other: Self) -> Ordering { return self.date.compare(other.date).then(self.time.compare(other.time)) }
+}
+
+impl ToText for DateTime { fn to_text(self) -> String { return "{self.date}T{self.time}" } }
+
+// Accepts a space instead of the 'T', as databases write it.
+pub fn parse_date_time(text: String) -> Option<DateTime> {
+    var reader = reader(text)
+    const result = reader.read_date_time() catch _ => return None
+    return reader.finished(result)
+}
+
+// A point in time, the same everywhere: the time since the beginning of the year 1 in UTC, up to the end of the year 9999.
+pub opaque record Instant { whole: Int, nanos: Int }
+
+// None outside of the years 1 to 9999.
+fn instant(since_start: Duration) -> Option<Instant> {
+    if since_start.whole < 0 || since_start.whole / seconds_per_day > last_day { return None }
+    return Some(Instant { whole: since_start.whole, nanos: since_start.nanos })
+}
+
+// A defect outside of the years 1 to 9999.
+pub fn plus(self: Instant, duration: Duration) -> Instant {
+    const result = Duration { whole: self.whole, nanos: self.nanos }.plus(duration)
+    assert(result.whole >= 0)
+    assert(result.whole / seconds_per_day <= last_day)
+    return Instant { whole: result.whole, nanos: result.nanos }
+}
+
+pub fn minus(self: Instant, duration: Duration) -> Instant { return self.plus(duration.times(-1)) }
+
+// Negative if the other one is later.
+pub fn since(self: Instant, other: Instant) -> Duration { return duration(self.whole - other.whole, self.nanos - other.nanos) }
+
+// What the clocks in UTC show.
+pub fn to_utc(self: Instant) -> DateTime {
+    const second = self.whole % seconds_per_day
+    return DateTime {
+        date: date_of(self.whole / seconds_per_day),
+        time: Time { hour: second / 3_600, minute: second % 3_600 / 60, second: second % 60, nanos: self.nanos }
+    }
+}
+
+impl Comparable for Instant {
+    fn compare(self, other: Self) -> Ordering { return self.whole.compare(other.whole).then(self.nanos.compare(other.nanos)) }
+}
+
+impl ToText for Instant { fn to_text(self) -> String { return "{self.to_utc()}Z" } }
+
+// Like a 'DateTime', followed by 'Z' or the distance to UTC, such as "+01:00".
+pub fn parse_instant(text: String) -> Option<Instant> {
+    var reader = reader(text)
+    const result = reader.read_instant() catch _ => return None
+    return reader.finished(result)
+}
+
+fn padded(number: Int, size: Int) -> String {
+    var text = "{number}"
+    while text.chars().count() < size { text = "0{text}" }
+    return text
+}
+
+// The digits after the second, without zeros at the end.
+fn fraction(nanos: Int) -> String {
+    if nanos == 0 { return "" }
+    var digits = nanos
+    var size = 9
+    while digits % 10 == 0 {
+        digits /= 10
+        size -= 1
+    }
+    return ".{padded(digits, size)}"
+}
+
+// Reading
+
+enum TextError { Malformed }
+
+record Reader { chars: Chars, position: CharPosition }
+
+fn reader(text: String) -> Reader {
+    const chars = text.chars()
+    return Reader { chars: chars, position: chars.begin() }
+}
+
+// None if there is more text.
+fn finished<T>(self: Reader, result: T) -> Option<T> { return self.position == self.chars.end() ? Some(result) : None }
+
+// Tells whether the character was there.
+fn skip(var self: Reader, char: Char) -> Bool {
+    if self.position == self.chars.end() || self.chars[self.position] != char { return false }
+    self.position = self.chars.after(self.position)
+    return true
+}
+
+fn expect(var self: Reader, char: Char) raises TextError { if !self.skip(char) { raise Malformed } }
+
+fn digit(var self: Reader) -> Option<Int> {
+    if self.position == self.chars.end() { return None }
+    const digit = self.chars[self.position].digit()
+    if digit.is_some() { self.position = self.chars.after(self.position) }
+    return digit
+}
+
+fn number(var self: Reader, size: Int) -> Int raises TextError {
+    var result = 0
+    for _ in 0..size { result = result * 10 + known(self.digit()) }
+    return result
+}
+
+fn known<T>(value: Option<T>) -> T raises TextError {
+    return match value {
+        Some(found) => found
+        None => raise Malformed
+    }
+}
+
+// The nanoseconds after a point, 0 without one.
+fn read_fraction(var self: Reader) -> Int raises TextError {
+    if !self.skip('.') { return 0 }
+    var result = known(self.digit())
+    for _ in 1..9 { result = result * 10 + self.digit().or(0) }
+    return result
+}
+
+fn read_date(var self: Reader) -> Date raises TextError {
+    const year = self.number(4)
+    self.expect('-')
+    const month = self.number(2)
+    self.expect('-')
+    return known(date(year, month, self.number(2)))
+}
+
+fn read_time(var self: Reader) -> Time raises TextError {
+    const hour = self.number(2)
+    self.expect(':')
+    const minute = self.number(2)
+    self.expect(':')
+    const second = self.number(2)
+    return known(time(hour, minute, second, self.read_fraction()))
+}
+
+fn read_date_time(var self: Reader) -> DateTime raises TextError {
+    const date = self.read_date()
+    if !self.skip('T') { self.expect(' ') }
+    return date.at(self.read_time())
+}
+
+fn read_instant(var self: Reader) -> Instant raises TextError {
+    const local = self.read_date_time().in_utc()
+    if self.skip('Z') { return local }
+    const is_behind = self.skip('-')
+    if !is_behind { self.expect('+') }
+    const hour = self.number(2)
+    self.expect(':')
+    const distance = known(time(hour, self.number(2), 0, 0)).second_of_day()
+    return known(instant(duration(local.whole + (is_behind ? distance : -distance), local.nanos)))
+}
+
+// Calculates with 'Decimal', because a part can be too large for an 'Int'.
+fn read_duration(var self: Reader) -> Duration raises TextError {
+    self.expect('P')
+    self.expect('T')
+    const start = self.position
+    const total = self.read_part('H') * 3_600.0 + self.read_part('M') * 60.0 + self.read_part('S')
+    if self.position == start { raise Malformed }
+    const rounded = total.round(0, Down)
+    const whole = total < rounded ? rounded - 1.0 : rounded
+    return Duration { whole: known(whole.to_int()), nanos: known(((total - whole) * billion.to_decimal()).to_int()) }
+}
+
+// 0 if the next part has another unit. Only seconds can have a point.
+fn read_part(var self: Reader, unit: Char) -> Decimal raises TextError {
+    const start = self.position
+    if self.skip('-') { }
+    if self.digit().is_none() {
+        self.position = start
+        return 0.0
+    }
+    while self.digit().is_some() { }
+    if unit == 'S' { self.read_fraction() }
+    const number = self.chars.slice(start, self.position)
+    if !self.skip(unit) {
+        self.position = start
+        return 0.0
+    }
+    return known(number.to_decimal())
+}
+
+// JSON
+
+impl ToJson for Duration { fn to_json(self) -> Json { return "{self}" } }
+impl FromJson for Duration { fn from_json(json: Json) -> Duration raises JsonError { return from_text(parse_duration(String.from_json(json))) } }
+impl ToJson for Date { fn to_json(self) -> Json { return "{self}" } }
+impl FromJson for Date { fn from_json(json: Json) -> Date raises JsonError { return from_text(parse_date(String.from_json(json))) } }
+impl ToJson for Time { fn to_json(self) -> Json { return "{self}" } }
+impl FromJson for Time { fn from_json(json: Json) -> Time raises JsonError { return from_text(parse_time(String.from_json(json))) } }
+impl ToJson for DateTime { fn to_json(self) -> Json { return "{self}" } }
+impl FromJson for DateTime { fn from_json(json: Json) -> DateTime raises JsonError { return from_text(parse_date_time(String.from_json(json))) } }
+impl ToJson for Instant { fn to_json(self) -> Json { return "{self}" } }
+impl FromJson for Instant { fn from_json(json: Json) -> Instant raises JsonError { return from_text(parse_instant(String.from_json(json))) } }
+
+fn from_text<T>(value: Option<T>) -> T raises JsonError {
+    return match value {
+        Some(found) => found
+        None => raise WrongType
+    }
+}
