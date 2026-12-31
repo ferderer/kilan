@@ -1,0 +1,83 @@
+import skl { None, Ref, Resource, Some, ThreadSafe, snapshot }
+import skl.collections { Deque, Vector }
+import skl.iteration { InputIterator }
+
+// Tasks that are started together. At most 'limit' of them run at once.
+record Group<E>
+
+record Task<T, E>
+
+// With 'in_order', a failure cancels only the tasks that were started later, otherwise all others.
+pure foreign fn group<E>(limit: Int, in_order: Bool) -> Group<E>
+
+// Waits until another task can start. False if one has failed.
+pure foreign fn has_room<E>(self: Group<E>) -> Bool
+
+pure foreign fn start<T, E>(self: Group<E>, action: task fn() -> T raises E) -> Task<T, E>
+
+// Cancels what is still running and waits for its end.
+pure foreign fn stop<E>(self: Group<E>)
+
+pure foreign fn has_ended<T, E>(self: Task<T, E>) -> Bool
+
+// Waits for the end. Raises the first failure of the group if its tasks do not fail in order.
+pure foreign fn result<T, E>(self: Task<T, E>) -> T raises E
+
+record Tasks<E> { group: Group<E> }
+
+impl<E> Resource for Tasks<E> {
+    fn cleanup(self) { self.group.stop() }
+}
+
+// Runs the action for each item in a task of its own, at most 'limit' at once. The results have the order of the items.
+pub fn parallel_map<T: ThreadSafe, U, E, F, I: InputIterator<T, E>>(items: I, limit: Int, action: task fn(T) -> U raises F) -> Vector<U> raises E | F {
+    const results: Ref<Vector<U>> = Ref([])
+    run(items, limit, action, result => results.add(result))
+    return snapshot(results)
+}
+
+pub fn parallel_each<T: ThreadSafe, E, F, I: InputIterator<T, E>>(items: I, limit: Int, action: task fn(T) raises F) raises E | F {
+    run(items, limit, item => {
+        action(item)
+        return None
+    }, _ => {})
+}
+
+fn run<T: ThreadSafe, U, E, F, I: InputIterator<T, E>>(items: I, limit: Int, action: task fn(T) -> U raises F, keep: fn(U)) raises E | F {
+    with (tasks = Tasks(group<F>(limit, true))) { feed(tasks.group, items, action, keep) }
+}
+
+// Fails like a loop: the first failure in the order of the items counts, and one of the iterator stands behind all items before it.
+fn feed<T: ThreadSafe, U, E, F, I: InputIterator<T, E>>(group: Group<F>, items: I, action: task fn(T) -> U raises F, keep: fn(U)) raises E | F {
+    var source = items
+    var started: Deque<Task<U, F>> = []
+    while group.has_room() {
+        const next = source.next() catch error => {
+            for task in started { task.result() }
+            raise error
+        }
+        match next {
+            Some(item) => { started.add_last(group.start(() => action(item))) }
+            None => { break }
+        }
+        // What has ended must not be collected, because the iterator can be endless
+        while started.size() > 0 && started[started.begin()].has_ended() {
+            match started.remove_first() {
+                Some(task) => { keep(task.result()) }
+                None => {}
+            }
+        }
+    }
+    for task in started { keep(task.result()) }
+}
+
+pub record Both<A, B> { first: A, second: B }
+
+// Runs both actions at once. If one fails, the other is cancelled.
+pub fn both<A, B, E>(first: task fn() -> A raises E, second: task fn() -> B raises E) -> Both<A, B> raises E {
+    with (tasks = Tasks(group<E>(2, false))) {
+        const a = tasks.group.start(first)
+        const b = tasks.group.start(second)
+        return Both { first: a.result(), second: b.result() }
+    }
+}

@@ -49,6 +49,7 @@ class TasksTest {
         "fn f() { guard(() => { const calls = Ref(0) | return count(calls) }) }",
         "fn f() { guard(() => Ref(0)) }",
         "fn f() { guard(() => open_file().path) }",
+        "fn f<T>(action: task fn() -> T) -> T { with (open_file()) { return action() } }",
         "record Wrapper<C> { inner: C } | impl<C: Client> Client for Wrapper<C> { fn ask(self) -> Int { return self.inner.ask() } }",
     })
     void allows(String source) {
@@ -81,16 +82,33 @@ class TasksTest {
         "fn f() { guard(() => open_file()) }~ this value can contain a resource that is closed before the value is returned "
             + "(the end of the callback in line 19 closes it; return what was read from it, or open it outside of the block)",
         "impl ThreadSafe for File { }~ 'ThreadSafe' cannot be promised here (the compiler finds it out by itself; "
-            + "only for a resource, a package with 'foreign = true' in its module.toml can promise it)",
+            + "only for a resource or an opaque record, a package with 'foreign = true' in its module.toml can promise it)",
     })
     void rejects(String source, String message) {
         assertEquals(message, check(source, ""));
     }
 
+    /** A service that lives longer than the task is built before it, so its error belongs to the place where the task is created. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "fn main() { guard(() => use_pool()) }~ 'pool' raises 'Failure', which 'main' does not declare (handle it with 'catch', or declare 'raises Failure')",
+        "fn main() { guard(() => use_pool()) catch _ => { return } }~ ``",
+        "fn main() raises Failure { guard(use_pool) }~ ``",
+    })
+    void buildsServicesBeforeTheTask(String source, String message) {
+        assertEquals(message, check("""
+            enum Failure { Broken }
+            record Pool
+            provide fn pool() -> Pool raises Failure { raise Broken }
+            fn use_pool() -> Int using (pool: Pool) { return 1 }
+            """ + source, ""));
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "impl ThreadSafe for File { } | fn f(file: File) { guard(() => file.path) }~ ``",
-        "impl ThreadSafe for User { }~ 'ThreadSafe' can be promised only for a resource (the compiler finds it out for all other types)",
+        "pub opaque record Cache { calls: Ref<Int> } | impl ThreadSafe for Cache { } | fn f(cache: Cache) { guard(() => count(cache.calls)) }~ ``",
+        "impl ThreadSafe for User { }~ 'ThreadSafe' can be promised only for a resource or an opaque record (the compiler finds it out for all other types)",
     })
     void letsForeignPackagesPromise(String source, String message) {
         assertEquals(message, check(source, "foreign = true"));

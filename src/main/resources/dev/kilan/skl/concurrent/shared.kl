@@ -1,0 +1,19 @@
+import skl { Ref, ThreadSafe, snapshot }
+
+// A value that several tasks read and replace.
+pub opaque record Shared<T> { content: Ref<T>, lock: Lock }
+
+record Lock
+
+pure foreign fn lock() -> Lock
+
+pub fn shared<T: ThreadSafe>(value: T) -> Shared<T> { return Shared { content: Ref(value), lock: lock() } }
+
+// Does not wait for an 'update' that is running.
+pub fn get<T>(self: Shared<T>) -> T { return snapshot(self.content) }
+
+// Replaces the value by the result of 'change', which no other update can interrupt. If 'change' ends early, the old value stays.
+pub pure foreign fn update<T, E>(self: Shared<T>, change: fn(T) -> T raises E) -> T raises E
+
+// The content is replaced as a whole and only under the lock.
+impl<T: ThreadSafe> ThreadSafe for Shared<T> { }

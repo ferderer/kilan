@@ -397,7 +397,8 @@ final class Lifetimes {
         }
         List<Bound> arguments = call.arguments().stream().map(this::bound).toList();
         if (target == null) {
-            Bound all = bound(call.target()).and(services).and(new Bound(current(), false));
+            // The result of a 'task fn' contains no resource that was created inside
+            Bound all = bound(call.target()).and(services).and(isTask(call.target()) ? Bound.FREE : new Bound(current(), false));
             for (Bound argument : arguments) {
                 all = all.and(argument);
             }
@@ -494,7 +495,7 @@ final class Lifetimes {
             return false;
         }
         Target target = facts.target(call);
-        return target == null || creates(target.function());
+        return target == null ? !isTask(call.target()) : creates(target.function());
     }
 
     private void error(Position at, String message, String hint) {

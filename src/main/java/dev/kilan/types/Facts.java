@@ -27,11 +27,17 @@ public final class Facts {
     final Map<Ast.FunctionDeclaration, Function> functions = new IdentityHashMap<>();
 
     final Map<Ast, List<Service>> services = new IdentityHashMap<>();
+    final Map<Ast.Expression, List<Service>> before = new IdentityHashMap<>();
     final Map<Ast.Parameter, Type.Parameter> anonymous = new IdentityHashMap<>();
 
     /** What a call, a function that is passed on, a 'with' or 'main' receives, in the order of its 'using'. Null where the call states the value. */
     public List<Service> services(Ast syntax) {
         return services.getOrDefault(syntax, List.of());
+    }
+
+    /** What must be built before a task with this callback starts, because it lives longer than the task. */
+    public List<Service> before(Ast.Expression callback) {
+        return before.getOrDefault(callback, List.of());
     }
 
     /** The unknown type of a service that is required by a trait, or null. */

@@ -98,6 +98,23 @@ abstract sealed class Value {
         }
     }
 
+    /** Something of the interpreter that a program only passes on, such as a lock. */
+    static final class Handle extends Value {
+
+        final Type.Named type;
+        final Object content;
+
+        Handle(Type.Named type, Object content) {
+            this.type = type;
+            this.content = content;
+        }
+
+        @Override
+        Value copy() {
+            return this;
+        }
+    }
+
     static final class Buffer extends Value {
 
         final Type.Named type;

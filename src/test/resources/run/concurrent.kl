@@ -1,0 +1,102 @@
+import skl { Defect, Err, None, Ok, Option, Resource, Result, Some, ThreadSafe, capture, guard, print }
+import skl.collections { Map, Vector }
+import skl.concurrent { Shared, both, parallel_each, parallel_map, shared }
+import skl.iteration { InputIterator }
+
+enum Failure { Second, Third, Broken, SourceFailed }
+
+fn work(rounds: Int) -> Int {
+    var sum = 0
+    for i in 0..rounds { sum += i % 7 }
+    return sum
+}
+
+// The third item fails long before the second
+fn square(n: Int) -> Int raises Failure {
+    work(n == 2 ? 30_000 : 1)
+    if n == 2 { raise Second }
+    if n == 3 { raise Third }
+    return n * n
+}
+
+// Ends only if it is cancelled
+fn count_forever(counter: Shared<Int>) -> Int {
+    with (Closed(counter)) {
+        while true { counter.update(n => n + 1) }
+    }
+}
+
+record Closed { counter: Shared<Int> }
+impl Resource for Closed { fn cleanup(self) { self.counter.update(_ => -1) } }
+
+record Source { next: Int = 0, last: Int }
+impl InputIterator<Int, Failure> for Source {
+    fn next(var self) -> Option<Int> raises Failure {
+        self.next += 1
+        if self.next > self.last { raise SourceFailed }
+        return Some(self.next)
+    }
+}
+
+fn numbers(last: Int) -> Source { return Source { last: last } }
+
+fn store(cache: Shared<Map<String, Int>>, fails: Bool) raises Failure {
+    cache.update(old => {
+        var entries = old
+        entries.put("a", entries.size() + 1)
+        if fails { raise Broken }
+        return entries
+    })
+}
+
+record Pool { opened: Int }
+provide fn pool() -> Pool {
+    print("open the pool")
+    return Pool(1)
+}
+fn use_pool(n: Int) -> Int using (pool: Pool) { return pool.opened + n }
+
+// The other side must have started, otherwise it would leave no trace
+fn fail_beside(counter: Shared<Int>) -> Int raises Failure {
+    while counter.get() == 0 { work(10) }
+    raise Broken
+}
+
+fn defect(n: Int) -> Int { return 10 / n }
+
+fn main() {
+    print("results {parallel_map((0..10).iterator(), 4, n => work(1000 - 100 * n) - work(1000 - 100 * n) + n)}")
+    print("first failure {capture(() => parallel_map([1, 2, 3, 4].iterator(), 4, n => square(n)))}")
+    print("single failures {parallel_map([1, 2, 3].iterator(), 2, n => capture(() => square(n)))}")
+    print("source {capture(() => parallel_map(numbers(1), 4, n => square(n)))}")
+    print("before the source {capture(() => parallel_map(numbers(2), 4, n => square(n)))}")
+
+    const count = shared(0)
+    parallel_each((0..500).iterator(), 8, _ => { count.update(n => n + 1) })
+    print("updates {count.get()}")
+
+    const pair = both(() => work(1000), () => "text")
+    print("both {pair.first} {pair.second}")
+    const running = shared(0)
+    print("cancelled {capture(() => both(() => count_forever(running), () => fail_beside(running)))} {running.get()}")
+    const inner = shared(0)
+    print("inner {capture(() => both(() => parallel_map((0..3).iterator(), 3, _ => count_forever(inner)), () => fail_beside(inner)))} {inner.get()}")
+
+    const cache: Shared<Map<String, Int>> = shared([])
+    store(cache, true) catch _ => print("old value {cache.get()}")
+    store(cache, false) catch _ => print("never")
+    print("new value {cache.get()}")
+
+    print("services {parallel_map([1, 2, 3].iterator(), 3, n => use_pool(n))}")
+    show(guard(() => parallel_map([2, 1, 0, 5].iterator(), 4, n => defect(n))))
+    show(guard(() => parallel_map([1].iterator(), 0, n => n)))
+    show(guard(() => [count.update(n => count.update(m => m + n))]))
+    print("still {count.get()}")
+}
+
+fn show(result: Result<Vector<Int>, Defect>) {
+    match result {
+        Ok(values) => print("values {values}")
+        Err(defect) => print("defect: {defect.message}")
+    }
+}

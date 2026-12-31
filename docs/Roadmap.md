@@ -76,8 +76,8 @@ Text and JSON use ISO 8601.
 |---|---|---|
 | `Logger` | ○ | Service with `default provide`. Message and the existing `Context`: `log.info("saved", ["id": 7])`. `print` becomes a service as well, which ends the exception in Core §1 |
 | `HttpRequest` and client | ○ | `HttpRequest`, `HttpResponse`, `Url` and a service `HttpClient`. **As the package `dev.kilan.http`: provided by us, but not part of the SKL.** Without the JVM it needs TLS. It is also a good first example of an external package. The server is another package |
-| `Shared<T>`, `Channel<T>` | ○ | With the bound `ThreadSafe`, as named in `Concurrency.md`. `Channel` later |
-| `parallel_map`, `parallel_each` | ○ | Yes, with `both`; `within` once there is a `Clock`. No `first_of`: its result would depend on time |
+| `Shared<T>`, `Channel<T>` | ◐ | With the bound `ThreadSafe`, as named in `Concurrency.md`. `Channel` later |
+| `parallel_map`, `parallel_each` | ✓ | Yes, with `both`; `within` once there is a `Clock`. No `first_of`: its result would depend on time |
 | `AtomicInt` | ○ | When a measurement asks for it |
 | `skl.fs` | ○ | Open: comparison of languages first. `Path`, reading and writing bytes and text, directories, writing that replaces a file only when it is complete |
 
@@ -135,14 +135,14 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **C1 What may enter a task** (needs A5). `task fn`, `ThreadSafe` and `guard` in the compiler and the interpreter.
 *Done when* the acceptance cases C-89 to C-92, C-95 and C-99 hold.
 
-**C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`, cancellation, and tasks one after another in a `test`. Services that a task needs are built before it starts; the interpreter still builds them where they are first used. `within` once B3 has a `Clock`, `Channel` with the first program that needs it.
+**C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`, cancellation, and tasks one after another in a `test`. Services that a task needs are built before it starts. `within` once B3 has a `Clock`, `Channel` with the first program that needs it.
 *Done when* C-93, C-94 and C-96 hold, also under load with real parallelism.
 
 **C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform.
 
 **C4 `dev.kilan.http`, client** (needs C2, C3). First external package, provided by us.
 
-**C5 Web server** (needs C4). Experiment 5: routes, requests, defects as status 500.
+**C5 Web server** (needs C4). A failed task must then also interrupt an iterator that waits, such as one for connections. Experiment 5: routes, requests, defects as status 500.
 
 ### Group D: compiler and tools
 
@@ -196,6 +196,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | B1 | Done; Core §8.2 and §8.5 |
 | B3 | Done; Core §3.5, reasons in `Time-Models.md` |
 | C1 | Done; Core §12.8 |
+| C2 | Done, without `within` and `Channel`; Core §12.8 |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

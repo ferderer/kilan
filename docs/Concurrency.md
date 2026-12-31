@@ -2,7 +2,7 @@
 
 **2026-12-31 · decided by the author; the rules are in `Kilan-Core.md` §12.8, this document gives the reasons. §8 on the implementation is a proposal**
 
-⚙ marks what was tried with the prototype. Tasks were replaced by functions that run at once, so this tests types, errors and scopes, not parallel execution.
+⚙ marks what was tried with the prototype before tasks existed: they were replaced by functions that run at once.
 
 ## 1. Ideas of the author
 
@@ -53,7 +53,7 @@ Java met point 4 as well: with JDK 27, `StructuredTaskScope` got a third type pa
 - A trait for a service states it: `trait LlmClient: ThreadSafe`. An `impl` with a `Ref` inside is then an error at the `impl`.
 - The marker stands at the trait, not at its use. `using (policies: Policies & ThreadSafe)` does not exist, until an example needs it.
 - Only services that cross the border into a task need it. What is built inside of the task, such as a repository of the request, does not.
-- `impl ThreadSafe for Pool {}` by hand is a promise that the compiler cannot check. A resource is an object that can be changed through every access to it, so its fields say nothing: a file whose only field is an `Int` would otherwise count as safe. The promise is allowed only for resources, in packages with `foreign = true`.
+- `impl ThreadSafe for Pool {}` by hand is a promise that the compiler cannot check. A resource is an object that can be changed through every access to it, so its fields say nothing: a file whose only field is an `Int` would otherwise count as safe. The promise is allowed only for resources and opaque records, in packages with `foreign = true`.
 - It excludes data races, but not wrong sequences: `if !repo.exists(id) { repo.save(draft) }` can still run twice at the same time. Such steps need one function of the service, or a transaction.
 - A callback that runs in a task has the type `task fn(T) -> U raises E`. Everything that such a lambda captures, services included, must be `ThreadSafe`.
 - **Why this must be stated.** The compiler could follow a callback from `parallel_each` down to the function that starts tasks. Then the body of a library function would decide what its callers may do, against the rule that generic code is checked against its signature. For a callback that is stored, such as `Route.handle`, it could only suspect every function that is stored in a `Route` anywhere. With `task fn`, each step is a local check, and the error appears where the `Ref` is captured.
@@ -83,8 +83,8 @@ Flexible, but needs `Task`, `join`, a rule for tasks that nobody joins, and an a
 pub fn parallel_map<T: ThreadSafe, U, E, F, I: InputIterator<T, E>>(
     items: I, limit: Int, action: task fn(T) -> U raises F) -> Vector<U> raises E | F
 
-pub fn both<A, B, E, F>(
-    first: task fn() -> A raises E, second: task fn() -> B raises F) -> Both<A, B> raises E | F
+pub fn both<A, B, E>(
+    first: task fn() -> A raises E, second: task fn() -> B raises E) -> Both<A, B> raises E
 ```
 
 The sample becomes ⚙:
@@ -250,14 +250,22 @@ A version with `with (entries = cache.lock())` was examined. It works in place, 
 
 ### Who starts a task
 
-`parallel_each` and the others are ordinary functions of the SKL. Below them are a few foreign functions that are visible only in their own file, so no program can start a task in any other way:
+`parallel_each` and the others are written in Kilan. Below them are foreign functions that are visible only in their own file, so no program can start a task in any other way:
 
 ```kl
-foreign fn start<T, E>(self: Tasks<T, E>, action: task fn() -> T raises E)
-foreign fn wait_for_one<T, E>(self: Tasks<T, E>) -> T raises E
+pure foreign fn group<E>(limit: Int, in_order: Bool) -> Group<E>
+pure foreign fn has_room<E>(self: Group<E>) -> Bool
+pure foreign fn start<T, E>(self: Group<E>, action: task fn() -> T raises E) -> Task<T, E>
+pure foreign fn stop<E>(self: Group<E>)
+pure foreign fn has_ended<T, E>(self: Task<T, E>) -> Bool
+pure foreign fn result<T, E>(self: Task<T, E>) -> T raises E
 ```
 
-The compiler knows only `task fn` and `ThreadSafe`. A failed task must also interrupt the caller while it waits for the next item; this is the duty of the runtime.
+This is variant A of §5, but only for the library. A backend implements these six and, for `Shared`, `lock` and `update`. A resource that contains the group stops it at the end of its scope.
+
+- `has_room` waits until another task can start and reports a failure, `result` waits for one task.
+- `in_order` decides which tasks a failure cancels: the later ones for `parallel_map`, all others for `both`.
+- A failure does not yet interrupt an iterator that waits by itself. None exists so far; the web server needs it.
 
 **In a `test`, tasks run one after another,** in the order of the input. All functions of §5 allow this. A `test` therefore gives the same result in every run, also with `Shared`, and can be skipped if it is green and unchanged. Mistakes that only appear with real parallelism are found by `verify`.
 
@@ -274,8 +282,16 @@ The compiler knows only `task fn` and `ThreadSafe`. A failed task must also inte
 ### JVM
 
 - Virtual threads, one per task. `ReentrantLock` does not pin them, also on JDK 21.
-- `Value.shared` needs no atomic access. It only ever changes to `true`, a captured value is marked before the task starts, and each task marks the inner parts itself before it changes its copy. This follows from reading the code and is not tested under load.
-- The interpreter needs deep stacks. On JDK 21, a virtual thread reaches the same depth as an ordinary one with the default size (10,700 calls of an empty function), and 761,000 with `-Xss64m`. `Main` uses 512 MB today.
+- `Value.shared` needs no atomic access. It only ever changes to `true`, a captured value is marked before the task starts, and each task marks the inner parts itself before it changes its copy. `ConcurrencyTest` changes copies of the same nested value in 400 tasks.
+- **The interpreter uses ordinary threads.** It needs 512 MB of stack for the deepest recursion that Kilan allows, and a virtual thread gets no more than the default size (10,700 calls of an empty function on JDK 21). The system only reserves this memory: 5,000 such threads started in 94 µs each.
+- Every thread has an interpreter of its own, which another task uses afterwards. Only the types are common and have a lock.
+
+| Program in the interpreter, 2 processors, one or two runs each | `limit` 1 | More |
+|---|---|---|
+| 8 tasks, each adds 600,000 numbers | 7.2 s | 5.7 s with 2 |
+| 20,000 tasks that do almost nothing, start of the JVM included | 5.8 s | 6.4 s with 4 |
+
+A task therefore costs about 0.25 ms here. The gain with two processors is small, because the JVM needs the second one as well while it compiles the interpreter; this is an assumption, not a measurement.
 
 ### QBE
 
