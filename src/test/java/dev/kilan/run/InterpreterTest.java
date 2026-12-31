@@ -25,6 +25,7 @@ class InterpreterTest {
         import skl { Equatable, Option, Ref, print }
         import skl.collections { Vector }
         import skl.memory { buffer }
+        import skl.time { date, parse_instant, seconds }
         record City { name: String, roads: Vector<Int> = [] }
         enum Failure { Gone }
         fn merge(var self: City, other: Ref<City>) { for road in other.roads { self.roads.add(road) } }
@@ -51,7 +52,7 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "numbers", "splitting"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "numbers", "splitting", "time"})
     void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
         String source = Files.readString(directory.resolve(name + ".kl"));
@@ -94,6 +95,9 @@ class InterpreterTest {
         "const x = \"1e6144\".to_decimal().or(0.0) | print(\"{x * 10.0}\")~ the result is too large for a 'Decimal'",
         "print(\"{(-9223372036854775807 - 1).abs()}\")~ the result is too large for an 'Int'",
         "print(1.5.with_places(10_000))~ a 'Decimal' has at most 6176 places",
+        "const last = date(9999, 12, 31) | print(\"{last.map(day => day.plus_days(1))}\")~ assertion failed: 3652059 <= 3652058",
+        "const last = date(9999, 12, 31) | print(\"{last.map(day => day.plus_months(1))}\")~ assertion failed: 10000 <= 9999",
+        "const first = parse_instant(\"0001-01-01T00:00:00Z\") | print(\"{first.map(instant => instant.minus(seconds(1)))}\")~ assertion failed: -1 >= 0",
         "var b = buffer<Int>(0) | b.push(1) | print(\"{b.length()}\")~ the buffer is full",
         "const wien = Ref(City { name: \"Wien\", roads: [1] }) | wien.merge(wien)~ this object is used while a function is changing it",
         "print(\"{endless(1)}\")~ more than 20000 nested calls",

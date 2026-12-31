@@ -1,0 +1,116 @@
+import skl { Option, Ordering, capture, print }
+import skl.collections { Vector }
+import skl.json { FromJson, Json, JsonError, ToJson, format_json, parse_json, read_record, write_record }
+import skl.time { Clock, Date, DateTime, Duration, Instant, Time, date, hours, milliseconds, minutes, nanoseconds, parse_date, parse_date_time, parse_duration, parse_instant, parse_time, seconds, time }
+
+record Entry { day: Date, start: Time, planned: DateTime, saved: Instant, limit: Duration }
+impl ToJson for Entry { fn to_json(self) -> Json { return write_record(self) } }
+impl FromJson for Entry { fn from_json(json: Json) -> Entry raises JsonError { return read_record(json) } }
+
+record FixedClock { instant: Instant, running: Duration }
+impl Clock for FixedClock {
+    fn now(self) -> Instant { return self.instant }
+    fn uptime(self) -> Duration { return self.running }
+}
+
+fn main() using (clock: Clock) {
+    const first = date(2000, 1, 1).or(some_day())
+    print("{date(2026, 2, 29)} {date(2024, 2, 29)} {date(1900, 2, 29)} {date(0, 1, 1)} {date(10_000, 1, 1)} {date(2026, 13, 1)} {date(2026, 4, 31)}")
+    print("{first} {first.day_of_week()} {some_day().day_of_week()} {some_day().days_since(first)} {some_day().compare(first)}")
+    print("{wrong_days()}")
+    months()
+    durations()
+    texts()
+    instants()
+    json()
+    const start = clock.uptime()
+    print("{clock.now().compare(first.at(noon()).in_utc())} {clock.uptime().minus(start).compare(seconds(0)) != Less}")
+    with (FixedClock { instant: some_day().at(noon()).in_utc(), running: seconds(5) }) { report() }
+}
+
+fn some_day() -> Date { return parsed(parse_date("2026-12-31")) }
+fn noon() -> Time { return parsed(parse_time("12:00:00")) }
+
+// A defect without a value
+fn parsed<T>(value: Option<T>) -> T {
+    return match value {
+        Some(found) => found
+        None => parsed(value)
+    }
+}
+
+fn report() using (clock: Clock) { print("{clock.now()} {clock.now().to_utc().date()} {clock.uptime()}") }
+
+// Counts day by day through 400 years, after which the calendar repeats itself.
+fn wrong_days() -> Int {
+    const first = parsed(parse_date("1800-01-01"))
+    var wrong = 0
+    var year = 1800
+    var month = 1
+    var day = 1
+    for number in 0..146_097 {
+        const found = first.plus_days(number)
+        if found.year() != year || found.month() != month || found.day() != day || found.days_since(first) != number { wrong += 1 }
+        day += 1
+        if date(year, month, day).is_none() {
+            day = 1
+            month += 1
+        }
+        if month == 13 {
+            month = 1
+            year += 1
+        }
+    }
+    return year == 2200 ? wrong : -1
+}
+
+fn months() {
+    const last = parsed(date(2026, 1, 31))
+    print("{last.plus_months(1)} {last.plus_months(1).plus_months(1)} {last.plus_months(2)} {last.plus_months(25)} {last.plus_months(-1)} {last.plus_months(-2)} {last.plus_months(-12)}")
+    print("{last.plus_months(-24_300)} {last.plus_months(95_687)} {last.plus_days(-31)}")
+}
+
+fn durations() {
+    const all = [seconds(0), hours(25), minutes(90), milliseconds(-1_500), milliseconds(-500), nanoseconds(1), hours(-1).plus(milliseconds(-500)), seconds(-60), nanoseconds(-1), seconds(59).plus(milliseconds(1_010))]
+    print("{all}")
+    print("{all.iterator().all(duration => is_read_again(duration))}")
+    print("{milliseconds(-1_500).times(3)} {milliseconds(1_500).times(-2)} {nanoseconds(3).times(5_000_000_000)} {milliseconds(100).times(3) == milliseconds(300)}")
+    print("{milliseconds(-1_500).total_nanoseconds()} {hours(24 * 366 * 293).total_nanoseconds()} {milliseconds(-1).compare(seconds(0))}")
+    print("{parse_duration("PT90M")} {parse_duration("PT1H-30M")} {parse_duration("PT0.5S")} {parse_duration("PT-9223372036854775808S")}")
+    const wrong = ["", "P", "PT", "PT5", "P1D", "P1M", "PT1M1H", "PT1.5H", "PT1.S", "PT.5S", "PT1.1234567890S", "PT1S ", "pt1s", "PT+1S", "PT-S", "PT9223372036854775808S", "PT-9223372036854775808.5S", "PT9999999999999999999999999999999999999999H"]
+    print("{wrong.iterator().filter(text => parse_duration(text).is_some()).count()}")
+}
+
+fn is_read_again(duration: Duration) -> Bool { return parse_duration("{duration}") == Some(duration) }
+
+fn texts() {
+    print("{parse_time("10:00:00")} {parse_time("10:00:00.500")} {parse_time("23:59:59.999999999")} {parse_time("00:00:00.000000001")}")
+    print("{parse_date_time("2026-12-31T10:00:00")} {parse_date_time("2026-12-31 10:00:00")} {parse_date("0001-01-01")} {parse_date("9999-12-31")}")
+    const wrong_times = ["", "10:00", "1:00:00", "24:00:00", "23:59:60", "10:60:00", "10:00:00.", "10:00:00.1234567890", "10:00:00Z", " 10:00:00", "10:00:00,5", "-1:00:00"]
+    print("{wrong_times.iterator().filter(text => parse_time(text).is_some()).count()}")
+    const wrong_dates = ["", "2026-02-30", "2026-2-3", "20260203", "26-02-03", "2026-02-03 ", "0000-01-01", "10000-01-01", "2026-W05-1"]
+    print("{wrong_dates.iterator().filter(text => parse_date(text).is_some()).count()}")
+    const wrong_both = ["2026-12-31", "2026-12-31t10:00:00", "2026-12-31  10:00:00", "2026-12-3110:00:00", "2026-12-31T10:00:00Z"]
+    print("{wrong_both.iterator().filter(text => parse_date_time(text).is_some()).count()}")
+}
+
+fn instants() {
+    const known = ["1970-01-01T00:00:00Z", "2026-12-31 10:00:00.25Z", "2026-12-31T10:00:00+01:00", "2026-12-31T23:30:00-05:30", "0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999999Z"]
+    const found: Vector<Option<Instant>> = known.iterator().map(text => parse_instant(text)).collect()
+    print("{found}")
+    const wrong = ["2026-12-31T10:00:00", "2026-12-31T10:00:00+1:00", "2026-12-31T10:00:00+24:00", "2026-12-31T10:00:00+0100", "0001-01-01T00:00:00+00:01", "9999-12-31T23:59:00-00:01", "2026-12-31T10:00:00ZZ"]
+    print("{wrong.iterator().filter(text => parse_instant(text).is_some()).count()}")
+    const start = parsed(parse_instant("0001-01-01T00:00:00Z"))
+    const end = parsed(parse_instant("9999-12-31T23:59:59.999999999Z"))
+    print("{end.since(start)} {start.plus(end.since(start)) == end} {end.minus(end.since(start)) == start} {start.since(end).compare(seconds(0))} {start.compare(end)}")
+    print("{end.to_utc().in_utc() == end} {parsed(parse_instant("1969-12-31T23:59:59.5Z")).plus(seconds(1))}")
+}
+
+fn json() {
+    const moment = some_day().at(noon())
+    const entry = Entry { day: some_day(), start: noon(), planned: moment, saved: moment.in_utc(), limit: minutes(90) }
+    const text = format_json(entry.to_json())
+    print(text)
+    print("{Entry.from_json(parse_json(text)) == entry}" catch _ => "wrong")
+    print("{capture(() => Date.from_json("2026-02-30"))} {capture(() => Duration.from_json(5))}")
+}

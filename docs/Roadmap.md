@@ -61,12 +61,12 @@ Complete (✓). These need positions: `find`, `find_if`, `lower_bound`, `upper_b
 
 | Candidate | State | Proposal |
 |---|---|---|
-| `Duration` | ○ | Signed. Exact time only; months and years are functions of `Date` |
-| `Instant` | ○ | A point in time, independent of any place |
-| `Date`, `Time` | ○ | Calendar and clock without a place |
-| `DateTime` | ○ | **Without a time zone:** `Date` and `Time` together |
+| `Duration` | ✓ | Signed. Exact time only; days and months are functions of `Date` |
+| `Instant` | ✓ | A point in time, independent of any place |
+| `Date`, `Time` | ✓ | Calendar and clock without a place |
+| `DateTime` | ✓ | **Without a time zone:** `Date` and `Time` together |
 | Time zones | ○ | Separate and later: `TimeZone` and conversion between `Instant` and `DateTime`. The rules change several times a year and need a database, which only the JVM brings along. A `DateTime` can exist twice or not at all when clocks change, so the conversion must say what happens then |
-| `Clock` | ○ | Service with `now()`, and one function that measures elapsed time and never goes back |
+| `Clock` | ✓ | Service with `now()`, and `uptime()`, which never goes back |
 
 Text and JSON use ISO 8601.
 
@@ -158,6 +158,8 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 Blocks for HTML and SQL, `spec`, time zones, graphemes, upper and lower case, `Array<T, 7>`, `BitSet`, `AtomicInt`, incremental `check`.
 
+Open: `<` for every `Comparable`, not only for built-in types. Two dates now need `first.compare(second) == Less` (`Time-Models.md` §3.3).
+
 ### Small decisions without a package
 
 These rules in Core are still candidates and have worked in the prototype. They could be confirmed together:
@@ -192,6 +194,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | A4 | Done; Core §3.4, reasons in `Number-Models.md` |
 | A5 | Done; Core §12.8, reasons in `Concurrency.md` |
 | B1 | Done; Core §8.2 and §8.5 |
+| B3 | Done; Core §3.5, reasons in `Time-Models.md` |
 | C1 | Done; Core §12.8 |
 | All others | Not started |
 

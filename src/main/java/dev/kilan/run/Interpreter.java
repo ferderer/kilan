@@ -24,6 +24,8 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -595,6 +597,8 @@ public final class Interpreter {
                 String value = System.getenv((String) arguments[0]);
                 yield value == null ? none() : some(value);
             }
+            case "skl.time.nanoseconds_since_1970" -> ChronoUnit.NANOS.between(Instant.EPOCH, Instant.now());
+            case "skl.time.nanoseconds_of_uptime" -> System.nanoTime();
             case "skl.replace" -> {
                 Value.Reference reference = open(arguments[0]);
                 reference.content = Value.share(arguments[1]);

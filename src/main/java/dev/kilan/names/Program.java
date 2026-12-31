@@ -33,7 +33,7 @@ public final class Program {
     private static final String LIBRARY = "skl";
     private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "defect.kl", "comparison.kl", "output.kl", "string.kl", "chars.kl", "number.kl", "ref.kl", "resource.kl", "system.kl",
         "iteration/iterator.kl", "iteration/position.kl", "iteration/range.kl", "inspection/inspection.kl", "collections/literals.kl", "collections/hashing.kl",
-        "collections/deque.kl", "collections/map.kl", "collections/queue.kl", "collections/sorted.kl", "collections/text.kl", "collections/vector.kl", "memory/buffer.kl", "json/json.kl", "json/structure.kl", "json/parser.kl", "json/writer.kl", "algorithms/search.kl", "algorithms/order.kl");
+        "collections/deque.kl", "collections/map.kl", "collections/queue.kl", "collections/sorted.kl", "collections/text.kl", "collections/vector.kl", "memory/buffer.kl", "json/json.kl", "json/structure.kl", "json/parser.kl", "json/writer.kl", "algorithms/search.kl", "algorithms/order.kl", "time/time.kl", "time/clock.kl");
 
     private Program() {}
 
