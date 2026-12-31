@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import dev.kilan.names.Program;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -81,5 +82,24 @@ class LifetimesTest {
     })
     void rejects(String source, String message) {
         assertEquals(message, check(source));
+    }
+
+    /** What the library returns for a file is known only by its trait. */
+    @Test
+    void bindsTheLinesOfAFileToItsBlock() {
+        String source = """
+            import skl { Path }
+            import skl.files { Files, IoError, TextError, lines }
+            fn count(path: Path) -> Int using (files: Files) raises IoError | TextError {
+                with (input = files.read(path)) { return lines(input).count() }
+            }
+            fn next(path: Path) using (files: Files) raises IoError | TextError {
+                var kept = lines(files.read(path))
+                with (input = files.read(path)) { kept = lines(input) }
+                kept.next()
+            }
+            """;
+        assertEquals("[main.kl:8:39: 'kept' lives longer than a resource in this value (the 'with' block in line 8 with 'input' closes it)]",
+            Program.analyse(Map.of("main.kl", source)).findings().toString());
     }
 }

@@ -1115,7 +1115,7 @@ fn main() using (system: System) raises DatabaseError | AuthError {
 - A cycle is a compile-time error.
 - Several values can have the type that is needed. **First the rank decides:** a given value goes before a `provide` function, and this before a `default provide` function. What has a lower rank is not called. Only among several of the same rank the name decides (§12.1). If it does not, the compile error names all of them.
 - A `provide` function never receives its own result. It can therefore choose between others or extend what it replaces.
-- Nobody calls `main`, so `provide` functions supply what it requires, too. The SKL supplies `System` with `default provide`: it is there whenever something needs it, even if `main` does not name it, and a program can replace it like any other service. So far it offers only `env`.
+- Nobody calls `main`, so `provide` functions supply what it requires, too. The SKL supplies `System` with `default provide`: it is there whenever something needs it, even if `main` does not name it, and a program can replace it like any other service. It offers `env` and `arguments`.
 
 **Defaults.** With `default provide`, a library supplies a service that a program can replace. It is used only if nothing else provides the type:
 
@@ -1247,7 +1247,7 @@ impl Resource for Transaction {
 - A resource has an identity like the object behind a `Ref`, but it belongs to a scope. Copying copies only the access to it, `==` compares the identity, and it can be changed through a `const`.
 - The scope cleans up its resources in reverse order of their creation, each exactly once, also when an error, `return`, `break` or `continue` leaves the block. Only the compiler calls `cleanup`, and it cannot raise errors. What can fail, such as `commit`, is called by the program before.
 - Inside of `cleanup`, an error must be handled with `catch` like in every function without `raises`. A defect in it is a defect like any other; if the program continues, the remaining resources are still cleaned up, and the first defect counts.
-- If the end can fail and the caller must know, a function with a callback takes the place of the `with`. It can raise errors: `write_file(path, writer => ...)` closes the file and reports a full disk.
+- If the end can fail and the caller must know, a function with a callback takes the place of the `with`. It can raise errors: `files.write(path, output => ...)` (§12.9) closes the file and reports a full disk.
 - `main` and `with` blocks are scopes, functions are not. A new resource belongs to the innermost scope that is active when it is created, or to the scope of the service that a `provide` function builds.
 - What contains access to a resource is bound to its scope: a record with one in a field, a lambda that uses one, a `Ref` to one, an iterator that reads from one. If there are several, the innermost scope counts. It can neither be returned from the block of that scope nor stored outside of it.
 - The compiler assumes that a resource passed to a function may be contained in the result or in the object that the function changes. Behind a trait or a function type there can be a resource, unless the trait builds on `Value`: `trait Event: Value`.
@@ -1406,6 +1406,37 @@ const current = cache.get()
 - `update` calls the function once, while no other task can replace the value, and returns the new one. If the function ends early, through an error, a defect or cancellation, the old value stays.
 - An `update` of a `Shared` inside of its own `update` is a defect. Two tasks that nest the updates of two objects in different order can block each other.
 - `shared(value)` creates one.
+
+### 12.9 Files
+
+`skl.files` contains two services that the SKL supplies. `File-Models.md` has the reasons.
+
+```kl
+fn copy(from: Path, to: Path) using (files: Files) raises IoError {
+    with (input = files.read(from)) {
+        files.write(to, output => { for bytes in input { output.write(bytes) } })
+    }
+}
+```
+
+| Function of `Files` | Meaning |
+|---|---|
+| `read(path)` | The content as an `InputIterator` of `Buffer<Byte>`, in pieces of at most 64 KB. A resource |
+| `write(path, action)` | Replaces the whole file when the action has ended and everything is on the disk. If anything fails before, the old file stays |
+| `append(path, action)` | Adds to the end. What was written before an error can remain |
+| `read_text(path)`, `write_text(path, text)` | The whole content at once, in UTF-8 |
+| `list(path)` | The entries of a directory, by name |
+| `info(path)` | Size and whether it is a directory, or `None` |
+| `create_directory(path)`, `remove(path)` | The first also creates the directories above, the second removes a file or an empty directory |
+
+- `write` follows a symbolic link and keeps the permissions. It refuses what is no ordinary file, such as a device.
+- `IoError` has the variants `NotFound`, `NotPermitted`, `StorageFull` and `Other`, each with `path` and `message`.
+- `memory_files()` contains files that exist only in memory. A `test` gives them with `with (memory_files())`.
+- **`Path`** is an opaque record: `"data/orders.csv".to_path()`. `/` separates the names on every system. `"a//b/"` and `"./a/b"` are the same path. `name()` and `parent()` take one apart.
+- **A name from outside goes through `folder.within(name)`.** It returns `None` for an absolute path and for one that contains `..`, `\` or the character 0. It does not notice a symbolic link that leads outside.
+- **Texts.** `lines(pieces)` and `texts(pieces)` turn an `InputIterator` of bytes into texts, however the bytes are cut. Bytes that are no UTF-8 raise `TextError`. A byte order mark at the start is left out.
+- `Console` offers `input()` and `output()` with the same types. `system.arguments()` returns what stands behind the name of the program: `kilan run program.kl a b`.
+- Both services build on `ThreadSafe`, so that tasks can use them: `parallel_map(paths, 8, path => files.read_text(path))`. Before each of their functions, a cancelled task ends.
 
 ## 13. Grammar
 
@@ -1615,6 +1646,11 @@ Rules the grammar does not express:
 | C-116 | `within` around an action that waits longer than the limit | `None`; the resources of the action are cleaned up |
 | C-117 | `within` in a `test` with a `Clock` that only counts | Decided by this clock, without waiting |
 | C-118 | `within` inside of a `within` with a shorter limit | The outer one cancels both |
+| C-119 | `with (input = files.read(path)) { return lines(input) }` | Compile error naming the resource |
+| C-120 | The action of `files.write` raises an error | The old file is unchanged, nothing is left beside it |
+| C-121 | The disk is full when `files.write` or `files.append` ends | `StorageFull` at the call |
+| C-122 | `uploads.within("../a")` or `uploads.within("/etc/passwd")` | `None` |
+| C-123 | A `test` calls a function with `using (files: Files)` | Compile error showing the way; accepted with `memory_files()` |
 
 ## 15. Open points
 

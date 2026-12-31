@@ -30,7 +30,7 @@ class ConcurrencyTest {
         Program.Analysis program = Program.analyse(Map.of("main.kl", IMPORTS + source));
         assertEquals(List.of(), program.findings());
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        Interpreter interpreter = new Interpreter(program.types(), new PrintStream(output, true, StandardCharsets.UTF_8));
+        Interpreter interpreter = new Interpreter(program.types(), new PrintStream(output, true, StandardCharsets.UTF_8), List.of());
         for (var declaration : program.files().stream().filter(n -> n.file().name().equals("main.kl")).findFirst().orElseThrow().file().syntax().declarations()) {
             switch (declaration) {
                 case FunctionDeclaration d when d.signature().name().equals("main") -> interpreter.run(d);

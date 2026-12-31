@@ -1,0 +1,63 @@
+import skl { Option, Path, ThreadSafe }
+import skl.collections { Vector }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer }
+
+// The files that a program reads and writes as a whole. Several tasks can use them at once.
+pub trait Files: ThreadSafe {
+    type Reader: InputIterator<Buffer<Byte>, IoError>
+    type Target: Writer
+
+    // The content in pieces. It can be read only once.
+    fn read(self, path: Path) -> Reader raises IoError
+
+    // Replaces the whole file when the action has ended. If anything fails before, the old one stays as it is.
+    fn write<E>(self, path: Path, action: fn(Target) raises E) raises IoError | E
+
+    // Adds to the end. If the action fails, what it has written before can remain.
+    fn append<E>(self, path: Path, action: fn(Target) raises E) raises IoError | E
+
+    // The files and directories in a directory, by name.
+    fn list(self, path: Path) -> Vector<Path> raises IoError
+
+    // None if there is nothing.
+    fn info(self, path: Path) -> Option<FileInfo> raises IoError
+
+    // Also creates the directories above. One that exists is accepted.
+    fn create_directory(self, path: Path) raises IoError
+
+    // Removes a file or an empty directory.
+    fn remove(self, path: Path) raises IoError
+
+    fn read_text(self, path: Path) -> String raises IoError | TextError {
+        with (input = self.read(path)) {
+            const parts: Vector<String> = texts(input).collect()
+            return parts.join("")
+        }
+    }
+
+    fn write_text(self, path: Path, text: String) raises IoError {
+        self.write(path, output => output.write(text.bytes()))
+    }
+}
+
+pub trait Writer {
+    fn write(self, bytes: Buffer<Byte>) raises IoError
+}
+
+// The size of a directory is 0.
+pub record FileInfo { size: Int, is_directory: Bool }
+
+// What comes from and goes to where the program was started.
+pub trait Console: ThreadSafe {
+    type Input: InputIterator<Buffer<Byte>, IoError>
+    type Output: Writer
+
+    fn input(self) -> Input
+    fn output(self) -> Output
+}
+
+pub enum IoError: IoFailure { NotFound, NotPermitted, StorageFull, Other }
+
+// The message comes from the operating system and is meant for people.
+pub record IoFailure { path: Path, message: String }

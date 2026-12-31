@@ -1,0 +1,40 @@
+import skl.collections { Vector }
+import skl.iteration { InputIterator }
+
+// The place of a file or directory, with '/' between the names on every system.
+//
+// Two paths that differ only in repeated or needless parts, such as "a//b/" and "./a/b", are the same.
+pub opaque record Path { text: String }
+
+pub fn to_path(self: String) -> Path {
+    const names: Vector<String> = self.split("/").filter(name => name != "" && name != ".").collect()
+    const text = names.join("/")
+    if self.starts_with("/") { return Path("/{text}") }
+    return Path(text.is_empty() ? "." : text)
+}
+
+// For names from outside, such as those of uploaded files. None if the result could be outside of this directory.
+// Symbolic links are not followed, so one that leads outside is not noticed.
+pub fn within(self: Path, relative: String) -> Option<Path> {
+    const is_outside = relative.starts_with("/") || relative.contains("\u{0}") || relative.contains("\\") || relative.split("/").any(name => name == "..")
+    return is_outside ? None : Some("{self}/{relative}".to_path())
+}
+
+// The last part.
+pub fn name(self: Path) -> String { return self.text.split("/").fold("", (_, name) => name) }
+
+// The directory above. None for "/".
+pub fn parent(self: Path) -> Option<Path> {
+    if self.text == "/" { return None }
+    const names: Vector<String> = self.text.split("/").collect()
+    const last = names[names.size() - 1]
+    if last == "." { return Some(Path("..")) }
+    if last == ".." { return Some(Path("{self}/..")) }
+    if names.size() == 1 { return Some(Path(".")) }
+    const above = names.slice(0, names.size() - 1).join("/")
+    return Some(Path(above.is_empty() ? "/" : above))
+}
+
+impl ToText for Path {
+    fn to_text(self) -> String { return self.text }
+}

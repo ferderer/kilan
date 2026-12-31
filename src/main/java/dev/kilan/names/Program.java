@@ -31,9 +31,10 @@ public final class Program {
 
     /** The Standard Kilan Library. The compiler contains it as source code. */
     private static final String LIBRARY = "skl";
-    private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "defect.kl", "comparison.kl", "output.kl", "string.kl", "chars.kl", "number.kl", "ref.kl", "resource.kl", "system.kl",
+    private static final Map<String, String> LIBRARY_SOURCES = library("module.toml", "option.kl", "defect.kl", "comparison.kl", "output.kl", "string.kl", "chars.kl", "number.kl", "ref.kl", "resource.kl", "system.kl", "path.kl",
         "iteration/iterator.kl", "iteration/position.kl", "iteration/range.kl", "inspection/inspection.kl", "collections/literals.kl", "collections/hashing.kl",
-        "collections/deque.kl", "collections/map.kl", "collections/queue.kl", "collections/sorted.kl", "collections/text.kl", "collections/vector.kl", "memory/buffer.kl", "json/json.kl", "json/structure.kl", "json/parser.kl", "json/writer.kl", "algorithms/search.kl", "algorithms/order.kl", "concurrent/tasks.kl", "concurrent/shared.kl", "time/time.kl", "time/clock.kl");
+        "collections/deque.kl", "collections/map.kl", "collections/queue.kl", "collections/sorted.kl", "collections/text.kl", "collections/vector.kl", "memory/buffer.kl", "json/json.kl", "json/structure.kl", "json/parser.kl", "json/writer.kl", "algorithms/search.kl", "algorithms/order.kl", "concurrent/tasks.kl", "concurrent/shared.kl", "time/time.kl", "time/clock.kl",
+        "files/files.kl", "files/computer.kl", "files/memory.kl", "files/texts.kl");
 
     private Program() {}
 

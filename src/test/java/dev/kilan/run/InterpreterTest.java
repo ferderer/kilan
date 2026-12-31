@@ -1,7 +1,9 @@
 package dev.kilan.run;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.kilan.names.Program;
 import dev.kilan.syntax.Ast.FunctionDeclaration;
@@ -11,10 +13,15 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.FutureTask;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -41,18 +48,18 @@ class InterpreterTest {
         return run(Map.of("main.kl", source));
     }
 
-    private static String run(Map<String, String> sources) {
+    private static String run(Map<String, String> sources, String... arguments) {
         Program.Analysis program = Program.analyse(sources);
         assertEquals(List.of(), program.findings());
         FunctionDeclaration main = program.files().stream().filter(n -> n.file().name().equals("main.kl")).flatMap(n -> n.file().syntax().declarations().stream())
             .filter(d -> d instanceof FunctionDeclaration f && f.signature().name().equals("main")).map(d -> (FunctionDeclaration) d).findFirst().orElseThrow();
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        new Interpreter(program.types(), new PrintStream(output, true, StandardCharsets.UTF_8)).run(main);
+        new Interpreter(program.types(), new PrintStream(output, true, StandardCharsets.UTF_8), List.of(arguments)).run(main);
         return output.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "concurrent", "numbers", "splitting", "time"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "concurrent", "numbers", "splitting", "files", "pieces", "time"})
     void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
         String source = Files.readString(directory.resolve(name + ".kl"));
@@ -61,6 +68,133 @@ class InterpreterTest {
         new Thread(null, output, "kilan", 1L << 30).start();
         assertEquals(Files.readString(directory.resolve(name + ".txt")), output.get());
     }
+
+    /** The files in memory, which tests use, must behave like those on a disk. */
+    @Test
+    void behavesAlikeInMemoryAndOnTheDisk(@TempDir Path directory) throws Exception {
+        String output = run(Map.of("main.kl", Files.readString(Path.of("src/test/resources/run/files.kl"))), directory.toString());
+        String[] parts = output.split("on the disk\n");
+        assertEquals(parts[0].substring(parts[0].indexOf("4 new")), parts[1]);
+    }
+
+    private static final String WRITE = """
+        import skl { Result, System, capture, print }
+        import skl.files { Files }
+        enum Stop { Now }
+        fn main() using (system: System, files: Files) {
+            const path = system.arguments()[0].to_path()
+            print_result(() => files.write(path, output => {
+                output.write("new".bytes())
+                if system.arguments().size() > 1 { raise Now }
+            }))
+        }
+        """;
+
+    @Test
+    void writesThroughALinkAndKeepsThePermissions(@TempDir Path directory) throws IOException {
+        Path file = Files.writeString(directory.resolve("file"), "old");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r-----"));
+        Path link = Files.createSymbolicLink(directory.resolve("link"), file);
+        assertEquals("fine\n", run(Map.of("main.kl", WRITE + PRINT_RESULT), link.toString()));
+        assertEquals("new", Files.readString(file));
+        assertTrue(Files.isSymbolicLink(link));
+        assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+    }
+
+    @Test
+    void leavesNothingBehindAfterAnError(@TempDir Path directory) throws IOException {
+        Path file = Files.writeString(directory.resolve("file"), "old");
+        assertEquals("Now\n", run(Map.of("main.kl", WRITE + PRINT_RESULT), file.toString(), "fail"));
+        assertEquals("old", Files.readString(file));
+        try (Stream<Path> entries = Files.list(directory)) {
+            assertEquals(List.of(file), entries.toList());
+        }
+    }
+
+    @Test
+    void doesNotTakeThePlaceOfADevice() {
+        String output = run(Map.of("main.kl", WRITE + PRINT_RESULT), "/dev/null");
+        assertEquals("Other { path: /dev/null, message: this is no ordinary file }\n", output);
+        assertFalse(Files.isRegularFile(Path.of("/dev/null")));
+    }
+
+    @Test
+    void readsAndWritesInSeveralTasks(@TempDir Path directory) {
+        assertEquals("40 true\n0\n40 true\n0\n", run(Map.of("main.kl", """
+        import skl { Path, System, print }
+        import skl.collections { Vector }
+        import skl.concurrent { parallel_each, parallel_map }
+        import skl.files { Files, IoError, TextError, memory_files }
+        fn work(folder: Path) using (files: Files) raises IoError | TextError {
+            files.create_directory(folder)
+            parallel_each((0..40).iterator(), 8, i => files.write_text("{folder}/{i}".to_path(), "text {i}"))
+            const texts = parallel_map(files.list(folder).iterator(), 8, path => files.read_text(path))
+            print("{texts.size()} {texts.iterator().all(t => t.starts_with("text "))}")
+            parallel_each(files.list(folder).iterator(), 8, path => files.remove(path))
+            print("{files.list(folder).size()}")
+        }
+        fn memory() using (files: Files) raises IoError | TextError { work("m".to_path()) }
+        fn main() using (system: System) raises IoError | TextError {
+            with (memory_files()) { memory() }
+            work(system.arguments()[0].to_path())
+        }
+            """), directory.toString()));
+    }
+
+    /** One task writes without an end until the other fails. */
+    @Test
+    void leavesNothingBehindAfterCancellation(@TempDir Path directory) throws IOException {
+        Path file = Files.writeString(directory.resolve("file"), "old");
+        String output = run(Map.of("main.kl", """
+            import skl { Path, Result, System, capture, print }
+            import skl.concurrent { both }
+            import skl.files { Files, IoError }
+            enum Stop { Now }
+            fn main() using (system: System, files: Files) {
+                const path = system.arguments()[0].to_path()
+                const result = capture(() => {
+                    both(() => endless(path), () => wait_and_fail(path))
+                    return true
+                })
+                print("{result}")
+            }
+            fn endless(path: Path) -> Bool using (files: Files) raises IoError {
+                files.write(path, output => { while true { output.write("new".bytes()) } })
+                return true
+            }
+            fn wait_and_fail(path: Path) -> Bool using (files: Files) raises IoError | Stop {
+                // Until the other one has begun
+                while files.list(path.parent().or(path)).size() < 2 { }
+                raise Now
+            }
+            """), file.toString());
+        assertEquals("Err(Now)\n", output);
+        assertEquals("old", Files.readString(file));
+        try (Stream<Path> entries = Files.list(directory)) {
+            assertEquals(List.of(file), entries.toList());
+        }
+    }
+
+    /** The bytes are still in a buffer when the action ends. */
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void reportsAFullDiskAtTheEnd() {
+        String output = run(Map.of("main.kl", WRITE.replace("files.write(path", "files.append(path") + PRINT_RESULT), "/dev/full");
+        assertEquals("StorageFull { path: /dev/full, message: No space left on device }\n", output);
+    }
+
+    private static final String PRINT_RESULT = """
+        fn print_result<E>(action: fn() raises E) {
+            const result = capture(() => {
+                action()
+                return true
+            })
+            print(match result {
+                Ok(_) => "fine"
+                Err(error) => "{error}"
+            })
+        }
+        """;
 
     /** Reads and writes records, enums and unions through what the compiler knows about them. */
     @Test

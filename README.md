@@ -8,6 +8,7 @@ A general-purpose programming language for human and AI-assisted software engine
 - [Generics](docs/Generics.md) — the model of generics and how it was chosen, with a [comparison of languages](docs/Generics-Models.md)
 - [Memory model](docs/Memory-Model.md) — values, references and resources
 - [Texts, characters and bytes](docs/Text-Models.md) — comparison of languages and decision
+- [Files](docs/File-Models.md) — comparison of languages and decision
 - [Concurrency](docs/Concurrency.md) — tasks and common state
 - [Backends](docs/Backends.md) — working paper, mostly not decided
 - [Roadmap](docs/Roadmap.md) — content of the library and work packages
@@ -26,7 +27,7 @@ java -jar target/kilan.jar test example
 
 `check` takes the root directory of a program or a single file. It reports syntax errors, names that are unknown, not visible, ambiguous or used in the wrong place, and wrong types, one per line, and exits with 1 if there are any. The types of a file are checked once it has no other errors.
 
-`run` checks the program and then calls `main` in `main.kl` or in the given file. The exit code is 1 after an error that nobody handled, and 3 after a defect.
+`run` checks the program and then calls `main` in `main.kl` or in the given file. Everything behind the name of the program belongs to it. The exit code is 1 after an error that nobody handled, and 3 after a defect.
 
 `test` runs the tests that are not known to be green, `verify` those that may reach the outside world. A second name chooses a module or a single test: `test example policy.creation`. With `--unreached` both list the functions that no test reaches; `verify --changed` skips what is green and unchanged. The exit code is 1 if a test is red.
 

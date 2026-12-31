@@ -1,0 +1,122 @@
+import skl { Option, Path, Resource, Some }
+import skl.collections { Vector }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer }
+
+// The files of the computer on which the program runs.
+record ComputerFiles
+
+default provide fn files() -> Files { return ComputerFiles }
+
+impl Files for ComputerFiles {
+    type Reader = FileReader
+    type Target = FileWriter
+
+    fn read(self, path: Path) -> Reader raises IoError { return FileReader(open_reading("{path}")) }
+
+    fn write<E>(self, path: Path, action: fn(Target) raises E) raises IoError | E {
+        const target = target_of("{path}")
+        const new = create_beside(target)
+        with (output = FileWriter { handle: open_writing(new, "{path}"), new: Some(new) }) {
+            action(output)
+            finish(output.handle)
+            rename(new, target)
+        }
+    }
+
+    fn append<E>(self, path: Path, action: fn(Target) raises E) raises IoError | E {
+        with (output = FileWriter { handle: open_writing("{path}", "{path}"), new: None }) {
+            action(output)
+            finish(output.handle)
+        }
+    }
+
+    fn list(self, path: Path) -> Vector<Path> raises IoError {
+        return names_in("{path}").iterator().map(name => "{path}/{name}".to_path()).collect()
+    }
+
+    fn info(self, path: Path) -> Option<FileInfo> raises IoError { return info_of("{path}") }
+    fn create_directory(self, path: Path) raises IoError { create_directories("{path}") }
+    fn remove(self, path: Path) raises IoError { remove_entry("{path}") }
+}
+
+record FileReader { handle: Int }
+
+impl Resource for FileReader { fn cleanup(self) { close(self.handle) } }
+
+impl InputIterator<Buffer<Byte>, IoError> for FileReader {
+    fn next(var self) -> Option<Buffer<Byte>> raises IoError { return next_piece(self.handle) }
+}
+
+// 'new' is the file that takes the place of the old one at the end. It is left only if something has failed.
+record FileWriter { handle: Int, new: Option<String> }
+
+impl Resource for FileWriter {
+    fn cleanup(self) {
+        close(self.handle)
+        match self.new {
+            Some(new) => { remove_entry(new) catch _ => return }
+            None => { }
+        }
+    }
+}
+
+impl Writer for FileWriter {
+    fn write(self, bytes: Buffer<Byte>) raises IoError { write_piece(self.handle, bytes) }
+}
+
+record ProgramConsole
+
+default provide fn console() -> Console { return ProgramConsole }
+
+impl Console for ProgramConsole {
+    type Input = ConsoleInput
+    type Output = ConsoleOutput
+
+    fn input(self) -> Input { return ConsoleInput }
+    fn output(self) -> Output { return ConsoleOutput }
+}
+
+record ConsoleInput
+record ConsoleOutput
+
+impl InputIterator<Buffer<Byte>, IoError> for ConsoleInput {
+    fn next(var self) -> Option<Buffer<Byte>> raises IoError { return next_piece(0) }
+}
+
+impl Writer for ConsoleOutput {
+    fn write(self, bytes: Buffer<Byte>) raises IoError { write_piece(1, bytes) }
+}
+
+fn next_piece(handle: Int) -> Option<Buffer<Byte>> raises IoError {
+    const bytes = read_piece(handle)
+    return bytes.is_empty() ? None : Some(bytes)
+}
+
+// A handle stands for an open file: 0 for the input of the program, 1 for its output.
+
+foreign fn open_reading(path: String) -> Int raises IoError
+
+// Writes behind what is there. Creates the file if there is none. An error names the file as the program knows it.
+foreign fn open_writing(path: String, name: String) -> Int raises IoError
+
+// Empty at the end.
+foreign fn read_piece(handle: Int) -> Buffer<Byte> raises IoError
+foreign fn write_piece(handle: Int, bytes: Buffer<Byte>) raises IoError
+
+// Waits until everything is on the disk, then closes the file.
+foreign fn finish(handle: Int) raises IoError
+
+// Does nothing if the file is closed already.
+foreign fn close(handle: Int)
+
+// The file behind symbolic links. An error if there is something else than a file.
+foreign fn target_of(path: String) -> String raises IoError
+
+// Creates an empty file with a name of its own in the same directory, with the permissions of the given one if it exists.
+foreign fn create_beside(path: String) -> String raises IoError
+foreign fn rename(old: String, new: String) raises IoError
+foreign fn names_in(path: String) -> Vector<String> raises IoError
+foreign fn info_of(path: String) -> Option<FileInfo> raises IoError
+foreign fn create_directories(path: String) raises IoError
+foreign fn remove_entry(path: String) raises IoError

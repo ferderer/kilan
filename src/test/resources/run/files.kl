@@ -1,0 +1,100 @@
+import skl { Option, Path, Result, System, capture, print }
+import skl.collections { Vector }
+import skl.files { Files, IoError, TextError, lines, memory_files, texts }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer }
+
+enum Stop { Now }
+
+// The same calls have to give the same results for a directory on the disk and for files in memory
+fn same(folder: Path) using (files: Files) raises IoError | TextError {
+    const a = inside(folder, "a.txt")
+    const b = inside(folder, "b.txt")
+    const sub = inside(folder, "x/y")
+    files.create_directory(sub)
+    files.create_directory(sub)
+    files.write_text(a, "one\ntwo\r\nthree")
+    files.write_text(a, "ä1\nä2\r\n\nlast")
+    files.append(a, output => {
+        output.write(" and".bytes())
+        output.write(" more".bytes())
+    })
+    files.append(b, output => output.write("new".bytes()))
+    print("{files.read_text(a).lines().count()} {files.read_text(b)} {files.info(a)} {files.info(sub)} {files.info(inside(folder, "none"))} {files.info(inside(a, "x"))}")
+    with (input = files.read(a)) { for line in lines(input) { print("<{line}>") } }
+    print(names(files.list(folder)))
+    print(names(files.list(inside(folder, "x"))))
+
+    // The old content stays
+    attempt(() => files.write(a, output => {
+        output.write("half".bytes())
+        raise Now
+    }))
+    print("{files.read_text(a).starts_with("ä1")} {names(files.list(folder))}")
+    attempt(() => files.append(b, output => {
+        output.write("+".bytes())
+        raise Now
+    }))
+    print(files.read_text(b))
+
+    attempt(() => files.read_text(inside(folder, "none")))
+    attempt(() => files.read_text(sub))
+    attempt(() => files.read_text(inside(a, "x")))
+    attempt(() => files.write_text(sub, ""))
+    attempt(() => files.write_text(inside(folder, "none/a"), ""))
+    attempt(() => files.write_text(inside(a, "x"), ""))
+    attempt(() => files.append(inside(folder, "none/a"), output => output.write("".bytes())))
+    attempt(() => files.list(a))
+    attempt(() => files.list(inside(folder, "none")))
+    attempt(() => files.create_directory(a))
+    attempt(() => files.create_directory(inside(a, "x")))
+    attempt(() => files.remove(inside(folder, "x")))
+    attempt(() => files.remove(inside(folder, "none")))
+    files.remove(sub)
+    files.remove(inside(folder, "x"))
+    files.remove(a)
+    files.remove(b)
+    print("{files.list(folder)}")
+}
+
+fn inside(folder: Path, name: String) -> Path { return "{folder}/{name}".to_path() }
+
+fn attempt<E>(action: fn() raises E) {
+    const result = capture(() => {
+        action()
+        return "fine"
+    })
+    print(match result {
+        Ok(text) => text
+        Err(error) => name_of("{error}")
+    })
+}
+
+fn name_of(error: String) -> String { return error.split(" ").fold("", (first, part) => first.is_empty() ? part : first) }
+fn names(paths: Vector<Path>) -> String {
+    const all: Vector<String> = paths.iterator().map(p => p.name()).collect()
+    return all.join(" ")
+}
+
+// Without an argument only in memory, otherwise in the directory that it names, too
+fn main() using (system: System) raises IoError | TextError {
+    paths()
+    with (memory_files()) { prepare() }
+    for argument in system.arguments() {
+        print("on the disk")
+        same(argument.to_path())
+    }
+}
+
+fn prepare() using (files: Files) raises IoError | TextError {
+    const folder = "work".to_path()
+    files.create_directory(folder)
+    same(folder)
+}
+
+fn paths() {
+    print("{"a//b/./c/".to_path()} {"/".to_path()} {"".to_path()} {"./".to_path()} {"/a/".to_path()} {"a/b".to_path() == "./a//b".to_path()}")
+    const folder = "/data".to_path()
+    print("{folder.within("a/b.txt")} {folder.within("/etc/passwd")} {folder.within("../etc")} {folder.within("a/../../b")} {folder.within("..a")} {folder.within("..\\b")}")
+    print("{"/a/b.txt".to_path().name()} {"/a/b".to_path().parent()} {"/a".to_path().parent()} {"/".to_path().parent()} {"a".to_path().parent()} {".".to_path().parent()} {"..".to_path().parent()}")
+}

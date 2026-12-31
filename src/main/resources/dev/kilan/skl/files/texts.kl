@@ -1,0 +1,112 @@
+import skl { Option, Some, min }
+import skl.collections { Vector }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer, buffer }
+
+pub enum TextError { NotUtf8 }
+
+// The text that the bytes contain in UTF-8, in pieces. A byte order mark at the start is left out.
+pub fn texts<E, I: InputIterator<Buffer<Byte>, E>>(pieces: I) -> TextIterator<I> {
+    return TextIterator { pieces: pieces, rest: buffer<Byte>(0), is_start: true }
+}
+
+// 'rest' is the beginning of a character that continues in the next piece.
+pub opaque record TextIterator<I> { pieces: I, rest: Buffer<Byte>, is_start: Bool }
+
+impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<String, E | TextError> for TextIterator<I> {
+    fn next(var self) -> Option<String> raises E | TextError {
+        const piece = match self.pieces.next() {
+            Some(piece) => piece
+            None => buffer<Byte>(0)
+        }
+        if piece.is_empty() {
+            if !self.rest.is_empty() { raise NotUtf8 }
+            return None
+        }
+        const bytes = joined([self.rest, piece])
+        const complete = complete_length(bytes)
+        self.rest = bytes.slice(complete, bytes.length())
+        const text = decoded(bytes.slice(0, complete))
+        if !self.is_start || text.is_empty() { return Some(text) }
+        self.is_start = false
+        return Some(without_mark(text))
+    }
+}
+
+fn decoded(bytes: Buffer<Byte>) -> String raises TextError {
+    return match bytes.to_string() {
+        Some(text) => text
+        None => raise NotUtf8
+    }
+}
+
+// The byte order mark is a character that nobody sees.
+fn without_mark(text: String) -> String {
+    const chars = text.chars()
+    return text.starts_with("\u{FEFF}") ? chars.slice(chars.after(chars.begin()), chars.end()) : text
+}
+
+fn joined(parts: Vector<Buffer<Byte>>) -> Buffer<Byte> {
+    const filled: Vector<Buffer<Byte>> = parts.iterator().filter(part => !part.is_empty()).collect()
+    if filled.size() == 1 { return filled[0] }
+    var result = buffer<Byte>(filled.iterator().fold(0, (sum, part) => sum + part.length()))
+    for part in filled { for byte in part { result.push(byte) } }
+    return result
+}
+
+// Without the beginning of a character at the end. Its first byte tells how many belong to it.
+fn complete_length(bytes: Buffer<Byte>) -> Int {
+    const length = bytes.length()
+    for back in 1..min(length, 3) + 1 {
+        const byte = bytes[length - back]
+        if byte < b'\x80' { return length }
+        if byte >= b'\xC0' {
+            const count = byte >= b'\xF0' ? 4 : (byte >= b'\xE0' ? 3 : 2)
+            return count > back ? length - back : length
+        }
+    }
+    return length
+}
+
+// The lines of the text that the bytes contain in UTF-8, as 'lines' of a 'String' returns them. Only one line at a time is in memory.
+pub fn lines<E, I: InputIterator<Buffer<Byte>, E>>(pieces: I) -> TextLineIterator<I> {
+    return TextLineIterator { pieces: pieces, piece: buffer<Byte>(0), start: 0, unfinished: [], is_first: true }
+}
+
+// The next line begins at 'start' of the current piece, or with 'unfinished' from those before it.
+pub opaque record TextLineIterator<I> { pieces: I, piece: Buffer<Byte>, start: Int, unfinished: Vector<Buffer<Byte>>, is_first: Bool }
+
+impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<String, E | TextError> for TextLineIterator<I> {
+    fn next(var self) -> Option<String> raises E | TextError {
+        while true {
+            // In UTF-8, no other character contains this byte
+            var end = self.start
+            while end < self.piece.length() && self.piece[end] != b'\n' { end += 1 }
+            self.unfinished.add(self.piece.slice(self.start, end))
+            if end < self.piece.length() {
+                self.start = end + 1
+                const line = self.finished()
+                if !line.ends_with("\r") { return Some(line) }
+                const chars = line.chars()
+                return Some(chars.slice(chars.begin(), chars.before(chars.end())))
+            }
+            self.start = 0
+            match self.pieces.next() {
+                Some(piece) => { self.piece = piece }
+                None => {
+                    self.piece = buffer<Byte>(0)
+                    const line = self.finished()
+                    return line.is_empty() ? None : Some(line)
+                }
+            }
+        }
+    }
+}
+
+fn finished<I>(var self: TextLineIterator<I>) -> String raises TextError {
+    const text = decoded(joined(self.unfinished))
+    self.unfinished = []
+    if !self.is_first { return text }
+    self.is_first = false
+    return without_mark(text)
+}

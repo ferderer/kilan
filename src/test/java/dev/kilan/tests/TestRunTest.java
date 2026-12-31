@@ -96,12 +96,16 @@ class TestRunTest {
         "with (system: System) { system.env(\"A\") }~ 'system' -> 'System' for 'OperatingSystem' -> 'environment_variable'",
         "twice(1)~ ``",
         "with (NoSystem) { greet() }~ ``",
+        "with (memory_files()) { load() }~ ``",
+        "load()~ 'load' -> 'files' -> 'Files' for 'ComputerFiles' -> 'create_beside'",
         "with (Config(None)) { greet() }~ ``",
         "with (FixedClock(3)) { tick() }~ ``",
     })
     void findsTheWayOutside(String body, String way) {
         String declarations = """
             import skl { Option, System, print }
+            import skl.files { Files, memory_files }
+            fn load() using (files: Files) { files.info("a".to_path()) catch _ => None }
             record Config { user: Option<String> }
             provide fn config() -> Config using (system: System) { return Config(system.env("USER")) }
             fn greet() using (config: Config) { print("{config}") }
@@ -118,7 +122,7 @@ class TestRunTest {
             pure foreign fn twice(n: Int) -> Int
             """;
         String block = " a {\n" + body.replace(" | ", "\n") + "\n}";
-        String expected = way.isEmpty() ? "" : "a.kl:16:1: 'a' reaches the outside world: " + way + " (give a replacement with 'with', or write 'verify' instead of 'test')";
+        String expected = way.isEmpty() ? "" : "a.kl:18:1: 'a' reaches the outside world: " + way + " (give a replacement with 'with', or write 'verify' instead of 'test')";
         assertEquals(expected, findings(declarations + "test" + block));
         assertEquals("", findings(declarations + "verify" + block));
     }
