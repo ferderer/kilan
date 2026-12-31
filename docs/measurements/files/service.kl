@@ -1,0 +1,73 @@
+import skl { Option, Ref, Resource, print, replace, snapshot }
+import skl.collections { Map, Vector }
+import skl.iteration { InputIterator }
+import skl.memory { Buffer }
+
+enum IoError: IoFailure { NotFound, AlreadyExists, NotPermitted, StorageFull, Other }
+record IoFailure { path: String }
+
+trait Writer { fn write(self, bytes: Buffer<Byte>) raises IoError }
+
+trait Files {
+    type Reader: InputIterator<Buffer<Byte>, IoError>
+    type Target: Writer
+
+    fn read(self, path: String) -> Reader raises IoError
+    fn replace<E>(self, path: String, action: fn(Target) raises E) raises IoError | E
+
+    fn read_text(self, path: String) -> String raises IoError {
+        var parts: Vector<String> = []
+        with (input = self.read(path)) {
+            for bytes in input { parts.add(bytes.to_string().or("?")) }
+        }
+        return parts.join("")
+    }
+}
+
+record MemoryFiles { content: Ref<Map<String, Vector<Buffer<Byte>>>> }
+record MemoryReader { chunks: Vector<Buffer<Byte>>, position: Ref<Int> }
+record MemoryWriter { chunks: Ref<Vector<Buffer<Byte>>> }
+
+impl Resource for MemoryReader { fn cleanup(self) { print("closed") } }
+impl InputIterator<Buffer<Byte>, IoError> for MemoryReader {
+    fn next(var self) -> Option<Buffer<Byte>> raises IoError {
+        const index = snapshot(self.position)
+        if index == self.chunks.size() { return None }
+        replace(self.position, index + 1)
+        return Some(self.chunks[index])
+    }
+}
+impl Writer for MemoryWriter {
+    fn write(self, bytes: Buffer<Byte>) raises IoError { self.chunks.add(bytes) }
+}
+impl Files for MemoryFiles {
+    type Reader = MemoryReader
+    type Target = MemoryWriter
+
+    fn read(self, path: String) -> Reader raises IoError {
+        return match self.content.get(path) {
+            Some(chunks) => MemoryReader { chunks: chunks, position: Ref(0) }
+            None => raise NotFound { path: path }
+        }
+    }
+    fn replace<E>(self, path: String, action: fn(Target) raises E) raises IoError | E {
+        const chunks: Ref<Vector<Buffer<Byte>>> = Ref([])
+        action(MemoryWriter(chunks))
+        self.content.put(path, snapshot(chunks))
+    }
+}
+
+default provide fn files() -> Files { return MemoryFiles(Ref(["a": ["hello ".bytes(), "world".bytes()]])) }
+
+fn copy(from: String, to: String) using (files: Files) raises IoError {
+    with (input = files.read(from)) {
+        files.replace(to, output => { for bytes in input { output.write(bytes) } })
+    }
+}
+
+fn main() raises IoError {
+    copy("a", "b")
+    show("b")
+    show("c")
+}
+fn show(path: String) using (files: Files) raises IoError { print(files.read_text(path)) }
