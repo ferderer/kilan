@@ -177,6 +177,73 @@ class ConcurrencyTest {
             """));
     }
 
+    /** An hour would exceed the time limit of this class. */
+    @Test
+    void limitsTheTimeOfATask() {
+        assertEquals("Some(7) 0\nNone 0\nErr(Broken)\nSome(None) 0\nNone 0\ntrue\n", run("""
+            import skl { Ordering }
+            import skl.concurrent { within }
+            import skl.time { Clock, Duration, hours, milliseconds, minutes, stopwatch }
+            enum Failure { Broken }
+            record Open { count: Shared<Int> }
+            impl Resource for Open { fn cleanup(self) { self.count.update(n => n - 1) } }
+            fn work(count: Shared<Int>, time: Duration) -> Int using (clock: Clock) {
+                with (Open(count)) {
+                    count.update(n => n + 1)
+                    clock.sleep(time)
+                    return 7
+                }
+            }
+            fn fail() -> Int raises Failure { raise Broken }
+            fn main() using (clock: Clock) {
+                const count = shared(0)
+                const watch = stopwatch()
+                print("{within(minutes(1), () => work(count, milliseconds(20)))} {count.get()}")
+                print("{within(milliseconds(50), () => work(count, hours(1)))} {count.get()}")
+                print("{capture(() => within(minutes(1), () => fail()))}")
+                print("{within(minutes(1), () => within(milliseconds(50), () => work(count, hours(1))))} {count.get()}")
+                print("{within(milliseconds(50), () => within(hours(1), () => work(count, hours(1))))} {count.get()}")
+                print("{watch.elapsed().compare(milliseconds(170)) != Less}")
+            }
+            """));
+    }
+
+    /** In a 'test', a clock that only counts decides, and nobody waits. */
+    @Test
+    void limitsTheTimeOfATest() {
+        assertEquals("Some(1) None Err(Broken) Ok(None) PT1H11S\n", run("""
+            import skl.concurrent { within }
+            import skl.time { Clock, Duration, Instant, hours, parse_instant, seconds, stopwatch }
+            enum Failure { Broken }
+            record CountingClock { start: Instant, running: Shared<Duration> }
+            impl Clock for CountingClock {
+                fn now(self) -> Instant { return self.start.plus(self.running.get()) }
+                fn uptime(self) -> Duration { return self.running.get() }
+                fn sleep(self, duration: Duration) { self.running.update(d => d.plus(duration)) }
+            }
+            fn work(time: Duration) -> Int using (clock: Clock) { clock.sleep(time)
+                return 1 }
+            fn fail(time: Duration) -> Int using (clock: Clock) raises Failure { clock.sleep(time)
+                raise Broken }
+            test limits_time {
+                match parse_instant("2026-12-31T10:00:00Z") {
+                    None => {}
+                    Some(start) => {
+                        with (CountingClock { start: start, running: shared(seconds(100)) }) {
+                            const watch = stopwatch()
+                            const limit = seconds(5)
+                            const early = within(limit, () => work(limit))
+                            const late = within(limit, () => work(hours(1)))
+                            const failed = capture(() => within(limit, () => fail(seconds(0))))
+                            const failed_late = capture(() => within(limit, () => fail(seconds(6))))
+                            print("{early} {late} {failed} {failed_late} {watch.elapsed()}")
+                        }
+                    }
+                }
+            }
+            """));
+    }
+
     @Test
     void stopsTheProgramAtADefect() {
         assertEquals("division by zero", assertThrows(Defect.class, () -> run("""

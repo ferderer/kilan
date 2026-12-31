@@ -86,14 +86,18 @@ One form is written. Reading accepts two more: an offset, and a space instead of
 ### 3.5 The clock
 
 ```kl
-pub trait Clock {
+pub trait Clock: ThreadSafe {
     fn now(self) -> Instant
     fn uptime(self) -> Duration
+    fn sleep(self, duration: Duration)
 }
 ```
 
 - A service with `default provide`, like `System`. A test replaces it with a record that contains a fixed `Instant`.
 - `now` can jump when the computer sets its clock. `uptime` never goes back; its start is unknown, so only the difference of two results means something: `clock.uptime().minus(start)`. It is a `Duration` and not an `Instant`, so nobody can take it for a date.
+- `sleep` belongs to the clock and not to the tasks, so that a test replaces both together: time passes without waiting.
+- `ThreadSafe`, because a clock enters nearly every task.
+- **`Stopwatch`** is `clock.uptime()` with a type of its own, so that nobody compares two starts or takes one for a result. In .NET and in Guava it is an object that can be started, stopped and reset. Kotlin (`markNow().elapsedNow()`) and Go (`time.Since(start)`) manage with a start that never changes. Kilan does the same: a value, which can also enter a task.
 - There is no `today()`. Which day it is depends on the place, and time zones come later. `clock.now().to_utc().date()` says that it is the day in UTC.
 
 ## 4. Tried with the prototype

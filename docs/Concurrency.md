@@ -109,7 +109,7 @@ fn extract_all(entries: Vector<String>, limit: Int) -> Vector<ParishEntryScan>
 |---|---|
 | Same work for many | `parallel_map`, `parallel_each` |
 | Different work | `both`, nested if necessary |
-| A time limit | `within`, together with `Clock` |
+| A time limit | `within` |
 | Refresh in the background | `both` around the server |
 | Start something deep inside that outlives the call | Send it through a `Channel` to a `parallel_each` further out |
 | Any graph of dependencies | Only with nesting; A is better here |
@@ -117,6 +117,20 @@ fn extract_all(entries: Vector<String>, limit: Int) -> Vector<ParishEntryScan>
 `first_of`, which returns the fastest answer, is left out: its result would depend on time by design, and no program needs it yet.
 
 **Decided: B.** A can be added later without breaking a program, if an example needs it. Removing it later would not be possible.
+
+### Time limit
+
+| Language | If the time is over |
+|---|---|
+| Kotlin | `withTimeout` throws, `withTimeoutOrNull` returns nothing |
+| Rust (`tokio`) | `timeout` returns a `Result` with the error `Elapsed` |
+| Python | `asyncio.timeout` raises `TimeoutError` |
+| Go | The function receives a context and has to look at it |
+
+- **Kilan returns an `Option`.** The type forces the program to say what happens then, with `or` or `match`. An error of its own would appear in every signature above, although the reason is mostly a decision of the one who has set the limit.
+- `within` needs no foreign function. It starts the action and a second task that sleeps and then fails, which cancels the action. A quick action cancels the sleeping task in the same way.
+- After the end, the clock is asked again. A `test` runs the action first and the alarm not at all; only this question makes both ways agree.
+- A replaced clock that only counts belongs into a `test`. In `verify`, two tasks that sleep at the same time would add their times.
 
 ### Example: web server
 
@@ -313,7 +327,7 @@ Everything can run one after another in the playground. B allows this; a `Channe
 
 ## 9. Later
 
-- `Channel` with the first program that needs it, and `within` together with `Clock`
+- `Channel` with the first program that needs it
 - `AtomicInt` after a measurement; no `AtomicBool`
 - In QBE threads first, fibers later
 

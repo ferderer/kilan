@@ -1,9 +1,14 @@
-pub trait Clock {
+import skl { Ordering, ThreadSafe }
+
+pub trait Clock: ThreadSafe {
     // Can jump, also back, when the computer sets its clock.
     fn now(self) -> Instant
 
     // Never goes back. Its start is unknown, so only the difference between two results means something.
     fn uptime(self) -> Duration
+
+    // Waits. A test can let the time pass without waiting.
+    fn sleep(self, duration: Duration)
 }
 
 record SystemClock
@@ -11,6 +16,11 @@ record SystemClock
 impl Clock for SystemClock {
     fn now(self) -> Instant { return Instant { whole: seconds_until_1970, nanos: 0 }.plus(nanoseconds(nanoseconds_since_1970())) }
     fn uptime(self) -> Duration { return nanoseconds(nanoseconds_of_uptime()) }
+
+    // More than an 'Int' can hold are 292 years
+    fn sleep(self, duration: Duration) {
+        if duration.compare(seconds(0)) == Greater { sleep_nanoseconds(duration.total_nanoseconds().or(9_223_372_036_854_775_807)) }
+    }
 }
 
 const seconds_until_1970 = 62_135_596_800
@@ -18,6 +28,14 @@ const seconds_until_1970 = 62_135_596_800
 // Fits into an 'Int' until the year 2262.
 foreign fn nanoseconds_since_1970() -> Int
 foreign fn nanoseconds_of_uptime() -> Int
+foreign fn sleep_nanoseconds(count: Int)
 
 // A program or a test can provide another one.
 default provide fn clock() -> Clock { return SystemClock }
+
+// Measures how long something takes. It never stops: whoever wants to keep a result keeps the 'Duration'.
+pub opaque record Stopwatch { start: Duration }
+
+pub fn stopwatch() -> Stopwatch using (clock: Clock) { return Stopwatch(clock.uptime()) }
+
+pub fn elapsed(self: Stopwatch) -> Duration using (clock: Clock) { return clock.uptime().minus(self.start) }

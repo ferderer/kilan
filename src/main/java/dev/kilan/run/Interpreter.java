@@ -40,6 +40,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -563,6 +564,17 @@ public final class Interpreter {
 
     /** Waits for something that other threads change under the lock. This is where a cancelled task ends. */
     private void await(Object lock, BooleanSupplier condition) {
+        await(lock, condition, () -> 0);
+    }
+
+    private void sleep(long nanoseconds) {
+        long start = System.nanoTime();
+        // Rounded up, because 0 would mean to wait without an end
+        await(new Object(), () -> System.nanoTime() - start >= nanoseconds, () -> Math.max(0, nanoseconds - (System.nanoTime() - start)) / 1_000_000 + 1);
+    }
+
+    /** @param milliseconds how long to wait at most before looking again, or 0 */
+    private void await(Object lock, BooleanSupplier condition, LongSupplier milliseconds) {
         synchronized (lock) {
             while (true) {
                 if (task != null && task.cancelled && cleaning == 0) {
@@ -572,7 +584,7 @@ public final class Interpreter {
                     return;
                 }
                 try {
-                    lock.wait();
+                    lock.wait(milliseconds.getAsLong());
                 } catch (InterruptedException e) {
                     // The task was cancelled, which the next round notices
                 }
@@ -787,6 +799,10 @@ public final class Interpreter {
             }
             case "skl.time.nanoseconds_since_1970" -> ChronoUnit.NANOS.between(Instant.EPOCH, Instant.now());
             case "skl.time.nanoseconds_of_uptime" -> System.nanoTime();
+            case "skl.time.sleep_nanoseconds" -> {
+                sleep((Long) arguments[0]);
+                yield null;
+            }
             case "skl.replace" -> {
                 Value.Reference reference = open(arguments[0]);
                 reference.content = Value.share(arguments[1]);
