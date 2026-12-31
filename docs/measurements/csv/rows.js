@@ -1,0 +1,2 @@
+const fs=require('fs'),{parse}=require('csv-parse/sync'),P=require('papaparse');
+for(const f of fs.readdirSync('in').sort()){const s=fs.readFileSync('in/'+f,'utf8');let r;try{r=JSON.stringify(parse(s,{columns:true}))}catch(e){r='ERR '+e.message}console.log('csv-parse',f,r);const p=P.parse(s,{header:true});console.log('papaparse',f,JSON.stringify(p.data),JSON.stringify(p.errors.map(e=>[e.row,e.message])))}
