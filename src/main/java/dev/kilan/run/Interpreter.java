@@ -1559,7 +1559,9 @@ public final class Interpreter {
 
     private Object list(ListLiteral list, Frame frame) {
         Named type = (Named) exact(list, frame);
-        Type element = types.complete(types.elementOf(type, list.at()));
+        Definition trait = types.library(COLLECTIONS, "FromItems");
+        Map<Type.Parameter, Type> arguments = argumentsOf(trait, type);
+        Type element = arguments.get(trait.parameters().getFirst());
         Object[] items = new Object[list.items().size()];
         for (int i = 0; i < items.length; i++) {
             Item item = list.items().get(i);
@@ -1572,9 +1574,7 @@ public final class Interpreter {
             return all;
         }
         Object iterator = callLibrary(types.library(ITERATION, "Forward"), "iterator", vectorType, all);
-        Definition trait = types.library(COLLECTIONS, "FromItems");
         Function function = types.functions(trait).get("from_items");
-        Map<Type.Parameter, Type> arguments = argumentsOf(trait, type);
         arguments.put(function.typeParameters().get(0), Type.NONE);
         arguments.put(function.typeParameters().get(1), typeOf(iterator));
         return callTrait(trait, function, environment(arguments), null, new Object[] {iterator});

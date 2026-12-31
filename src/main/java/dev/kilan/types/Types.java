@@ -1222,7 +1222,7 @@ public final class Types {
     }
 
     /** What stands between '[' and ']' for a collection of this type, or null. */
-    public synchronized Type elementOf(Type type, Position at) {
+    Type elementOf(Type type, Position at) {
         Definition definition = library("skl.collections", "FromItems");
         Named wanted = new Named(definition, List.of(new Variable("T", at)));
         return fits(type, wanted) ? resolve(wanted.arguments().getFirst()) : null;
