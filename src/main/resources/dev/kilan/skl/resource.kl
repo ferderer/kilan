@@ -5,3 +5,7 @@ pub trait Resource {
 
 // Satisfied by every type without 'Ref', without a resource and without a function type.
 pub trait Value {}
+
+// What several tasks can use at once. Satisfied by every type without 'Ref', without a resource and without a function type other than
+// 'task fn'. For a resource, a package with foreign functions can promise it.
+pub trait ThreadSafe {}

@@ -12,7 +12,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 |---|---|
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); tests (§12.7) |
-| **Stage 3** | Tasks (§12.8); decided, not yet in the prototype |
+| **Stage 3** | Tasks (§12.8). In the prototype: `ThreadSafe`, `task fn` and `guard`; the rest is decided |
 | **Later** | Language blocks, `spec`, `catch` for blocks |
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
@@ -1265,8 +1265,15 @@ fn extract_all(entries: Vector<String>) -> Vector<Entry> using (llm: LlmClient) 
 
 **`task fn`** is the type of a function that has captured only what is `ThreadSafe`, services included. The compiler checks this where a lambda or a function is passed on as a `task fn`. What the function calls needs no check, because without module state it reaches only what it was given. A `task fn` fits wherever the same type without `task` is expected, but not the other way round. `task` is an ordinary name everywhere else.
 
+```kl
+pub record Route {
+    path: String,
+    handle: task fn(Request) -> Response,
+}
+```
+
 - Services that a task needs are built before it starts.
-- The result can contain everything except a resource, also a `Ref`: nobody else knows it.
+- A `task fn` is a scope. Its result can contain everything except a resource that was created inside, also a `Ref`: nobody else knows it.
 
 **Errors.** `parallel_map` and `parallel_each` fail like a loop. If a task fails, no new one starts, those of later items are cancelled, those of earlier items run to their end, and the error of the first item in the order of the input leaves the call. An error of the iterator stands behind all items read before. Results have the order of the input. With `both`, a failure of one side cancels the other at once. To keep single failures, the program uses `capture` inside of the task.
 
@@ -1274,8 +1281,10 @@ fn extract_all(entries: Vector<String>) -> Vector<Entry> using (llm: LlmClient) 
 
 **Defects.** A defect in a task stops the program. `guard` is the only boundary, for example around each request of a server:
 
-```text
-pub fn guard<T, E>(action: task fn() -> T raises E) -> Result<T, Defect> raises E
+```kl
+pub record Defect { message: String, trace: Vector<String> }
+
+pub pure foreign fn guard<T, E>(action: task fn() -> T raises E) -> Result<T, Defect> raises E
 ```
 
 ```kl
@@ -1285,7 +1294,7 @@ match guard(() => answer(request)) {
 }
 ```
 
-`guard` starts no task. It accepts only a `task fn`, so that nobody can see afterwards what was half changed. It is a scope, which is cleaned up after a defect. Errors pass through it.
+`guard` starts no task. It accepts only a `task fn`, so that nobody can see afterwards what was half changed. Resources that were created inside are cleaned up after a defect. Errors pass through it.
 
 **Common state.** `Shared<T: ThreadSafe>` holds a value that several tasks read and replace. It has two functions:
 
@@ -1495,6 +1504,7 @@ Rules the grammar does not express:
 | C-96 | Error in the function of `update` | The old value stays |
 | C-97 | `cleanup` with a call that can fail, without `catch` | Compile error naming the error |
 | C-98 | Compare two sorted maps with the same entries, added in different order | Equal |
+| C-99 | `guard(() => open_file(path))` | Compile error: the file is closed at the end |
 
 ## 15. Open points
 

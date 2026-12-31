@@ -51,7 +51,7 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard"})
     void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
         String source = Files.readString(directory.resolve(name + ".kl"));

@@ -1,0 +1,14 @@
+close inner
+close outer
+value 2
+close inner
+close outer
+defect: index 1 is outside of a buffer with 1 elements; false
+close inner
+close outer
+value -1
+Ok(7)
+close own
+inside: division by zero
+outside: index 5 is outside of a buffer with 1 elements
+end

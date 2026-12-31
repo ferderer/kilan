@@ -331,11 +331,12 @@ public final class Parser {
             expect(")");
             return type;
         }
+        boolean task = at(TokenType.NAME) && tokens.get(index + 1).is("fn") && acceptName("task");
         if (accept("fn")) {
             expect("(");
             List<Type> parameters = list(")", this::type);
             Optional<Type> result = result();
-            return new FunctionType(at, parameters, requirements(this::type), result, raises());
+            return new FunctionType(at, task, parameters, requirements(this::type), result, raises());
         }
         if (at(TokenType.NAME)) {
             if (current().text().equals("all") && tokens.get(index + 1).type() == TokenType.TYPE_NAME) {

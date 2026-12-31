@@ -218,6 +218,15 @@ class ParserTest {
         assertEquals("(a - (-1))", show(expression("a--1")));
     }
 
+    /** 'task' is a name everywhere else. */
+    @Test
+    void readsFunctionTypesForTasks() {
+        var file = Parser.parse("record Route { handle: task fn(Int) -> Int, task: fn() }\nfn f(task: Int) -> Int { return task }");
+        assertEquals(List.of(), file.diagnostics());
+        var fields = ((Ast.RecordDeclaration) file.file().declarations().getFirst()).fields();
+        assertEquals(List.of(true, false), fields.stream().map(f -> ((Ast.FunctionType) f.type()).task()).toList());
+    }
+
     @Test
     void readsPureForeignFunctions() {
         assertEquals("", errors("pub pure foreign fn f(n: Int) -> Int\nforeign fn g()\nfn pure() { }"));

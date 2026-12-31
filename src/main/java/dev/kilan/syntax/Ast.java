@@ -97,7 +97,8 @@ public sealed interface Ast {
     /** {@code R.Position} has the member {@code Position}. */
     record NamedType(Position at, String name, List<Type> arguments, Optional<String> member) implements Type {}
 
-    record FunctionType(Position at, List<Type> parameters, List<Type> using, Optional<Type> result, Optional<Type> raises) implements Type {}
+    /** @param task whether it can be called in another task, because it has captured only what is {@code ThreadSafe} */
+    record FunctionType(Position at, boolean task, List<Type> parameters, List<Type> using, Optional<Type> result, Optional<Type> raises) implements Type {}
 
     /** {@code A | B}; without members it stands for {@code none}. */
     record UnionType(Position at, List<Type> members) implements Type {}

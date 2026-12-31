@@ -504,6 +504,21 @@ public final class Interpreter {
         return result;
     }
 
+    /** @param success the type of the value for an action that ends without a defect */
+    private Object guard(Named success, Value.Function action) {
+        boolean outer = confined;
+        confined = true;
+        try {
+            return new Value.Record(success, new Object[] {Value.share(inside(new Scope(List.of()), () -> action.body.call(new Object[0], Supplied.NOTHING)))});
+        } catch (Defect e) {
+            Object trace = vector(Type.STRING, e.trace().toArray());
+            Object defect = new Value.Record(new Named(types.library("skl", "Defect"), List.of()), new Object[] {e.getMessage(), trace});
+            return new Value.Record(new Named(types.library("skl", "Err"), List.of(typeOf(defect))), new Object[] {defect});
+        } finally {
+            confined = outer;
+        }
+    }
+
     /** Only the first defect counts, the others can be a consequence of it. */
     private void closeAfterDefect(Scope scope) {
         while (confined && !scope.resources.isEmpty()) {
@@ -568,6 +583,7 @@ public final class Interpreter {
                 }
                 yield null;
             }
+            case "skl.guard" -> guard(ok(exact(function.result(), code.environment())), (Value.Function) arguments[0]);
             case "skl.environment_variable" -> {
                 String value = System.getenv((String) arguments[0]);
                 yield value == null ? none() : some(value);
@@ -848,6 +864,10 @@ public final class Interpreter {
 
     private Object some(Type type, Object value) {
         return new Value.Record(new Named(types.library("skl", "Some"), List.of(type)), new Object[] {value});
+    }
+
+    private static Named ok(Type result) {
+        return ((Type.Union) result).members().stream().map(m -> (Named) m).filter(m -> m.definition().name().equals("Ok")).findFirst().orElseThrow();
     }
 
     private Object none() {
