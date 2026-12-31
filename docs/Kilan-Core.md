@@ -1433,7 +1433,7 @@ fn copy(from: Path, to: Path) using (files: Files) raises IoError {
 - `IoError` has the variants `NotFound`, `NotPermitted`, `StorageFull` and `Other`, each with `path` and `message`.
 - `memory_files()` contains files that exist only in memory. A `test` gives them with `with (memory_files())`.
 - **`Path`** is an opaque record: `"data/orders.csv".to_path()`. `/` separates the names on every system. `"a//b/"` and `"./a/b"` are the same path. `name()` and `parent()` take one apart.
-- **A name from outside goes through `folder.within(name)`.** It returns `None` for an absolute path and for one that contains `..`, `\` or the character 0. It does not notice a symbolic link that leads outside.
+- **A name from outside goes through `folder.child(name)`.** It returns `None` for an absolute path and for one that contains `..`, `\` or the character 0. It does not notice a symbolic link that leads outside.
 - **Texts.** `lines(pieces)` and `texts(pieces)` turn an `InputIterator` of bytes into texts, however the bytes are cut. Bytes that are no UTF-8 raise `TextError`. A byte order mark at the start is left out.
 - `Console` offers `input()` and `output()` with the same types. `system.arguments()` returns what stands behind the name of the program: `kilan run program.kl a b`.
 - Both services build on `ThreadSafe`, so that tasks can use them: `parallel_map(paths, 8, path => files.read_text(path))`. Before each of their functions, a cancelled task ends.
@@ -1649,7 +1649,7 @@ Rules the grammar does not express:
 | C-119 | `with (input = files.read(path)) { return lines(input) }` | Compile error naming the resource |
 | C-120 | The action of `files.write` raises an error | The old file is unchanged, nothing is left beside it |
 | C-121 | The disk is full when `files.write` or `files.append` ends | `StorageFull` at the call |
-| C-122 | `uploads.within("../a")` or `uploads.within("/etc/passwd")` | `None` |
+| C-122 | `uploads.child("../a")` or `uploads.child("/etc/passwd")` | `None` |
 | C-123 | A `test` calls a function with `using (files: Files)` | Compile error showing the way; accepted with `memory_files()` |
 
 ## 15. Open points

@@ -95,6 +95,6 @@ fn prepare() using (files: Files) raises IoError | TextError {
 fn paths() {
     print("{"a//b/./c/".to_path()} {"/".to_path()} {"".to_path()} {"./".to_path()} {"/a/".to_path()} {"a/b".to_path() == "./a//b".to_path()}")
     const folder = "/data".to_path()
-    print("{folder.within("a/b.txt")} {folder.within("/etc/passwd")} {folder.within("../etc")} {folder.within("a/../../b")} {folder.within("..a")} {folder.within("..\\b")}")
+    print("{folder.child("a/b.txt")} {folder.child("/etc/passwd")} {folder.child("../etc")} {folder.child("a/../../b")} {folder.child("..a")} {folder.child("..\\b")}")
     print("{"/a/b.txt".to_path().name()} {"/a/b".to_path().parent()} {"/a".to_path().parent()} {"/".to_path().parent()} {"a".to_path().parent()} {".".to_path().parent()} {"..".to_path().parent()}")
 }

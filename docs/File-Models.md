@@ -163,7 +163,7 @@ for line in lines(input) { print(line) }
 ```kl
 const orders = "data/orders.csv".to_path()
 
-const upload = match uploads.within(name) {
+const upload = match uploads.child(name) {
     Some(path) => path
     None => raise InvalidUpload
 }
@@ -171,7 +171,7 @@ const upload = match uploads.within(name) {
 
 - `Path` is an opaque record. The separator is `/` on every system.
 - What the program itself writes is joined as text: `"{folder}/orders.csv".to_path()`.
-- **What comes from outside goes through `within`.** It returns `None` for an absolute path and for one with `..` (§1.3), even if `a/../b` would stay inside: such a name has no honest use. It looks only at the path, not at symbolic links.
+- **What comes from outside goes through `child`.** It returns `None` for an absolute path and for one with `..` (§1.3), even if `a/../b` would stay inside: such a name has no honest use. It looks only at the path, not at symbolic links.
 - `name()` and `parent()` take a path apart.
 - A file whose name is not a text is an error of `list`, not left out silently. Because `Path` is opaque, it can contain other names later without breaking a program.
 
