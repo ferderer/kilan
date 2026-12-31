@@ -9,8 +9,8 @@ pub record CreatePolicy { holder: String, coverage: Money }
 pub fn create_policy(request: CreatePolicy, id: Int)
     -> PolicyCreated
     using (repository: PolicyRepository)
-    raises PolicyError | DatabaseError {
-
+    raises PolicyError | DatabaseError
+{
     if request.holder.is_empty() {
         raise HolderMissing { context: ["id": id] }
     }

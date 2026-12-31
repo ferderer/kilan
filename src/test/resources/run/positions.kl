@@ -29,7 +29,7 @@ fn main() {
     for byte in text.bytes() { print("{byte}") }
     match find(text.bytes(), b'=') {
         Some(position) => { print("found at {position}") }
-        None => { }
+        None => {}
     }
     const turned: String = backwards(text.chars()).iterator().collect()
     print("{turned} {backwards(1..4)} {backwards(text.bytes())}")

@@ -11,7 +11,7 @@ record FixedClock { instant: Instant, running: Duration }
 impl Clock for FixedClock {
     fn now(self) -> Instant { return self.instant }
     fn uptime(self) -> Duration { return self.running }
-    fn sleep(self, duration: Duration) { }
+    fn sleep(self, duration: Duration) {}
 }
 
 fn main() using (clock: Clock) {

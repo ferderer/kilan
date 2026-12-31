@@ -38,7 +38,7 @@ fn skip(var self: Reader, char: Char) -> Bool {
 }
 
 fn skip_space(var self: Reader) {
-    while self.skip(' ') || self.skip('\n') || self.skip('\r') || self.skip('\t') { }
+    while self.skip(' ') || self.skip('\n') || self.skip('\r') || self.skip('\t') {}
 }
 
 fn place(self: Reader, position: CharPosition) -> TextPosition {
@@ -104,7 +104,7 @@ fn read_object(var self: Reader, depth: Int) -> Json raises JsonSyntaxError {
         const key = self.read_string()
         match members.get(key) {
             Some(_) => { raise DuplicateKey { at: self.place(start) } }
-            None => { }
+            None => {}
         }
         self.skip_space()
         self.expect(":")
@@ -132,7 +132,7 @@ fn read_array(var self: Reader, depth: Int) -> Json raises JsonSyntaxError {
 
 fn read_number(var self: Reader) -> Json raises JsonSyntaxError {
     const start = self.position
-    if self.skip('-') { }
+    if self.skip('-') {}
     if !self.skip('0') { self.skip_digits() }
     var is_whole = true
     if self.skip('.') {
@@ -141,14 +141,14 @@ fn read_number(var self: Reader) -> Json raises JsonSyntaxError {
     }
     if self.skip('e') || self.skip('E') {
         is_whole = false
-        if self.skip('+') || self.skip('-') { }
+        if self.skip('+') || self.skip('-') {}
         self.skip_digits()
     }
     const text = self.text_from(start)
     if is_whole {
         match text.to_int() {
             Some(number) => { return number }
-            None => { }
+            None => {}
         }
     }
     return match text.to_decimal() {

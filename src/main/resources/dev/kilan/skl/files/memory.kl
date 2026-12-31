@@ -47,12 +47,12 @@ impl Files for MemoryFiles {
 
     fn create_directory(self, path: Path) raises IoError {
         match self.find(path) {
-            Some(None) => { }
+            Some(None) => {}
             Some(Some(_)) => { raise Other { path: path, message: "a file is in the way" } }
             None => {
                 match path.parent() {
                     Some(parent) => { self.create_directory(parent) }
-                    None => { }
+                    None => {}
                 }
                 self.put(path, None)
             }
@@ -98,7 +98,7 @@ fn content_of(self: MemoryFiles, path: Path) -> Content raises IoError {
 
 fn require_directory(self: MemoryFiles, path: Path) raises IoError {
     match self.find(path) {
-        Some(None) => { }
+        Some(None) => {}
         Some(Some(_)) => { raise Other { path: path, message: "this is no directory" } }
         None => { raise NotFound { path: path, message: "there is no such directory" } }
     }
@@ -109,7 +109,7 @@ fn require_place(self: MemoryFiles, path: Path) raises IoError {
     if self.find(path) == Some(None) { raise Other { path: path, message: "this is a directory" } }
     match path.parent() {
         Some(parent) => { self.require_directory(parent) }
-        None => { }
+        None => {}
     }
 }
 

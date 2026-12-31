@@ -4,6 +4,7 @@ import dev.kilan.syntax.Ast.*;
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -62,7 +63,14 @@ public final class Parser {
     /** Set in the head of if, while, for and match, where '{' after a type name starts the block. */
     private boolean inHead = false;
 
-    private Parser(List<Token> tokens, List<Diagnostic> diagnostics) {
+    /** What the {@link Formatter} cannot see in a token: '<' and '>' of types, the sign of a number, ':' after '?'. */
+    enum Role { TYPE_BRACKET, SIGN, CHOICE }
+
+    final Map<Position, Role> roles = new HashMap<>();
+    /** The '{' of functions, statements and types, each with the start of what it belongs to. */
+    final Map<Position, Position> bodies = new HashMap<>();
+
+    Parser(List<Token> tokens, List<Diagnostic> diagnostics) {
         this.tokens = tokens;
         this.diagnostics = diagnostics;
     }
@@ -78,7 +86,7 @@ public final class Parser {
 
     // Declarations
 
-    private File file() {
+    File file() {
         Position at = here();
         List<Import> imports = new ArrayList<>();
         List<Declaration> declarations = new ArrayList<>();
@@ -136,7 +144,7 @@ public final class Parser {
                 }
                 boolean opaque = accept("opaque");
                 expect("record");
-                yield new RecordDeclaration(at, exported, opaque, typeName(), typeParameters(), at("{") ? braced(this::field) : List.of());
+                yield new RecordDeclaration(at, exported, opaque, typeName(), typeParameters(), at("{") ? braced(at, this::field) : List.of());
             }
             case "enum" -> {
                 next();
@@ -145,7 +153,7 @@ public final class Parser {
                     throw error("an enum has no type parameters", "for cases with different data use 'type A = B | C' with records");
                 }
                 Optional<Type> underlying = accept(":") ? Optional.of(type()) : Optional.empty();
-                yield new EnumDeclaration(at, exported, name, underlying, braced(this::variant));
+                yield new EnumDeclaration(at, exported, name, underlying, braced(at, this::variant));
             }
             case "type" -> {
                 next();
@@ -156,7 +164,7 @@ public final class Parser {
             }
             case "trait" -> {
                 next();
-                yield new TraitDeclaration(at, exported, typeName(), typeParameters(), bounds(), body(this::traitItem));
+                yield new TraitDeclaration(at, exported, typeName(), typeParameters(), bounds(), body(at, this::traitItem));
             }
             case "impl" -> {
                 if (exported) {
@@ -166,7 +174,7 @@ public final class Parser {
                 List<TypeParameter> typeParameters = typeParameters();
                 Type trait = simpleType();
                 expect("for");
-                yield new ImplDeclaration(at, typeParameters, trait, simpleType(), body(this::implItem));
+                yield new ImplDeclaration(at, typeParameters, trait, simpleType(), body(at, this::implItem));
             }
             case "fn" -> function(exported ? Visibility.EXPORTED : Visibility.PRIVATE);
             case "foreign" -> foreign(at, exported, false);
@@ -192,7 +200,7 @@ public final class Parser {
             throw error("expected '{' after the name of the test, found " + current().describe(), "a test has only a name and a body");
         }
         Signature signature = new Signature(at, name, List.of(), List.of(), List.of(), Optional.empty(), false, Optional.empty());
-        return new TestDeclaration(at, outside, new FunctionDeclaration(at, Visibility.PRIVATE, false, signature, Optional.of(block())));
+        return new TestDeclaration(at, outside, new FunctionDeclaration(at, Visibility.PRIVATE, false, signature, Optional.of(block(at))));
     }
 
     private FunctionDeclaration provided(boolean exported, Visibility visibility) {
@@ -227,7 +235,7 @@ public final class Parser {
         if (replaceable && !at("{")) {
             throw error("a function with 'default' needs a body", "without 'default' every 'impl' must implement it");
         }
-        return replaceable || at("{") ? new TraitFunction(at, replaceable, signature, block()) : signature;
+        return replaceable || at("{") ? new TraitFunction(at, replaceable, signature, block(at)) : signature;
     }
 
     private ImplItem implItem() {
@@ -241,7 +249,8 @@ public final class Parser {
     }
 
     private FunctionDeclaration function(Visibility visibility) {
-        return new FunctionDeclaration(here(), visibility, false, signature(), Optional.of(block()));
+        Position at = here();
+        return new FunctionDeclaration(at, visibility, false, signature(), Optional.of(block(at)));
     }
 
     private Signature signature() {
@@ -309,7 +318,7 @@ public final class Parser {
     }
 
     private List<TypeParameter> typeParameters() {
-        return accept("<") ? list(">", () -> new TypeParameter(here(), typeName(), bounds())) : List.of();
+        return typeList(() -> new TypeParameter(here(), typeName(), bounds()));
     }
 
     private List<Type> bounds() {
@@ -356,7 +365,18 @@ public final class Parser {
     }
 
     private List<Type> typeArguments() {
-        return accept("<") ? list(">", this::typeArgument) : List.of();
+        return typeList(this::typeArgument);
+    }
+
+    private <T> List<T> typeList(Supplier<T> item) {
+        Position start = here();
+        if (!accept("<")) {
+            return List.of();
+        }
+        List<T> items = list(">", item);
+        roles.put(start, Role.TYPE_BRACKET);
+        roles.put(tokens.get(index - 1).at(), Role.TYPE_BRACKET);
+        return items;
     }
 
     private Type typeArgument() {
@@ -374,8 +394,9 @@ public final class Parser {
 
     // Statements
 
-    private Block block() {
-        return new Block(here(), body(this::statement));
+    /** @param head the start of the function or statement */
+    private Block block(Position head) {
+        return new Block(here(), body(head, this::statement));
     }
 
     private Statement statement() {
@@ -386,18 +407,18 @@ public final class Parser {
             case "if" -> ifElse();
             case "while" -> {
                 next();
-                yield new While(at, head(), block());
+                yield new While(at, head(), block(at));
             }
             case "with" -> {
                 next();
                 expect("(");
-                yield new With(at, list(")", this::withItem), block());
+                yield new With(at, list(")", this::withItem), block(at));
             }
             case "for" -> {
                 next();
                 String name = name();
                 expect("in");
-                yield new For(at, name, head(), block());
+                yield new For(at, name, head(), block(at));
             }
             case "return" -> {
                 next();
@@ -455,8 +476,9 @@ public final class Parser {
     private If ifElse() {
         Position at = expect("if");
         Expression condition = head();
-        Block then = block();
-        return new If(at, condition, then, accept("else") ? Optional.of(at("if") ? ifElse() : block()) : Optional.empty());
+        Block then = block(at);
+        Position otherwise = here();
+        return new If(at, condition, then, accept("else") ? Optional.of(at("if") ? ifElse() : block(otherwise)) : Optional.empty());
     }
 
     private static void requirePlace(Expression target) {
@@ -469,7 +491,7 @@ public final class Parser {
     private Statement arrowBody() {
         expect("=>");
         if (at("{")) {
-            return block();
+            return new Block(here(), body(this::statement));
         }
         if (at("return") || at("raise") || at("break") || at("continue")) {
             return statement();
@@ -516,7 +538,7 @@ public final class Parser {
             return condition;
         }
         Expression then = choicePart();
-        expect(":");
+        roles.put(expect(":"), Role.CHOICE);
         return new Choice(condition.at(), condition, then, choicePart());
     }
 
@@ -558,6 +580,7 @@ public final class Parser {
     private Expression unary() {
         Position at = here();
         if (at("!") || at("-")) {
+            roles.put(at, Role.SIGN);
             return new Unary(at, next().text(), unary());
         }
         return postfix();
@@ -847,6 +870,11 @@ public final class Parser {
     // Lists and recovery
 
     /** Items in braces, separated by commas. */
+    private <T> List<T> braced(Position head, Supplier<T> item) {
+        bodies.put(here(), head);
+        return braced(item);
+    }
+
     private <T> List<T> braced(Supplier<T> item) {
         expect("{");
         return list("}", item);
@@ -874,6 +902,11 @@ public final class Parser {
         T result = content.get();
         inHead = outer;
         return result;
+    }
+
+    private <T> List<T> body(Position head, Supplier<T> item) {
+        bodies.put(here(), head);
+        return body(item);
     }
 
     /** Items in braces, separated by line breaks. */

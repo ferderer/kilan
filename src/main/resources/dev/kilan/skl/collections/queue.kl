@@ -34,7 +34,7 @@ pub fn remove_first<T: Comparable>(var self: PriorityQueue<T>) -> Option<T> {
     const first = self.first()
     match self.heap.remove_last() {
         Some(last) => { if !self.heap.is_empty() { self.sink(last) } }
-        None => { }
+        None => {}
     }
     return first
 }

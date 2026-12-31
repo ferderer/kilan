@@ -32,7 +32,7 @@ fn status_of(code: Int) -> Option<HttpStatus> {
     for variant in HttpStatus.variants() {
         match variant.value() {
             Some(status) => { if status.value == code { return Some(status) } }
-            None => { }
+            None => {}
         }
     }
     return None
@@ -68,7 +68,7 @@ fn main() raises JsonError {
     }
     const read: Shape = Shape.from_json(shape.to_json())
     print("{read == shape} {read}")
-    match capture(() => read_address(JsonObject([]))) { Ok(_) => { }
+    match capture(() => read_address(JsonObject([]))) { Ok(_) => {}
         Err(error) => { print("{error}") } }
 
     const user = User { id: 1, name: "Ada", password: Password("x") }

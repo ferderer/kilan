@@ -14,12 +14,12 @@ final class Lexer {
         "catch", "true", "false");
 
     /** A line continues after these. '>' is missing because it also ends type arguments. */
-    private static final Set<String> CONTINUES_AFTER = Set.of(
+    static final Set<String> CONTINUES_AFTER = Set.of(
         ",", "(", "[", "{", "=", "=>", "->", "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">=", "&&", "||", "..", "?", ":", "|", "&", "+=", "-=", "*=", "/=", "%=");
 
     /** A line continues if the next one starts with these. */
-    private static final Set<String> CONTINUES_BEFORE = Set.of(
-        ")", "]", "}", ".", "->", "?", ":", "using", "raises", "catch", "else");
+    static final Set<String> CONTINUES_BEFORE = Set.of(
+        ")", "]", "}", "{", ".", "->", "?", ":", "using", "raises", "catch", "else");
 
     private final List<Token> tokens = new ArrayList<>();
     private final List<Diagnostic> diagnostics;
@@ -34,8 +34,12 @@ final class Lexer {
         return new Lexer(diagnostics).run(source);
     }
 
+    static String[] lines(String source) {
+        return source.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
+    }
+
     private List<Token> run(String source) {
-        String[] lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
+        String[] lines = lines(source);
         for (int i = 0; i < lines.length; i++) {
             int position = 0;
             while (position < lines[i].length()) {

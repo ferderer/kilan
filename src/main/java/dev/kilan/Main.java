@@ -5,6 +5,7 @@ import dev.kilan.run.Defect;
 import dev.kilan.run.Interpreter;
 import dev.kilan.run.Raised;
 import dev.kilan.syntax.Ast.FunctionDeclaration;
+import dev.kilan.syntax.Formatter;
 import dev.kilan.tests.GreenTests;
 import dev.kilan.tests.TestRun;
 import java.io.BufferedOutputStream;
@@ -22,6 +23,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.IntSupplier;
 import java.util.stream.Stream;
@@ -33,9 +35,10 @@ public final class Main {
         usage: kilan check  [<directory or file>]
                kilan run    [<directory or file> [<argument>...]]
                kilan test   [--unreached] [<directory or file> [<module or test>]]
-               kilan verify [--changed] [--unreached] [<directory or file> [<module or test>]]""";
+               kilan verify [--changed] [--unreached] [<directory or file> [<module or test>]]
+               kilan format [--check] [<directory or file>]""";
     private static final Map<String, List<String>> COMMANDS = Map.of("check", List.of(), "run", List.of(), "test", List.of("--unreached"),
-        "verify", List.of("--changed", "--unreached"));
+        "verify", List.of("--changed", "--unreached"), "format", List.of("--check"));
 
     private Main() {}
 
@@ -55,6 +58,9 @@ public final class Main {
         if (!Files.exists(root)) {
             System.err.println("there is no directory or file '" + root + "'");
             System.exit(2);
+        }
+        if (command.equals("format")) {
+            System.exit(format(root, options.isEmpty()));
         }
         Program.Analysis program = Program.analyse(read(root));
         program.findings().forEach(command.equals("check") ? System.out::println : System.err::println);
@@ -76,6 +82,29 @@ public final class Main {
             System.exit(2);
         }
         System.exit(withDeepStack(() -> run(program, main, given)));
+    }
+
+    /** Names every file that is not in the form of the {@link Formatter}, and changes it unless it is only to be checked. */
+    private static int format(Path root, boolean change) throws IOException {
+        int status = 0;
+        for (Map.Entry<String, String> source : new TreeMap<>(read(root)).entrySet()) {
+            if (!source.getKey().endsWith(".kl")) {
+                continue;
+            }
+            Formatter.Result result = Formatter.format(source.getValue());
+            result.diagnostics().forEach(d -> System.err.println(source.getKey() + ":" + d));
+            boolean differs = !result.text().equals(source.getValue());
+            if (differs) {
+                System.out.println(source.getKey());
+            }
+            if (differs && change) {
+                Files.writeString(Files.isRegularFile(root) ? root : root.resolve(source.getKey()), result.text());
+            }
+            if (!result.diagnostics().isEmpty() || differs && !change) {
+                status = 1;
+            }
+        }
+        return status;
     }
 
     /** Deep recursion needs more than the usual stack. */
