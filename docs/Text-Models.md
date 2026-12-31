@@ -1,6 +1,6 @@
 # Models of Text, Characters and Bytes
 
-**Working paper · 2026-12-30 · variant D is decided and works in the prototype; `Kilan-Core.md` §3.3 has the rules**
+**Working paper · 2026-12-30 · variant D is decided and works in the prototype; `Kilan-Core.md` §3.3 has the rules · §8 has the reasons for the functions, decided on 2026-12-31**
 
 Question: does Kilan need types for a character and for a byte, and what are they? The author prefers two separate types, `Char` for a Unicode code point and `Byte`. An earlier proposal, a character as a short `String`, is one of the variants here.
 
@@ -130,6 +130,71 @@ match reader.peek() {                   // Option<Char>
 ## 7. Open question
 
 A view for graphemes. The elements would be `String`, because a grapheme has no fixed size. "Glyph" would be the wrong name: it is a shape in a font, and one glyph can show several characters.
+
+## 8. Functions for texts
+
+Decided by the author on 2026-12-31. ✔ here: Rust 1.99, Python 3.13, Node 24, Java 25 (Java 21 for the tables of Unicode), .NET 10. The functions were tried as part of the library, and all existing tests passed with them.
+
+### 8.1 Where the languages differ
+
+| Question | Results ✔ |
+|---|---|
+| `",a,,b,".split(",")` | Five parts everywhere, but four in Java, which drops empty ones at the end |
+| `"abc".split("")` | Error in Python; the whole text in C#; characters in JavaScript, which cuts `😀` in half, and in Java; the same with an empty text at both ends in Rust |
+| Lines of `"a\rb"` | One in Rust; two in Python and Java. Python also ends a line at U+000B, U+0085 and U+2028 |
+| What `trim` removes | The 25 characters of the Unicode property White_Space in Rust and C#. Python adds four control characters, JavaScript U+FEFF but not U+0085. Java has two functions, and neither removes U+00A0 |
+| `ß` in upper case | `SS` in Rust, Python, JavaScript and Java; unchanged in C# |
+| `i` in upper case | `İ` in Java and C# if the language is Turkish |
+
+### 8.2 What a function accepts
+
+| | Variant | For | Against |
+|---|---|---|---|
+| **A** | **Only a `String`** | One signature. A condition is already possible: `text.chars().iterator().any(c => c.is_space())` | No splitting at a condition |
+| B | A second function for conditions, such as `split_if` | Simple | Doubles the list |
+| C | A trait that `String`, `Char` and functions implement, as `Pattern` in Rust. Kilan can express it ✔ | One name for everything | One more trait, which every reader of the signature must know |
+
+**Decision: A.** No program so far splits at a condition. C can be added later without breaking a call.
+
+### 8.3 The functions
+
+| Function | Rule |
+|---|---|
+| `contains(text)`, `starts_with(text)`, `ends_with(text)` | The empty text is part of every text |
+| `split(separator)` | An iterator, so that nothing is stored. Empty parts stay, and there is always at least one. An empty separator is a defect |
+| `lines()` | An iterator. A line ends with `\n` or `\r\n`. An end of line at the end starts no further line, and an empty text has none |
+| `replace(old, new)` | All places, from left to right. An empty `old` is a defect |
+| `trim()` | Both ends, White_Space |
+| `char.is_space()` | White_Space. The 25 characters stand in the library |
+| `option.map(f)` | `None` stays `None` |
+
+All are written in Kilan without a new foreign function. The name `replace` does not collide with the one for a `Ref` ✔.
+
+**Left out:**
+
+- **A function that returns the value of an `Option` or raises an error.** It works ✔, but its argument is calculated even if there is a value. All five places in the library where `None` raises an error calculate it, four of them by going through the text for line and column. `match` does this only when needed.
+- `trim_start`, `trim_end`, `index_of`, `repeat`, `pad`: no program needs them yet.
+
+### 8.4 Upper and lower case
+
+- **Rule:** the default mapping of Unicode in full: `"straße"` becomes `"STRASSE"`. It never reads a setting of the system, as Java does: on a Turkish computer, `"title".toUpperCase()` is `TİTLE` there. The result can be longer, so it is a function of `String`, not of `Char`.
+- **Price:** the result is wrong for some languages. `istanbul` should be `İSTANBUL` in Turkish; Azerbaijani, Lithuanian and Greek have exceptions, too. A conversion for a language takes it as an argument and belongs into a package for localisation, with sorting and formats of numbers.
+- **Problem:** the tables depend on the version of Unicode. For 110 characters, Java 21 gives another result than Rust 1.99 and Node 24 ✔. With the tables of the platform, a program would behave differently on each backend.
+- **Decision:** the rule holds, and `to_upper` and `to_lower` follow together with the graphemes, when the library brings its own tables. No program needs them today. Names in HTTP headers need only ASCII, which C4 can decide.
+
+### 8.5 Cost
+
+Splitting a text into lines and fields, then replacing its quotes; time of the interpreter including about one second for the start ✔:
+
+| Rows | Search in Kilan | Search as a foreign function |
+|---|---|---|
+| 2,000 (45 kB) | 8 s | 4 s |
+| 5,000 (114 kB) | 17 s | 5 to 6 s |
+| 20,000 (0.5 MB) | 61 s | not measured |
+
+The time grows with the length of the text, not faster. **Decision: Kilan.** A foreign function would have to be written for every backend, and the interpreter shows what is right, not what is fast.
+
+The JSON writer could do without its loop over characters: `text.chars().iterator().map(c => escape(c))`, then `join`. It takes 18 s instead of 6 s for 2,000 texts of about 65 characters ✔, because every character becomes a text. The loop therefore stays in the writer. A field of a CSV file needs none in any case.
 
 ## Sources
 

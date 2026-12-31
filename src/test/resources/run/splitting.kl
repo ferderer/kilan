@@ -1,0 +1,78 @@
+import skl { Option, print }
+import skl.collections { Vector }
+
+enum PortError { NotANumber }
+
+fn port(text: String) -> Int raises PortError {
+    return match text.to_int() {
+        Some(number) => number
+        None => raise NotANumber
+    }
+}
+
+fn main() {
+    print("{parts(",a,,b,", ",")} {parts("", ",")} {parts("a😀b😀", "😀")} {parts("aaa", "aa")}")
+    show_lines("a\r\nb\n\nc\n")
+    show_lines("")
+    show_lines("\n")
+    show_lines("a\rb\r")
+    print("{"größe".contains("öß")} {"größe".contains("os")} {"abc".contains("")} {"".contains("a")}")
+    print("{"größe".starts_with("grö")} {"a".starts_with("ab")} {"a".starts_with("")}")
+    print("{"größe".ends_with("ße")} {"e".ends_with("ße")} {"a".ends_with("")}")
+    print("{"aaa".replace("aa", "b")} {"say \"ä\"".replace("\"", "\"\"")} {"abc".replace("b", "")}")
+    print("[{" \t\u{A0}a b\u{3000}\r\n".trim()}] [{" \n".trim()}] [{"".trim()}] [{"\u{200B}a".trim().chars().count()}]")
+    print("{(0..12_300).iterator().filter(is_space_code).count()}")
+    const none_there: Option<Int> = None
+    print("{Some(7).map(n => n + 1)} {none_there.map(n => n + 1)}")
+    print("{Some("80").map(text => port(text)) catch _ => None} {Some("x").map(text => port(text)) catch _ => None}")
+    print("{like_simplest(150)}")
+}
+
+fn parts(text: String, separator: String) -> Vector<String> { return text.split(separator).map(part => "<{part}>").collect() }
+
+fn show_lines(text: String) {
+    const lines: Vector<String> = text.lines().map(line => "<{line.replace("\r", "CR")}>").collect()
+    print("{lines}")
+}
+
+fn is_space_code(code: Int) -> Bool { return code.to_char().map(char => char.is_space()).or(false) }
+
+// Few different characters, so that the separator is often there, also overlapping itself
+fn like_simplest(rounds: Int) -> Bool {
+    var random = 17
+    for _ in 0..rounds {
+        var chars: Vector<Char> = []
+        var separator: Vector<Char> = []
+        for index in 0..12 {
+            random = (random * 1_103_515_245 + 12_345) % 2_147_483_648
+            const char = ['a', 'ä', '😀'][random / 65_536 % 5 / 2]
+            if index < 10 { chars.add(char) } else if index == 10 || random / 1_024 % 2 == 0 { separator.add(char) }
+        }
+        const text: String = chars.iterator().collect()
+        const wanted: String = separator.iterator().collect()
+        const expected = simple_split(chars, separator)
+        const found: Vector<String> = text.split(wanted).collect()
+        if found != expected || text.contains(wanted) != (expected.size() > 1) || text.replace(wanted, "-") != expected.join("-") { return false }
+        const size = separator.size()
+        if text.starts_with(wanted) != (chars.slice(0, size) == separator) { return false }
+        if text.ends_with(wanted) != (chars.slice(chars.size() - size, chars.size()) == separator) { return false }
+    }
+    return true
+}
+
+fn simple_split(chars: Vector<Char>, separator: Vector<Char>) -> Vector<String> {
+    var result: Vector<String> = []
+    var start = 0
+    var index = 0
+    while index + separator.size() <= chars.size() {
+        if chars.slice(index, index + separator.size()) == separator {
+            result.add(chars.slice(start, index).iterator().collect())
+            index += separator.size()
+            start = index
+        } else {
+            index += 1
+        }
+    }
+    result.add(chars.slice(start, chars.size()).iterator().collect())
+    return result
+}

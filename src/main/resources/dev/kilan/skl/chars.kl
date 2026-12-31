@@ -25,6 +25,22 @@ pub fn slice(self: Chars, first: CharPosition, last: CharPosition) -> String { r
 // Goes through the whole text.
 pub fn count(self: Chars) -> Int { return self.distance(self.begin(), self.end()) }
 
+// The property White_Space of Unicode.
+pub fn is_space(self: Char) -> Bool {
+    return match self {
+        ' ' => true
+        '\u{85}' => true
+        '\u{A0}' => true
+        '\u{1680}' => true
+        '\u{2028}' => true
+        '\u{2029}' => true
+        '\u{202F}' => true
+        '\u{205F}' => true
+        '\u{3000}' => true
+        _ => self >= '\t' && self <= '\r' || self >= '\u{2000}' && self <= '\u{200A}'
+    }
+}
+
 // What an index counts depends on how the platform stores a text.
 pure foreign fn last_index(text: String) -> Int
 pure foreign fn index_after(text: String, index: Int) -> Int

@@ -51,7 +51,7 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "numbers"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "numbers", "splitting"})
     void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
         String source = Files.readString(directory.resolve(name + ".kl"));
@@ -85,6 +85,7 @@ class InterpreterTest {
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "const x = [1] | print(\"{x[1]}\")~ index 1 is outside of a buffer with 1 elements",
         "print(\"{1 / 0}\")~ division by zero",
+        "print(\"{\"abc\".split(\"\").count()}\")~ assertion failed: \"\" != \"\"",
         "print(\"{9223372036854775807 + 1}\")~ the result is too large for an 'Int'",
         "print(\"{1.0 / 0.0}\")~ division by zero",
         "print(\"{0e0 / 0e0}\")~ division by zero",
