@@ -1,0 +1,13 @@
+import onnx { OnnxError, model, tensor }
+import skl { print }
+
+fn main() raises OnnxError {
+    with (digits = model("digits.onnx"), image = tensor(1, 784)) {
+        for index in 0..784 { image.write(index, (index * 7 % 256).to_float() / 2.55e2) }
+        with (result = digits.run(image)) {
+            for index in result.begin()..result.end() { print("{index}: {result[index]}") }
+            const best = result.iterator().with_index().max_by(entry => entry.value)
+            print("best: {best}")
+        }
+    }
+}

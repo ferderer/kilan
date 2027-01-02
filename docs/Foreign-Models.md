@@ -37,14 +37,14 @@ What programs need from outside, with Negotex as the example: `postgresql`, `h2`
 
 ## 3. The implementation stands beside the Kilan file
 
-> A foreign function of `net.kl` is the function of the same name in `Net.java`, `net.c` or `net.js` beside it.
+> A foreign function of `net.kl` is the function of the same name in `Net.java`, `net.c`, `net.cpp` or `net.js` beside it.
 
 ```text
 net/
     package.toml
     net.kl          foreign fn open(host: String, port: Int) -> Int raises NetworkError
     Net.java        for the JVM and the interpreter
-    net.c           for programs from QBE
+    net.c           for programs from QBE; or net.cpp
     net.js          for the browser
 ```
 
@@ -92,7 +92,10 @@ foreign fn close(connection: Int)
 - **Functions are left out.** The library would call Kilan from a thread that Kilan does not know: without a scope for services, without a task that can be cancelled, without a boundary for defects. §4.1 shows what takes their place.
 - More types can be added later without breaking a program, but not removed.
 
-**Everything is copied** in both directions. A Java method that keeps an array and changes it later changes nothing in Kilan ⚙. In C, the arguments are valid until the function returns; a result is allocated with `malloc`, and Kilan releases it. No further rule about memory is needed.
+**Nobody outside can change a value of Kilan.** Java receives and returns copies: a method that keeps an array and changes it later changes nothing ⚙. C receives a pointer to the memory of Kilan, `const` and valid until the function returns, so nothing is copied; a result is allocated with `malloc`, and Kilan releases it. No further rule about memory is needed.
+
+- An argument can also be a `View<Byte>`, a part of a buffer (`Tensor-Models.md` §4).
+- In C++, the compiler generates the border, and the author uses `std::string`, `std::vector` and exceptions (`Tensor-Models.md` §6).
 
 **What comes back is checked** ⚙:
 
@@ -172,7 +175,7 @@ static long open(String host, long port) throws Refused, UnknownHost, Interrupte
 | An exception too many | `net/net.kl:23:9: 'Net.java' throws 'UnknownHost', which 'open' does not raise` |
 | An exception that is not handled | `net/Net.java:28:13: unreported exception java.net.UnknownHostException; must be caught or declared to be thrown` |
 
-With C, the compiler generates a header file from `net.kl`, and gcc reports a wrong type ✔: `conflicting types for 'dev_example_net_open'`. With JavaScript, only the name can be checked; types are checked when the value comes back.
+With C, the compiler generates a header file from `net.kl`, and gcc reports a wrong type ✔: `conflicting types for 'dev_example_net_open'`. With C++, it generates the whole border, which names what is missing ✔. With JavaScript, only the name can be checked; types are checked when the value comes back.
 
 Today, `check` accepts a foreign function without an implementation, and `run` ends with a defect.
 

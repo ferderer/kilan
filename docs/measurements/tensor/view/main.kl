@@ -1,0 +1,33 @@
+import skl { print }
+import skl.memory { Buffer, buffer }
+import skl.time { Clock, stopwatch }
+import views { View, view }
+
+// A binary format: a length, then as many bytes, and inside of them the same again.
+fn nested(depth: Int, size: Int) -> Buffer<Byte> {
+    var bytes = buffer<Byte>(size)
+    for index in 0..size { bytes.push(index < depth ? b'N' : b'x') }
+    return bytes
+}
+
+fn inner_copy(bytes: Buffer<Byte>) -> Int {
+    if bytes[0] != b'N' { return bytes.length() }
+    return inner_copy(bytes.slice(1, bytes.length()))
+}
+
+fn inner_view(bytes: View<Byte>) -> Int {
+    if bytes[0] != b'N' { return bytes.length() }
+    return inner_view(bytes.part(1, bytes.length()))
+}
+
+fn main() using (clock: Clock) {
+    const bytes = nested(200, 200000)
+    const first = stopwatch()
+    print("copy: {inner_copy(bytes)} {first.elapsed()}")
+    const second = stopwatch()
+    print("view: {inner_view(view(bytes))} {second.elapsed()}")
+    var changed = bytes
+    const old = view(changed)
+    changed[0] = b'Z'
+    print("{old[0]} {changed[0]}")
+}

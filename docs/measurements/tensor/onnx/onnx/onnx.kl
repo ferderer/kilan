@@ -1,0 +1,53 @@
+import skl { Resource }
+import skl.iteration { Bidirectional, Forward, RandomAccess }
+
+pub record Problem { message: String }
+
+pub enum OnnxError: Problem { Failed }
+
+pub opaque record Model { handle: Int }
+
+impl Resource for Model {
+    fn cleanup(self) { close(self.handle) }
+}
+
+// The numbers stay where the library calculates with them, in 32 bits. Here they are read and written as 'Float'.
+pub opaque record Tensor { handle: Int }
+
+impl Resource for Tensor {
+    fn cleanup(self) { close(self.handle) }
+}
+
+pub fn model(path: String) -> Model raises OnnxError { return Model(load(path)) }
+
+pub fn tensor(rows: Int, columns: Int) -> Tensor { return Tensor(new_tensor(rows, columns)) }
+
+pub fn write(self: Tensor, index: Int, value: Float) { set(self.handle, index, value) }
+
+pub fn run(self: Model, input: Tensor) -> Tensor raises OnnxError { return Tensor(calculate(self.handle, input.handle)) }
+
+impl Forward<Float> for Tensor {
+    type Position = Int
+
+    fn begin(self) -> Position { return 0 }
+    fn end(self) -> Position { return size(self.handle) }
+    fn after(self, position: Position) -> Position { return position + 1 }
+    fn at(self, position: Position) -> Float { return value_at(self.handle, position) }
+    fn distance(self, first: Position, last: Position) -> Int { return last - first }
+}
+
+impl Bidirectional<Float> for Tensor {
+    fn before(self, position: Position) -> Position { return position - 1 }
+}
+
+impl RandomAccess<Float> for Tensor {
+    fn advance(self, position: Position, steps: Int) -> Position { return position + steps }
+}
+
+foreign fn load(path: String) -> Int raises OnnxError
+foreign fn new_tensor(rows: Int, columns: Int) -> Int
+foreign fn set(tensor: Int, index: Int, value: Float)
+foreign fn value_at(tensor: Int, index: Int) -> Float
+foreign fn size(tensor: Int) -> Int
+foreign fn calculate(model: Int, tensor: Int) -> Int raises OnnxError
+foreign fn close(handle: Int)

@@ -1,0 +1,21 @@
+import skl { Resource }
+import skl.memory { Buffer }
+
+pub record Problem { message: String }
+
+pub enum TorchError: Problem { Failed }
+
+foreign fn version() -> String
+foreign fn zeros(rows: Int, columns: Int) -> Int raises TorchError
+foreign fn random(rows: Int, columns: Int, seed: Int) -> Int raises TorchError
+foreign fn set(tensor: Int, index: Int, value: Float)
+foreign fn value_at(tensor: Int, index: Int) -> Float
+foreign fn size(tensor: Int) -> Int
+foreign fn product(first: Int, second: Int) -> Int raises TorchError
+foreign fn linear(inputs: Int, outputs: Int) -> Int raises TorchError
+
+// One step of learning. Returns how far the model was off.
+foreign fn learn(model: Int, input: Int, wanted: Int, rate: Float) -> Float raises TorchError
+foreign fn saved(tensor: Int) -> Buffer<Byte>
+foreign fn name_of(tensor: Int) -> Option<String>
+foreign fn close(handle: Int)
