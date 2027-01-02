@@ -220,6 +220,8 @@ class TypeCheckerTest {
         "fn f<T: Equatable>(a: T, b: T) -> Bool { return a == b }~ ``",
         "fn f<T: Hashable>(a: T, b: T) -> Bool { return a == b && hash_of(a) == hash_of(b) }~ ``",
         "fn f<T: Equatable>(a: T) { hash_of(a) }~ 1:28: 'T' does not implement 'Hashable' ('hash_of' requires it)",
+        "record Shelf | trait Takes<T> { fn take(self, value: T) } | impl<T: Hashable> Takes<T> for Shelf { fn take(self, value: T) {} } |"
+            + " fn f(shelf: Shelf, mapping: fn(Int) -> Int) { shelf.take(1) | shelf.take(mapping) }~ 5:1: 'fn(Int) -> Int' does not implement 'Hashable' ('take' requires it)",
         "pub opaque record Tag { n: Int } | impl Equatable for Tag { fn equals(self, other: Self) -> Bool { return true } } | fn f(a: Tag) { hash_of(a) }~ "
             + "3:16: 'Tag' does not implement 'Hashable' ('hash_of' requires it; whoever defines '==' must implement 'Hashable' as well)",
         "record A { a: Option<Int>, b: Option<fn()> } | fn f(a: A) -> Bool { return a == a }~ "

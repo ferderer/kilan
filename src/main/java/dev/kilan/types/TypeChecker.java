@@ -1510,7 +1510,7 @@ public final class TypeChecker {
 
     /** Reports the first type argument that does not satisfy its bound, and tells whether all do. */
     private boolean checkBounds(Call call, Function function, Map<Type.Parameter, Type> substitution) {
-        List<Type> missing = types.missingBound(function.typeParameters(), substitution);
+        List<Type> missing = types.missingBound(List.copyOf(substitution.keySet()), substitution);
         if (missing != null) {
             Type bound = types.complete(missing.get(1));
             boolean found = substitution.values().stream().noneMatch(t -> types.resolve(t) instanceof Type.Variable);
