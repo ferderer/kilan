@@ -1,0 +1,61 @@
+import skl { Comparable, Ordering, Reversed, assert, guard, max, min, print }
+import skl.algorithms { sort }
+import skl.collections { Vector }
+import skl.time { hours, minutes, seconds }
+
+record Version { major: Int, minor: Int }
+
+impl Comparable for Version {
+    fn compare(self, other: Self) -> Ordering { return self.major.compare(other.major).then(self.minor.compare(other.minor)) }
+}
+
+enum Size: Int { Small(1), Large(2) }
+
+impl Comparable for Size {
+    fn compare(self, other: Self) -> Ordering { return self.value.compare(other.value) }
+}
+
+// Ordered by the name alone
+record Customer { id: Int, name: String }
+
+impl Comparable for Customer {
+    fn compare(self, other: Self) -> Ordering { return self.name.compare(other.name) }
+}
+
+fn all<T: Comparable>(first: T, second: T) -> String {
+    return "{first < second} {first <= second} {first > second} {first >= second}"
+}
+
+fn next(var numbers: Vector<Int>) -> Int {
+    numbers.add(numbers.size())
+    return numbers.size()
+}
+
+fn main() {
+    const old = Version { major: 1, minor: 9 }
+    const new = Version { major: 2, minor: 0 }
+    print("{old < new} {old <= new} {old > new} {old >= new}")
+    print("{old < old} {old <= old} {old > old} {old >= old}")
+    print("{all(old, new)}, {all(2, 1)}, {all("ab", "b")}, {all(Reversed(1), Reversed(2))}")
+    print("{"ä" > "z"} {minutes(90) < hours(1)} {seconds(60) >= minutes(1)}")
+    print("{min(new, old)} {max(new, old)}")
+
+    // The same place in the order, but not the same customer
+    const first = Customer { id: 1, name: "Ada" }
+    const second = Customer { id: 2, name: "Ada" }
+    print("{first <= second && second <= first} {first == second}")
+
+    var versions = [new, old]
+    sort(var versions)
+    print("{versions[0] < versions[1]}")
+
+    // From left to right, each side once
+    var numbers: Vector<Int> = []
+    print("{Reversed(next(var numbers)) < Reversed(next(var numbers))} {numbers}")
+    const failed = guard(() => {
+        assert(new < old)
+        return 1
+    })
+    print("{failed}")
+    print("{Small < Large} {Large <= Small}")
+}

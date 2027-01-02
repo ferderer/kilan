@@ -69,14 +69,14 @@ class ProgramTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
-        "claims/a.kl~ import policy.common { PolicyDraft }~ 1:1: 'PolicyDraft' is not visible here (it is visible only in 'policy/')",
-        "claims/a.kl~ import policy.creation { create_policy }~ 1:1: 'create_policy' is not visible here (it is visible only in 'policy/')",
-        "claims/a.kl~ import policy { PolicyService }~ 1:1: 'PolicyService' is not visible outside of 'policy/service.kl' (mark it 'pub' there)",
-        "claims/a.kl~ import policy { policies }~ 1:1: 'policies' is a 'provide' function (only the compiler calls it; require its type with 'using')",
+        "claims/a.kl~ import policy.common { PolicyDraft }~ 1:24: 'PolicyDraft' is not visible here (it is visible only in 'policy/')",
+        "claims/a.kl~ import policy.creation { create_policy }~ 1:26: 'create_policy' is not visible here (it is visible only in 'policy/')",
+        "claims/a.kl~ import policy { PolicyService }~ 1:17: 'PolicyService' is not visible outside of 'policy/service.kl' (mark it 'pub' there)",
+        "claims/a.kl~ import policy { policies }~ 1:17: 'policies' is a 'provide' function (only the compiler calls it; require its type with 'using')",
         "claims/a.kl~ import policy.service { Policies }~ 1:1: there is no module 'policy.service' ('policy/service.kl' is a file; import its directory 'policy')",
         "claims/a.kl~ import main { run }~ 1:1: there is no module 'main' ('main.kl' is in the root directory, which cannot be imported)",
         "claims/a.kl~ import claims { Claims }~ 1:1: a module cannot import itself (files of the same directory see each other's 'pub' declarations)",
-        "claims/a.kl~ import common { NotFound }~ 1:1: 'common' does not declare 'NotFound' (it is a variant; import 'HttpStatus')",
+        "claims/a.kl~ import common { NotFound }~ 1:17: 'common' does not declare 'NotFound' (it is a variant; import 'HttpStatus')",
         "claims/a.kl~ record A { price: Money }~ 1:19: unknown type 'Money' (add 'import common { Money }')",
         "claims/a.kl~ record A { draft: PolicyDraft }~ 1:19: unknown type 'PolicyDraft' (it exists in 'policy.common' but is not visible here)",
         "claims/a.kl~ record A { service: ClaimService }~ 1:21: unknown type 'ClaimService' (mark it 'pub' in 'claims/service.kl')",
@@ -89,6 +89,30 @@ class ProgramTest {
         Map<String, String> sources = example();
         sources.put(file, source);
         assertEquals(expected == null ? "" : file + ":" + expected, check(sources));
+    }
+
+    /** Packages of others can use the same name. Only then, an import can give one of them another one. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
+        "import a { Paid, open } | import b { Paid as OtherPaid, open as open_other }~ ``",
+        "import a { Paid as FirstPaid } | import b { Paid as OtherPaid }~ ``",
+        "import b { Paid as OtherPaid } | record Paid~ ``",
+        "import b { Kind as OtherKind } | enum Kind { Small } | const a = OtherKind.Small~ ``",
+        "import b { Kind as OtherKind } | enum Kind { Large } | const a: OtherKind = Small~ ``",
+        "import a { Paid } | import b { Paid }~ 2:12: 'Paid' is already declared or imported (give one of them another name, as in 'Paid as OtherPaid')",
+        "import a { open } | import b { open }~ 2:12: 'open' is already declared or imported (give one of them another name, as in 'open as other_open')",
+        "import b { Paid as OtherPaid }~ 1:12: the name 'Paid' is free here, so it needs no other one (write 'Paid')",
+        "import a { Paid } | import b { Paid as Paid }~ 2:12: 'Paid' is already declared or imported (give one of them another name, as in 'Paid as OtherPaid')",
+        "import a { Paid } | import b { Paid as Other } | record Other~ 2:12: 'Other' is already declared or imported (choose another name)",
+        "import a { Paid } | import b { Paid as Int }~ 2:12: 'Int' is built in and cannot be another name for 'Paid'",
+        "import a { Paid } | import b { Paid as other }~ 2:20: expected a type or variant name, found 'other' (it starts with an uppercase letter)",
+        "import a { Nothing as Other }~ 1:12: 'a' does not declare 'Nothing'",
+        "import a { Paid, Paid }~ 1:18: 'Paid' is already declared or imported",
+    })
+    void givesImportsAnotherName(String source, String expected) {
+        assertEquals(expected.isEmpty() ? "" : "main.kl:" + expected, check(Map.of("main.kl", source.replace(" | ", "\n"),
+            "a/a.kl", "pub record Paid { amount: Int }\npub fn open() -> Int { return 1 }",
+            "b/b.kl", "pub record Paid { note: String }\npub enum Kind { Small }\npub fn open() -> Int { return 2 }")));
     }
 
     @ParameterizedTest
@@ -182,8 +206,8 @@ class ProgramTest {
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "public = true~",
         "# shared with everyone | public = true # really~",
-        "public = false~ a/k.kl:1:1: 'C' is not visible here (it is visible only in 'x/')",
-        "``~ a/k.kl:1:1: 'C' is not visible here (it is visible only in 'x/')",
+        "public = false~ a/k.kl:1:14: 'C' is not visible here (it is visible only in 'x/')",
+        "``~ a/k.kl:1:14: 'C' is not visible here (it is visible only in 'x/')",
         "public = true | pubic = true~ x/y/module.toml:2:1: unknown setting 'pubic'",
         "public = true | public = true~ x/y/module.toml:2:1: 'public' is set twice",
     })
@@ -194,7 +218,7 @@ class ProgramTest {
 
     @Test
     void opensOnlyTheDirectoryItself() {
-        assertEquals("a/k.kl:1:1: 'D' is not visible here (it is visible only in 'x/y/')", check(Map.of(
+        assertEquals("a/k.kl:1:16: 'D' is not visible here (it is visible only in 'x/y/')", check(Map.of(
             "x/y/c.kl", "pub record C", "x/y/module.toml", "public = true", "x/y/z/d.kl", "pub record D", "a/k.kl", "import x.y.z { D }")));
     }
 
@@ -263,7 +287,7 @@ class ProgramTest {
             "audit/log.kl", "import sales.policy.events { PolicyCreated }\nrecord LogEntry { event: PolicyCreated }"));
         assertEquals("", check(sources));
         sources.put("audit/log.kl", "import sales.policy { Policies }");
-        assertEquals("audit/log.kl:1:1: 'Policies' is not visible here (it is visible only in 'sales/')", check(sources));
+        assertEquals("audit/log.kl:1:23: 'Policies' is not visible here (it is visible only in 'sales/')", check(sources));
     }
 
     @Test
@@ -276,8 +300,8 @@ class ProgramTest {
             "app/a.kl", "import lib.lists { List }\nimport lib.text.format { Format }\nrecord A { list: List, format: Format }"));
         assertEquals("", check(sources));
         sources.put("app/a.kl", "import lib.shared.tools { Tool }\nimport lib.lists.internal { Node }");
-        assertEquals("app/a.kl:1:1: 'Tool' is not visible here (it is visible only in the package 'dev.shop.lib')\n"
-            + "app/a.kl:2:1: 'Node' is not visible here (it is visible only in 'lib/lists/')", check(sources));
+        assertEquals("app/a.kl:1:27: 'Tool' is not visible here (it is visible only in the package 'dev.shop.lib')\n"
+            + "app/a.kl:2:29: 'Node' is not visible here (it is visible only in 'lib/lists/')", check(sources));
         sources.put("lib/lists/a.kl", "import lib.shared.tools { Tool }\npub record List { tool: Tool }");
         sources.remove("app/a.kl");
         assertEquals("lib/lists/a.kl:2:25: 'Tool' is less visible than 'List' ('List' is visible everywhere, 'Tool' only in the package 'dev.shop.lib')",

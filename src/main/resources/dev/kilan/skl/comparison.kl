@@ -13,10 +13,10 @@ pub enum Ordering { Less, Equal, Greater }
 pub fn then(self: Ordering, next: Ordering) -> Ordering { return self == Equal ? next : self }
 
 // The first one if both are equal
-pub fn min<T: Comparable>(first: T, second: T) -> T { return second.compare(first) == Less ? second : first }
+pub fn min<T: Comparable>(first: T, second: T) -> T { return second < first ? second : first }
 
 // The first one if both are equal
-pub fn max<T: Comparable>(first: T, second: T) -> T { return second.compare(first) == Greater ? second : first }
+pub fn max<T: Comparable>(first: T, second: T) -> T { return second > first ? second : first }
 
 // For the opposite order, such as in sort_by(var people, p => Reversed(p.age))
 pub record Reversed<T> { value: T }

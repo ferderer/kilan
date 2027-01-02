@@ -305,6 +305,20 @@ class ParserTest {
     }
 
     @Test
+    void readsOtherNamesInImports() {
+        List<ImportedName> names = Parser.parse("import a.b { Paid as OtherPaid, as, open as as, close }").file().imports().getFirst().names();
+        assertEquals(List.of("OtherPaid", "as", "as", "close"), names.stream().map(ImportedName::known).toList());
+        assertEquals(List.of("Paid", "as", "open", "close"), names.stream().map(ImportedName::name).toList());
+    }
+
+    /** '<' starts type arguments only if they end before a bracket or a dot. */
+    @Test
+    void comparesVariants() {
+        assertEquals("", errors("const a = Small < Large\nconst b = Small < limit\nconst c = Page<Int> { items: [] }\nconst d = Page<Map<Int, task fn()>>(1)\n"
+            + "const e = Page<Int>.size()\nfn f() { if Small < Large { } }"));
+    }
+
+    @Test
     void reportsImportsAfterDeclarations() {
         assertEquals("2:1: imports must come before all declarations", errors("const a = 1\nimport b { c }"));
     }

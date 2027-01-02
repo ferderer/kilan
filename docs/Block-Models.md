@@ -1,6 +1,6 @@
 # Models of Language Blocks
 
-**Draft · 2027-01-02 · idea of the author: blocks as in [Okygraph](https://github.com/ferderer/okygraph), a backtick switches between text and code. Decided by the author, nothing is implemented yet**
+**Draft · 2027-01-02 · idea of the author: blocks as in [Okygraph](https://github.com/ferderer/okygraph), a backtick switches between text and code. Decided by the author. §7 is implemented, the blocks are not**
 
 Questions: how do HTML, SQL and texts of several lines get into a Kilan program, and what else does the language lack before it is complete?
 
@@ -62,7 +62,7 @@ impl BlockProcessor<Parameter, none> for Query { ... }          // what a databa
 - In the text, only `` \` `` and `\{` are escapes. Every other backslash stands for itself, as in Okygraph.
 - An expression in braces follows the rules of §2 of Core: no braces inside. It may continue on the next line.
 
-After the compiler has chosen the processor, `text` and `value` are ordinary calls. The trait needs nothing new from the type system ⚙. It did uncover a mistake in the compiler: with `impl<T: ToHtml> BlockProcessor<T, IoError> for Html`, nobody checked the condition on `T`, and a `Bool` in a text failed only at run time. The correction is on a branch of its own.
+After the compiler has chosen the processor, `text` and `value` are ordinary calls. The trait needs nothing new from the type system ⚙. It did uncover a mistake in the compiler: with `impl<T: ToHtml> BlockProcessor<T, IoError> for Html`, nobody checked the condition on `T`, and a `Bool` in a text failed only at run time. It is corrected.
 
 ### 3.1 Only the compiler calls `text` and `value`
 
@@ -221,7 +221,7 @@ CSS, JavaScript and JSON are full of braces, and each `{` would need a backslash
 
 ## 7. The other gaps of the language
 
-| Point | Today | Decision |
+| Point | Before | Decision |
 |---|---|---|
 | **Comparison for own types** | `Version(1) < Version(2)` is an error, although `Version` is `Comparable`. So are two values of `skl.time` | All six operators stand for a trait, see below ⚙ |
 | **Two imports with the same name** | An error without a way out | `as` in the import, see below ⚙ |
@@ -244,7 +244,7 @@ import dev.b { Paid as OtherPaid, open as open_other }
 ```
 
 - The alias holds in this file and everywhere there: types, creation, patterns, calls ⚙.
-- **An alias is allowed only if the name is taken otherwise**, by another import or a declaration of the file. Otherwise everybody would rename by taste, and a name could no longer be found by a search. If the reason vanishes, the alias becomes an error, as with `[overrides]`. This part is not tried.
+- **An alias is allowed only if the name is taken otherwise**, by another import or a declaration of the file. Otherwise everybody would rename by taste, and a name could no longer be found by a search. If the reason vanishes, the alias becomes an error, as with `[overrides]`.
 
 Not part of the language are graphemes and time zones (library) and rules for the architecture (tool).
 
@@ -266,7 +266,7 @@ Not part of the language are graphemes and time zones (library) and rules for th
 1. **Complete:** no rule is open any more. Something new is added only if a real program fails without it.
 2. **Frozen, with version 1.0:** after the web server (C5) and the second backend (D2). From then on, no update breaks an old program.
 
-The first stage is reached when Core describes the points of §8 and the rules for modules are confirmed. The second one waits for what can still show mistakes: the implementation of C3, a program in which blocks, tasks, cancellation and resources meet, and a platform that is not the JVM.
+The first stage is reached when the blocks are implemented and the rules for modules are confirmed. The second one waits for what can still show mistakes: the implementation of C3, a program in which blocks, tasks, cancellation and resources meet, and a platform that is not the JVM.
 
 ## Sources
 

@@ -52,7 +52,7 @@ pub fn is_sorted<T: Comparable, R: Forward<T>>(items: R) -> Bool {
     if position == items.end() { return true }
     var next = items.after(position)
     while next != items.end() {
-        if items[next].compare(items[position]) == Less { return false }
+        if items[next] < items[position] { return false }
         position = next
         next = items.after(next)
     }

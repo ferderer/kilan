@@ -177,7 +177,7 @@ The rules for modules (Core §11) are still a candidate. Their condition, a libr
 
 ### When the language is finished
 
-Two stages: **complete** when no rule is open any more, and **frozen** with version 1.0, after C5 and D2. From then on, no update breaks an old program (`Block-Models.md` §9). The first stage needs D5, D6, and the rules for modules after C3.
+Two stages: **complete** when no rule is open any more, and **frozen** with version 1.0, after C5 and D2. From then on, no update breaks an old program (`Block-Models.md` §9). The first stage needs D6, and the rules for modules after C3.
 
 ## 3. Order and state
 
@@ -206,7 +206,8 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | C2 | Done, without `Channel`; Core §12.8 |
 | B4 | Done, reading only; Core §12.10, reasons in `CSV-Models.md` |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
-| C3, D5, D6 | Decided, not implemented |
+| D5 | Done; Core §9 and §11, reasons in `Block-Models.md` §7 |
+| C3, D6 | Decided, not implemented |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

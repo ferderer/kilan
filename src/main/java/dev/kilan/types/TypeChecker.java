@@ -1515,11 +1515,21 @@ public final class TypeChecker {
             Type bound = types.complete(missing.get(1));
             boolean found = substitution.values().stream().noneMatch(t -> types.resolve(t) instanceof Type.Variable);
             error(call.at(), "'" + types.complete(missing.get(0)) + "' does not implement '" + (found || !(bound instanceof Named n) ? bound : n.definition()) + "'",
-                "'" + function.name() + "' requires it" + (bound instanceof Named h && h.definition().isFromLibrary("skl.collections", "Hashable")
-                    && types.resolve(missing.get(0)) instanceof Named n && n.isRecord() && types.isEquatable(n) ? "; whoever defines '==' must implement 'Hashable' as well" : ""));
+                "'" + function.name() + "' requires it" + reason(types.resolve(missing.get(0)), bound));
             substitution.values().forEach(t -> types.unify(t, Special.UNKNOWN));
         }
         return missing == null;
+    }
+
+    private String reason(Type type, Type bound) {
+        if (!(bound instanceof Named trait)) {
+            return "";
+        }
+        if (trait.definition().isFromLibrary("skl.collections", "Hashable") && type instanceof Named n && n.isRecord() && types.isEquatable(n)) {
+            return "; whoever defines '==' must implement 'Hashable' as well";
+        }
+        return trait.definition().isFromLibrary("skl.inspection", "UnionInfo") && type instanceof Union u && Types.repeatedName(u) != null
+            ? "; two members are called '" + Types.repeatedName(u) + "', so nobody could tell them apart by their names" : "";
     }
 
     private Type invoke(Call call, Function function, Map<Type.Parameter, Type> substitution, Type expected) {
@@ -1766,12 +1776,21 @@ public final class TypeChecker {
                 }
                 boolean numbers = left == right && isNumber(left) && (left == Type.INT || !operator.equals("%"));
                 boolean ordered = comparison && left == right && (left == Type.CHAR || left == Type.BYTE);
+                boolean same = types.fits(right, left) || types.fits(left, right);
+                Named comparable = new Named(types.library("skl", "Comparable"), List.of());
+                if (!numbers && !ordered && comparison && same && types.fits(left, comparable)) {
+                    Method compare = types.method(left, "compare", binary.at());
+                    facts.targets.put(binary, new Facts.Target(compare.function(), compare.substitution()));
+                    return Type.BOOL;
+                }
                 if (!numbers && !ordered) {
                     boolean text = operator.equals("+") && (left == Type.STRING || right == Type.STRING);
                     error(binary.at(), "'" + operator + "' does not work with '" + types.complete(left) + "' and '" + types.complete(right) + "'",
                         text ? "join texts as in \"{first}{second}\"" : left != right && isNumber(left) && isNumber(right)
                             ? "both must be '" + left + "' or both '" + right + "'" : left == Type.CHAR ? "'code' returns the number of a character"
-                            : left == Type.BYTE ? "'to_int' returns the number of a byte" : comparison && left == right && types.method(left, "compare", binary.at()) != null ? "use 'compare'" : "");
+                            : left == Type.BYTE ? "'to_int' returns the number of a byte" : !comparison || !same ? ""
+                            : left instanceof Type.Parameter || left instanceof Type.Associated ? "state the bound '" + left + ": Comparable'"
+                            : "'" + types.complete(left) + "' does not implement 'Comparable'");
                     return comparison ? Type.BOOL : Special.UNKNOWN;
                 }
                 return comparison ? Type.BOOL : left;

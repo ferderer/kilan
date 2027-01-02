@@ -22,6 +22,7 @@ class InspectionTest {
         import skl.collections { Vector }
         import skl.inspection { EnumInfo, Field, RecordInfo, TypeInfo, UnionInfo }
         import money { Money }
+        import points { Point as OtherPoint }
         record Point { x: Int, y: Int = 7 }
         record Empty
         record Wish { amount: Option<Int> = None }
@@ -43,7 +44,7 @@ class InspectionTest {
         """;
 
     private static Program.Analysis analyse(String source) {
-        return Program.analyse(Map.of("main.kl", DECLARATIONS + source.replace(" | ", "\n"), "money/money.kl",
+        return Program.analyse(Map.of("main.kl", DECLARATIONS + source.replace(" | ", "\n"), "points/points.kl", "pub record Point { z: Int }", "money/money.kl",
             "import skl.inspection { RecordInfo }\npub opaque record Money { cents: Int }\npub fn money(cents: Int) -> Money { return Money(cents) }\n"
                 + "fn is_record<T: RecordInfo<F>, F>(value: T) -> Bool { return true }\nfn inside(value: Money) -> Bool { return is_record(value) }"));
     }
@@ -98,6 +99,10 @@ class InspectionTest {
         "fn f(m: Color) -> Bool { return is_record(m) }~ 'Color' does not implement 'RecordInfo' ('is_record' requires it)",
         "fn f(m: Failure) -> Bool { return is_record(m) }~ 'Failure' does not implement 'RecordInfo' ('is_record' requires it)",
         "fn f() -> String { return Money.type_name() }~ ``",
+        "fn f(m: Point|OtherPoint) -> Int { return is_union(m) }~ 'Point | Point' does not implement 'UnionInfo'"
+            + " ('is_union' requires it; two members are called 'Point', so nobody could tell them apart by their names)",
+        "fn f(m: Page<Point>|Page<Empty>) -> Int { return is_union(m) }~ ``",
+        "fn f(m: Point|OtherPoint) -> Int { return match m { first: Point => first.x | OtherPoint(z) => z } }~ ``",
         "impl TypeInfo for Point { fn type_name() -> String { return \"\" } }~ 'TypeInfo' cannot be implemented (the compiler describes the types)",
         "fn variant(self: Color) -> Int { return 1 } | fn f() -> Int { return Red.variant() }~ ``",
         "trait Kind { fn variant(self) -> Int } | impl Kind for Color { fn variant(self) -> Int { return 1 } } | fn f() -> Int { return Red.variant() }~ ``",

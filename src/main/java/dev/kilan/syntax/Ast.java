@@ -11,7 +11,15 @@ public sealed interface Ast {
 
     record File(Position at, List<Import> imports, List<Declaration> declarations) implements Ast {}
 
-    record Import(Position at, List<String> module, List<String> names) implements Ast {}
+    record Import(Position at, List<String> module, List<ImportedName> names) implements Ast {}
+
+    /** @param alias what the declaration is called in this file, if its own name is taken */
+    record ImportedName(Position at, String name, Optional<String> alias) implements Ast {
+
+        public String known() {
+            return alias.orElse(name);
+        }
+    }
 
     // Declarations
 

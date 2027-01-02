@@ -100,11 +100,14 @@ class TestRunTest {
         "load()~ 'load' -> 'files' -> 'Files' for 'ComputerFiles' -> 'create_beside'",
         "with (Config(None)) { greet() }~ ``",
         "with (FixedClock(3)) { tick() }~ ``",
+        "const is_first = Moment < Moment~ 'Comparable' for 'Moment' -> 'read_clock'",
     })
     void findsTheWayOutside(String body, String way) {
         String declarations = """
-            import skl { Option, System, print }
+            import skl { Comparable, Option, Ordering, System, print }
             import skl.files { Files, memory_files }
+            record Moment
+            impl Comparable for Moment { fn compare(self, other: Self) -> Ordering { return read_clock().compare(0) } }
             fn load() using (files: Files) { files.info("a".to_path()) catch _ => None }
             record Config { user: Option<String> }
             provide fn config() -> Config using (system: System) { return Config(system.env("USER")) }
@@ -122,7 +125,7 @@ class TestRunTest {
             pure foreign fn twice(n: Int) -> Int
             """;
         String block = " a {\n" + body.replace(" | ", "\n") + "\n}";
-        String expected = way.isEmpty() ? "" : "a.kl:18:1: 'a' reaches the outside world: " + way + " (give a replacement with 'with', or write 'verify' instead of 'test')";
+        String expected = way.isEmpty() ? "" : "a.kl:20:1: 'a' reaches the outside world: " + way + " (give a replacement with 'with', or write 'verify' instead of 'test')";
         assertEquals(expected, findings(declarations + "test" + block));
         assertEquals("", findings(declarations + "verify" + block));
     }

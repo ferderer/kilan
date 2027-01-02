@@ -53,7 +53,7 @@ A result outside of the years 1 to 9999 is a defect, like an `Int` that becomes 
 
 ### 3.3 Calculating and comparing
 
-`+` and `<` work only with the built-in types ✔. The functions have names:
+`+` works only with the built-in numbers ✔. `<` and `==` work with all of these types. The functions have names:
 
 | Type | Functions |
 |---|---|
@@ -66,7 +66,7 @@ A result outside of the years 1 to 9999 is a defect, like an `Int` that becomes 
 - `to_utc` and `in_utc` need no database. They say in their name which place is meant.
 - **No `days(1)` for a `Duration`.** When clocks change, a day has 23 or 25 hours. `hours(24)` says what is meant, `plus_days` works with the calendar.
 - No `plus_years`: `plus_months(12 * n)`. No week of the year and no difference in months, until a program needs them.
-- All of them are `Comparable`. `first.compare(second) == Less` is hard to read for dates. **A question of its own:** should `<` work with every `Comparable`? That is a change of the type checker and is not part of this package.
+- All of them are `Comparable`, so `first < second` works for dates as for every such type (Core §9).
 
 ### 3.4 Texts
 

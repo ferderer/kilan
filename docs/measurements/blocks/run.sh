@@ -6,7 +6,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 repository=$(cd "$here/../../.." && pwd)
 foreign="$repository/docs/measurements/foreign"
 mkdir -p "$1" && cd "$1"
-mkdir kilan && cp -r "$repository/src" "$repository/pom.xml" "$repository/docs" "$repository/example" kilan
+# The state for which the patches were made; what they try is partly in the compiler since then
+mkdir kilan && git -C "$repository" archive 348e770 | tar x -C kilan
 (cd kilan && patch -s -p1 < "$foreign/prototype.patch" && patch -s -p1 < "$here/blocks.patch" && mvn -q -B -DskipTests package)
 cp -r "$here/page" "$here/query" "$here/mixed" "$here/compare" "$here/names" "$here/text" .
 cp -r "$here/blocks" .

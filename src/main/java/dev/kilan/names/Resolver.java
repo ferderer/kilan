@@ -153,26 +153,52 @@ final class Resolver {
             return;
         }
         checkDependency(statement, source);
-        for (String imported : statement.names()) {
+        for (ImportedName item : statement.names()) {
+            String imported = item.name();
+            Position at = item.at();
             Symbol symbol = find(source, imported);
             if (symbol == null) {
                 String owner = source.files().stream().map(f -> enumWith(f, imported)).filter(e -> e != null).findFirst().orElse(null);
-                error(statement.at(), "'" + name + "' does not declare '" + imported + "'",
+                error(at, "'" + name + "' does not declare '" + imported + "'",
                     owner != null ? "it is a variant; import '" + owner + "'"
                         : source.files().stream().anyMatch(f -> hasReceiver(f, imported)) ? "a function with 'self' needs no import, it belongs to its type"
                         : suggestion(imported));
             } else if (visibility(symbol.declaration()).isProvided()) {
-                error(statement.at(), "'" + imported + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
+                error(at, "'" + imported + "' is a 'provide' function", "only the compiler calls it; require its type with 'using'");
             } else if (visibility(symbol.declaration()) == Visibility.PRIVATE) {
-                error(statement.at(), "'" + imported + "' is not visible outside of '" + symbol.file().name() + "'", "mark it 'pub' there");
+                error(at, "'" + imported + "' is not visible outside of '" + symbol.file().name() + "'", "mark it 'pub' there");
             } else if (!source.isVisibleIn(module)) {
-                error(statement.at(), "'" + imported + "' is not visible here", "it is visible only " + source.describeReach());
-            } else if (declared(imported) != null) {
-                error(statement.at(), "'" + imported + "' is already declared or imported", "");
+                error(at, "'" + imported + "' is not visible here", "it is visible only " + source.describeReach());
+            } else if (item.alias().isPresent() && BASIC_TYPES.contains(item.known())) {
+                error(at, "'" + item.known() + "' is built in and cannot be another name for '" + imported + "'", "");
+            } else if (declared(item.known()) != null) {
+                error(at, "'" + item.known() + "' is already declared or imported", clash(item, symbol));
+            } else if (item.alias().isPresent() && isFree(item, symbol)) {
+                error(at, "the name '" + imported + "' is free here, so it needs no other one", "write '" + imported + "'");
             } else {
-                bring(symbol.file(), symbol.declaration());
+                bring(symbol.file(), symbol.declaration(), item.known());
             }
         }
+    }
+
+    private String clash(ImportedName item, Symbol symbol) {
+        if (declared(item.known()).declaration() == symbol.declaration()) {
+            return "";
+        }
+        return !item.known().equals(item.name()) ? "choose another name" : "give one of them another name, as in '" + item.name() + " as "
+            + (Character.isUpperCase(item.name().charAt(0)) ? "Other" : "other_") + item.name() + "'";
+    }
+
+    /** Whether nothing else has the name of the declaration in this file, so that an alias would only hide where it comes from. */
+    private boolean isFree(ImportedName item, Symbol symbol) {
+        return declared(item.name()) == null && file.syntax().imports().stream()
+            .noneMatch(i -> i.names().stream().anyMatch(n -> n != item && n.name().equals(item.name()) && !isSame(i, n, symbol)));
+    }
+
+    private boolean isSame(Import statement, ImportedName item, Symbol symbol) {
+        Module source = modules.get(Module.name(statement.module()));
+        Symbol other = source == null ? null : find(source, item.name());
+        return other != null && other.declaration() == symbol.declaration();
     }
 
     /** A package can be taken out of the application, so it imports only from itself and from the packages it depends on. */
@@ -200,9 +226,14 @@ final class Resolver {
 
     /** Adds a declaration under its name, together with the variants of an enum or the records of a union. */
     private void bring(SourceFile source, Declaration declaration) {
-        add(nameOf(declaration), new Symbol(source, declaration, null));
+        bring(source, declaration, nameOf(declaration));
+    }
+
+    /** @param known what the declaration is called in this file */
+    private void bring(SourceFile source, Declaration declaration, String known) {
+        add(known, new Symbol(source, declaration, null));
         if (declaration instanceof EnumDeclaration e) {
-            e.variants().forEach(v -> variants.computeIfAbsent(v.name(), k -> new TreeSet<>()).add(e.name()));
+            e.variants().forEach(v -> variants.computeIfAbsent(v.name(), k -> new TreeSet<>()).add(known));
         } else if (declaration instanceof TypeDeclaration t) {
             for (String member : members(t)) {
                 Symbol symbol = lookup(source, member);
@@ -934,8 +965,10 @@ final class Resolver {
         }
         for (Import statement : source.syntax().imports()) {
             Module target = modules.get(Module.name(statement.module()));
-            if (target != null && statement.names().contains(name) && find(target, name) != null) {
-                return find(target, name);
+            for (ImportedName item : statement.names()) {
+                if (target != null && item.known().equals(name) && find(target, item.name()) != null) {
+                    return find(target, item.name());
+                }
             }
         }
         return null;

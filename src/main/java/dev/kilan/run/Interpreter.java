@@ -1710,7 +1710,7 @@ public final class Interpreter {
     private Object compared(Binary condition, Frame frame) {
         Object left = Value.share(evaluate(condition.left(), frame));
         Object right = evaluate(condition.right(), frame);
-        if (!compare(condition.operator(), left, right)) {
+        if (!compare(condition, left, right, frame)) {
             throw new Defect(FAILED + ": " + quoted(left) + " " + condition.operator() + " " + quoted(right));
         }
         return null;
@@ -1799,7 +1799,7 @@ public final class Interpreter {
         }
         Object right = evaluate(binary.right(), frame);
         if (COMPARISONS.contains(binary.operator())) {
-            return compare(binary.operator(), left, right);
+            return compare(binary, left, right, frame);
         }
         return switch (binary.operator()) {
             case ".." -> new Value.Record(new Named(types.library(ITERATION, "Range"), List.of()), new Object[] {left, right});
@@ -1807,14 +1807,28 @@ public final class Interpreter {
         };
     }
 
-    private boolean compare(String operator, Object left, Object right) {
-        return switch (operator) {
+    private boolean compare(Binary binary, Object left, Object right, Frame frame) {
+        return switch (binary.operator()) {
             case "==" -> equal(left, right);
             case "!=" -> !equal(left, right);
-            case "<" -> compare(left, right) < 0;
-            case "<=" -> compare(left, right) <= 0;
-            case ">" -> compare(left, right) > 0;
-            default -> compare(left, right) >= 0;
+            case "<" -> order(binary, left, right, frame) < 0;
+            case "<=" -> order(binary, left, right, frame) <= 0;
+            case ">" -> order(binary, left, right, frame) > 0;
+            default -> order(binary, left, right, frame) >= 0;
+        };
+    }
+
+    /** Negative if the left value comes first. Every type except numbers, characters and bytes has its own 'compare'. */
+    private int order(Binary binary, Object left, Object right, Frame frame) {
+        Target compare = facts.target(binary);
+        if (compare == null) {
+            return compare(left, right);
+        }
+        Value.Variant order = (Value.Variant) call(resolve(binary, compare, frame.environment), Value.share(left), new Object[] {Value.share(right)});
+        return switch (order.name) {
+            case "Less" -> -1;
+            case "Equal" -> 0;
+            default -> 1;
         };
     }
 
