@@ -1,0 +1,54 @@
+package site;
+
+import java.util.List;
+
+public class BlogView extends OkyTemplate {
+    record Entry(String slug, String title, int words) {}
+
+    private final List<Entry> entries;
+
+    BlogView(List<Entry> entries) { this.entries = entries; }
+
+    void layout(String title, Content body) {`
+    <!doctype html>
+    <html lang="de">
+      <head>
+        <title>{title}</title>
+      </head>
+      <body>
+        <main>
+            {body}
+        </main>
+      </body>
+    </html>
+    `}
+
+    void badge(String text) {`<sl-badge>{attr(text)}</sl-badge>`}
+
+    @Override
+    protected void render() {
+        int words = entries.stream().mapToInt(Entry::words).sum();
+        layout("Blog", () -> {`
+        <h1>Blog</h1>
+        `if (entries.isEmpty()) {`
+        <p>Nothing yet</p>
+        `} else {`
+        <p>{entries.size()} entries, {words} words</p>
+        `}`
+        `for (Entry entry : entries) {`
+        <article>
+          <h2><a href="/blog/{attr(entry.slug())}" title="{attr(entry.title())}">{attr(entry.title())}</a></h2>
+          <p>`if (entry.words() > 1000) {`long`} else {`short`}`, `badge(entry.slug()
+            .replace("-", " "));`</p>
+        </article>
+        `}`
+        `});
+    }
+
+    public static void main(String[] a) throws Exception {
+        var out = new java.io.StringWriter();
+        new BlogView(List.of(new Entry("compile-time-templates", "Compile-time templates", 1250),
+            new Entry("x\" onmouseover=\"alert(1)", "<script>alert('a & b')</script>", 830))).render(out);
+        System.out.print(out);
+    }
+}

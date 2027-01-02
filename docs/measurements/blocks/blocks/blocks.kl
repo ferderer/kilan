@@ -1,0 +1,18 @@
+import skl.collections { Vector }
+
+// What a block consists of: text, a value in braces, and a place where code stands between two pieces.
+pub type Piece = Text | Hole | Code
+pub record Text { text: String }
+pub record Hole { function: String = "value", name: String = "" }
+pub record Code
+
+pub record Mistake { piece: Int, message: String }
+
+// What receives the blocks of a function: 'text' the text as it stands in the program, 'value' what stands in braces.
+pub trait BlockProcessor<T, E> {
+    fn text(self, text: String) raises E
+    fn value(self, value: T) raises E
+
+    // Runs while the program is compiled. It can change the texts and choose another function for a value, with a name that is known by then.
+    default fn parse(pieces: Vector<Piece>) -> Vector<Piece> | Mistake { return pieces }
+}

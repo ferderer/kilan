@@ -161,15 +161,23 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 **D4 Architecture rules.** Which imports are allowed, circular ones included. Independent.
 
+**D5 Last rules of the language.** All six comparisons through traits, `as` in imports for names that are taken, no `UnionInfo` for a union with two equal names (`Block-Models.md` §7). Independent.
+*Done when* Core contains them, and no rule in Core is open except those for modules.
+
+**D6 Blocks** (needs D5). `BlockProcessor` in `skl.blocks`, texts in backticks, `parse` while compiling, and the formatter (`Block-Models.md` §3 and §5). The processor for HTML is the package `dev.kilan.html`, which the web server (C5) uses first.
+*Done when* the page of the trial gives the same output as Okygraph, and an attribute without a value is left out.
+
 ### Later
 
-Blocks for HTML and SQL, `spec`, time zones, graphemes, upper and lower case, `Array<T, 7>`, `BitSet`, `AtomicInt`, incremental `check`.
-
-Open: `<` for every `Comparable`, not only for built-in types. Two dates now need `first.compare(second) == Less` (`Time-Models.md` §3.3).
+Time zones, graphemes, upper and lower case, `Array<T, 7>`, `BitSet`, `AtomicInt`, incremental `check`.
 
 ### Small decisions without a package
 
 The rules for modules (Core §11) are still a candidate. Their condition, a library written in Kilan, is met; they are confirmed after C3, which can still change them.
+
+### When the language is finished
+
+Two stages: **complete** when no rule is open any more, and **frozen** with version 1.0, after C5 and D2. From then on, no update breaks an old program (`Block-Models.md` §9). The first stage needs D5, D6, and the rules for modules after C3.
 
 ## 3. Order and state
 
@@ -197,7 +205,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | C1 | Done; Core §12.8 |
 | C2 | Done, without `Channel`; Core §12.8 |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
-| C3 | Decided, not implemented |
+| C3, D5, D6 | Decided, not implemented |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

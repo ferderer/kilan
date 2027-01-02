@@ -1,0 +1,4 @@
+pub record Paid { amount: Int }
+pub record Open
+pub type First = Paid | Open
+pub fn first() -> First { return Paid(1) }

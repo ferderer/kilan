@@ -1,0 +1,63 @@
+import blocks { Code, Hole, Mistake, Piece, Text }
+import html { Html }
+import skl { assert }
+import skl.collections { Vector }
+
+// '$' stands for a value and '#' for code between two pieces of text
+fn pieces(text: String) -> Vector<Piece> {
+    var pieces: Vector<Piece> = []
+    for part in text.replace("$", "\n$\n").replace("#", "\n#\n").split("\n") {
+        if part == "$" { pieces.add(Hole {}) } else if part == "#" { pieces.add(Code) } else if part != "" { pieces.add(Text(part)) }
+    }
+    return pieces
+}
+
+fn message(text: String) -> String {
+    return match Html.parse(pieces(text)) {
+        mistake: Mistake => "{mistake.piece}: {mistake.message}"
+        _ => ""
+    }
+}
+
+fn rewritten(text: String) -> String {
+    return match Html.parse(pieces(text)) {
+        _: Mistake => "mistake"
+        changed: Vector<Piece> => changed.iterator().map(piece => shown(piece)).fold("", (all, piece) => "{all}{piece}")
+    }
+}
+
+fn shown(piece: Piece) -> String {
+    return match piece {
+        Text(text) => text
+        hole: Hole => "[{hole.function} {hole.name}]"
+        Code => "#"
+    }
+}
+
+test finds_attributes {
+    assert(rewritten("<a href=\"$\" title='$'>$</a>") == "<a[attribute href][attribute title]>[value ]</a>")
+    assert(rewritten("<a href=\"/$/$\">") == "<a href=\"/[part ]/[part ]\">")
+    assert(rewritten("<a class=\"$ b\">") == "<a class=\"[part ] b\">")
+    assert(rewritten("<a class=\"#$#\">") == "<a class=\"#[part ]#\">")
+    assert(rewritten("<a# href=\"$\"#>") == "<a#[attribute href]#>")
+}
+
+test accepted {
+    assert(message("<p class=\"$ a\" title='$'>$</p><br>$") == "")
+    assert(message("<!-- a > b --> $ <script src=\"/a.js\"></script> $ <!doctype html> $") == "")
+    assert(message("a < b $ <input disabled value=\"$\"> $") == "")
+    assert(message("<script type=\"module\">if (a < b) \"</p>\"</script>$") == "")
+}
+
+test rejected {
+    assert(message("<a title=$>") == "1: the attribute 'title' needs quotes")
+    assert(message("<script>const name = '$'</script>") == "1: a value cannot stand in <script>; write it into a 'data-' attribute")
+    assert(message("<a onclick=\"go('$')\">") == "1: a value cannot stand in 'onclick', which contains code")
+    assert(message("<$>") == "1: a value cannot be the name of a tag or an attribute")
+    assert(message("<a $>") == "1: a value cannot be the name of a tag or an attribute")
+    assert(message("<p style=\"color: $\">") == "1: a value cannot stand in 'style', which contains code")
+    assert(message("<style>p \{ color: $ \}</style>") == "1: a value cannot stand in <style>; write it into a 'data-' attribute")
+    assert(message("<!-- $ -->") == "1: a value cannot stand in a comment")
+    assert(message("<p title=\"a>$</p>") == "2: the block ends inside of a tag or a comment")
+    assert(message("<p title=\"a") == "0: the block ends inside of a tag or a comment")
+}

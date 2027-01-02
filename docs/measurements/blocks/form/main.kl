@@ -1,0 +1,14 @@
+import form { Field, form_view }
+import html { html }
+import skl { None, Some }
+import skl.files { Console, IoError }
+
+fn main() using (console: Console) raises IoError {
+    const output = console.output()
+    with (html = html(text => output.write(text.bytes()))) {
+        form_view([
+            Field { name: "city", value: Some("St. \"Ada\" & Co"), is_required: true, hint: None, size: 20 },
+            Field { name: "note", value: Some(""), is_required: false, hint: Some("optional"), size: 40 },
+        ])
+    }
+}

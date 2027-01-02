@@ -1,0 +1,44 @@
+import html { Html, ToHtml }
+import skl.collections { Vector }
+import skl.files { IoError }
+
+pub record Entry { slug: String, title: String, words: Int }
+
+pub record Badge { text: String }
+
+impl ToHtml for Badge {
+    fn write_to(self) using (html: Html) raises IoError {`<sl-badge>{self.text}</sl-badge>`}
+}
+
+fn layout(title: String, body: fn() raises IoError) using (html: Html) raises IoError {`
+    <!doctype html>
+    <html lang="de">
+      <head>
+        <title>{title}</title>
+      </head>
+      <body>
+        <main>
+            `body()`
+        </main>
+      </body>
+    </html>
+`}
+
+pub fn blog_view(entries: Vector<Entry>) using (html: Html) raises IoError {
+    const words = entries.iterator().map(entry => entry.words).fold(0, (sum, count) => sum + count)
+    layout("Blog", () => {`
+        <h1>Blog</h1>
+        `if entries.is_empty() {`
+        <p>Nothing yet</p>
+        `} else {`
+        <p>{entries.size()} entries, {words} words</p>
+        `}`
+        `for entry in entries {`
+        <article>
+          <h2><a href="/blog/{entry.slug}" title="{entry.title}">{entry.title}</a></h2>
+          <p>`if entry.words > 1000 {`long`} else {`short`}`, {Badge(entry.slug
+            .replace("-", " "))}</p>
+        </article>
+        `}`
+    `})
+}

@@ -1,0 +1,130 @@
+import blocks { Code, Hole, Mistake, Piece, Text }
+import skl.collections { Vector }
+
+// Between two tags, in a tag, in the value of an attribute, in <script> or <style>, in a comment
+enum Place { Content, Tag, Attribute, Script, Comment }
+
+record State { place: Place, tag: String, attribute: String, quote: Char, word: String }
+
+// Finds the place of each value. An attribute that consists of one value goes to 'attribute' as a whole, with its name.
+pub fn parse_html(pieces: Vector<Piece>) -> Vector<Piece> | Mistake {
+    var result = pieces
+    var state = State { place: Content, tag: "", attribute: "", quote: ' ', word: "" }
+    for index in 0..pieces.size() {
+        match result[index] {
+            Text(text) => { for char in text.chars() { step(var state, char) } }
+            Code => {}
+            hole: Hole => {
+                const message = problem(state)
+                if message != "" { return Mistake { piece: index, message: message } }
+                if state.place == Attribute {
+                    const start = " {state.attribute}={state.quote}"
+                    const before = text_at(result, index - 1)
+                    const after = text_at(result, index + 1)
+                    if before.ends_with(start) && after.starts_with("{state.quote}") {
+                        result[index - 1] = Text(without_end(before, start))
+                        result[index] = Hole { function: "attribute", name: state.attribute }
+                        result[index + 1] = Text(without_start(after))
+                        enter(var state, Tag)
+                    } else {
+                        result[index] = Hole { function: "part" }
+                        state.word = "x"
+                    }
+                }
+            }
+        }
+    }
+    return state.place == Content ? result : Mistake { piece: pieces.size() - 1, message: "the block ends inside of a tag or a comment" }
+}
+
+// Empty if no text stands directly there.
+fn text_at(pieces: Vector<Piece>, index: Int) -> String {
+    if index < 0 || index >= pieces.size() { return "" }
+    return match pieces[index] {
+        Text(text) => text
+        _ => ""
+    }
+}
+
+fn without_start(text: String) -> String {
+    const chars = text.chars()
+    return chars.slice(chars.after(chars.begin()), chars.end())
+}
+
+fn without_end(text: String, end: String) -> String {
+    const chars = text.chars()
+    var position = chars.end()
+    for _ in end.chars() { position = chars.before(position) }
+    return chars.slice(chars.begin(), position)
+}
+
+fn problem(state: State) -> String {
+    return match state.place {
+        Content => state.word == "<" ? "a value cannot be the name of a tag or an attribute" : ""
+        Tag => "a value cannot be the name of a tag or an attribute"
+        Script => "a value cannot stand in <{state.tag}>; write it into a 'data-' attribute"
+        Comment => "a value cannot stand in a comment"
+        Attribute => match state.quote {
+            ' ' => "the attribute '{state.attribute}' needs quotes"
+            _ => state.attribute.starts_with("on") || state.attribute == "style" ? "a value cannot stand in '{state.attribute}', which contains code" : ""
+        }
+    }
+}
+
+// 'word' holds the characters since the last place where something could begin.
+fn step(var state: State, char: Char) {
+    match state.place {
+        Content => {
+            state.word = char == '<' ? "<" : (state.word == "" ? "" : "{state.word}{char}")
+            if state.word == "<!--" { enter(var state, Comment) }
+            if state.word.chars().count() == 2 && state.word != "<!" {
+                state.tag = is_letter(char) ? "{char}" : ""
+                state.place = is_letter(char) || char == '/' ? Tag : Content
+                state.word = is_letter(char) ? "<" : ""
+            }
+        }
+        Comment => {
+            state.word = char == '-' ? "{state.word}-" : (char == '>' ? "{state.word}>" : "")
+            if state.word.ends_with("-->") { enter(var state, Content) }
+        }
+        Script => {
+            state.word = char == '<' ? "<" : "{state.word}{char}"
+            if state.word == "</{state.tag}" {
+                enter(var state, Tag)
+                state.tag = "/"
+            }
+        }
+        Tag => {
+            if state.word == "<" && !char.is_space() && char != '>' {
+                state.tag = "{state.tag}{char}"
+            } else if char == '>' {
+                enter(var state, state.tag == "script" || state.tag == "style" ? Script : Content)
+            } else if char == '=' {
+                state.attribute = state.word
+                state.quote = ' '
+                enter(var state, Attribute)
+            } else {
+                state.word = char.is_space() ? "" : (state.word == "<" ? "" : "{state.word}{char}")
+            }
+        }
+        Attribute => {
+            if state.word == "" && (char == '"' || char == '\'') {
+                state.quote = char
+                state.word = "{char}"
+            } else if char == state.quote || state.quote == ' ' && char.is_space() {
+                enter(var state, Tag)
+            } else if state.quote == ' ' && char == '>' {
+                enter(var state, Content)
+            } else {
+                state.word = "x"
+            }
+        }
+    }
+}
+
+fn enter(var state: State, place: Place) {
+    state.place = place
+    state.word = ""
+}
+
+fn is_letter(char: Char) -> Bool { return 'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' }

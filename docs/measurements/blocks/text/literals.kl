@@ -1,0 +1,9 @@
+import skl { print }
+fn main() {
+    const plain = `C:\new "quoted" {1 + 1}`
+    print(plain)
+    print(`a`)
+    const both = 1 < 2 ? `yes` : `no`
+    const list = [`x`, `y`]
+    print("{both} {list}")
+}

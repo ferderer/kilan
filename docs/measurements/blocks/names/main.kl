@@ -1,0 +1,15 @@
+import a { First, first }
+import b { Second }
+import skl { print }
+import skl.inspection { UnionInfo }
+
+type Both = First | Second
+
+fn main() {
+    const both: Both = example()
+    print("{both} {name(both)}")
+}
+
+fn example() -> First { return first() }
+
+fn name<T: UnionInfo<M>, M>(value: T) -> String { return T.type_name() }

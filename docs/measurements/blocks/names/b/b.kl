@@ -1,0 +1,3 @@
+pub record Paid { note: String }
+pub record Closed
+pub type Second = Paid | Closed

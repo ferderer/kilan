@@ -1,0 +1,21 @@
+import html { Html, ToHtml }
+import skl { Option }
+import skl.collections { Vector }
+import skl.files { IoError }
+
+pub record Field { name: String, value: Option<String>, is_required: Bool, hint: Option<String>, size: Int }
+
+record Badge { text: String }
+
+impl ToHtml for Badge {
+    fn write_to(self) using (html: Html) raises IoError {`<b class="{self.text}">{self.text}</b>`}
+}
+
+pub fn form_view(fields: Vector<Field>) using (html: Html) raises IoError {`
+    <form action="/save">
+    `for field in fields {`
+      <input id="f-{field.name}" name="{field.name}" value="{field.value}" size='{field.size}' required="{field.is_required}" title="{field.hint}">
+      <p class="`if field.is_required {`{field.name}`}`">{Badge(field.name)}</p>
+    `}`
+    </form>
+`}
