@@ -278,6 +278,15 @@ class ProgramTest {
     }
 
     @Test
+    void acceptsCircularImports() {
+        assertEquals("", check(Map.of(
+            "customer/a.kl", "import order { OrderId, is_open }\npub record CustomerId { value: Int }\n"
+                + "pub record Customer { id: CustomerId, last: OrderId }\npub fn is_busy(c: Customer) -> Bool { return is_open(c.last) }",
+            "order/b.kl", "import customer { CustomerId }\npub record OrderId { value: Int }\n"
+                + "pub record Order { id: OrderId, customer: CustomerId }\npub fn is_open(id: OrderId) -> Bool { return id.value > 0 }")));
+    }
+
+    @Test
     void separatesTheReachOfEventsAndServices() {
         Map<String, String> sources = new TreeMap<>(Map.of(
             "sales/policy/service.kl", "pub trait Policies {}",

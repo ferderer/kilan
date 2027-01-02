@@ -710,7 +710,7 @@ At each level, distinguish configuration/composition, explicitly shared common d
 
 ### 9.2 Visibility and dependency policy
 
-**Baseline.** A directory is a module, and imports name the directory. `pub` reaches one level out, to the directory above the declaration's own and everything below it. In the `module.toml` of a directory, `public = true` extends this to the whole package or application, and `[package]` with its `export` list to other programs. A `pub` declaration names only types visible at least as far as itself. `Kilan-Core.md` §11 defines this. Special directories such as `common` and `config`, facade files, re-exports and a general ban on circular imports are not part of the language; project-specific rules are checked by architecture tests. The list below states the earlier considerations.
+**Baseline.** A directory is a module, and imports name the directory. `pub` reaches one level out, to the directory above the declaration's own and everything below it. In the `module.toml` of a directory, `public = true` extends this to the whole package or application, and `[package]` with its `export` list to other programs. A `pub` declaration names only types visible at least as far as itself. `Kilan-Core.md` §11 defines this. Special directories such as `common` and `config`, facade files, re-exports and a general ban on circular imports are not part of the language; a project that wants a boundary gives the directory a name (`Architecture-Models.md`). The list below states the earlier considerations.
 
 - Declarations are private by default. Public exports are explicit.
 - A module can expose selected declarations from its descendants; outside clients cannot reach through that boundary into hidden implementation details.
@@ -1360,7 +1360,7 @@ Use results to remove unnecessary features or revise prior decisions. The stated
 | O-04 | What guarantees can be achieved without programmer-written general lifetime annotations? | Main complexity trade-off versus Rust-like borrowing |
 | O-05 | When, if ever, is GC required, and how should optional managed storage interact with deterministic resources? | Runtime simplicity and realistic application design |
 | O-06 | What task model, scheduler, memory ordering and cancellation rules are appropriate? | Experiment 5; affects resource and capability safety |
-| O-07 | How are architecture rules written that go beyond visibility? | Compiler-enforced Recursive Modulith and extraction |
+| O-07 | Decided: no rules beyond visibility and the `[dependencies]` of named modules (`Architecture-Models.md`) | Takes precedence over this document |
 | O-08 | When may a trait be dispatched dynamically, and is `resource` more than a record with `Drop`? | Prevent redundant language mechanisms |
 | O-09 | What contextual resolution, conformance, dispatch and effect rules work across public APIs and callbacks? | Make DI statically predictable |
 | O-10 | How do error sets compose with stored callbacks, lazy iterators, traits and cancellation? | Ensure implicit propagation remains deterministic |

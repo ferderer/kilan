@@ -1,0 +1,242 @@
+diff --git a/src/main/java/dev/kilan/run/Interpreter.java b/src/main/java/dev/kilan/run/Interpreter.java
+index 1a35148..2f7e8ba 100644
+--- a/src/main/java/dev/kilan/run/Interpreter.java
++++ b/src/main/java/dev/kilan/run/Interpreter.java
+@@ -1559,7 +1559,7 @@ public final class Interpreter {
+ 
+     private Object list(ListLiteral list, Frame frame) {
+         Named type = (Named) exact(list, frame);
+-        Definition trait = types.library(COLLECTIONS, "FromItems");
++        Definition trait = types.library("skl.iteration", "FromItems");
+         Map<Type.Parameter, Type> arguments = argumentsOf(trait, type);
+         Type element = arguments.get(trait.parameters().getFirst());
+         Object[] items = new Object[list.items().size()];
+diff --git a/src/main/java/dev/kilan/types/Types.java b/src/main/java/dev/kilan/types/Types.java
+index 2bc18e5..90b971c 100644
+--- a/src/main/java/dev/kilan/types/Types.java
++++ b/src/main/java/dev/kilan/types/Types.java
+@@ -1229,7 +1229,7 @@ public final class Types {
+ 
+     /** What stands between '[' and ']' for a collection of this type, or null. */
+     Type elementOf(Type type, Position at) {
+-        Definition definition = library("skl.collections", "FromItems");
++        Definition definition = library("skl.iteration", "FromItems");
+         Named wanted = new Named(definition, List.of(new Variable("T", at)));
+         return fits(type, wanted) ? resolve(wanted.arguments().getFirst()) : null;
+     }
+diff --git a/src/main/resources/dev/kilan/skl/algorithms/order.kl b/src/main/resources/dev/kilan/skl/algorithms/order.kl
+index 3ef2853..68f412d 100644
+--- a/src/main/resources/dev/kilan/skl/algorithms/order.kl
++++ b/src/main/resources/dev/kilan/skl/algorithms/order.kl
+@@ -1,6 +1,6 @@
+ import skl { Comparable, Option, Ordering }
+-import skl.collections { Vector }
+-import skl.iteration { Bidirectional, Forward, Writable }
++import skl.iteration { Bidirectional, Forward, InputIterator, Writable }
++import skl.memory { Buffer, buffer }
+ 
+ pub fn swap<T>(var a: T, var b: T) {
+     const old = a
+@@ -63,17 +63,20 @@ pub fn is_sorted<T: Comparable, R: Forward<T>>(items: R) -> Bool {
+ pub fn sort<T: Comparable, R: Writable<T>>(var items: R) { sort_with(var items, (a, b) => a.compare(b)) }
+ 
+ pub fn sort_by<T, K: Comparable, E, R: Writable<T>>(var items: R, key: fn(T) -> K raises E) raises E {
+-    const keyed: Vector<Keyed<K, T>> = items.iterator().map(item => Keyed { key: key(item), value: item }).collect()
+-    put_back(var items, merge_sorted(keyed, (a, b) => a.key.compare(b.key)).iterator().map(item => item.value).collect())
++    var keyed = buffer<Keyed<K, T>>(items.iterator().count())
++    for item in items { keyed.push(Keyed { key: key(item), value: item }) }
++    put_back(var items, merge_sorted(keyed, (a, b) => a.key.compare(b.key)).iterator().map(item => item.value))
+ }
+ 
+ pub fn sort_with<T, E, R: Writable<T>>(var items: R, compare: fn(T, T) -> Ordering raises E) raises E {
+-    put_back(var items, merge_sorted(items.iterator().collect(), compare))
++    var copy = buffer<T>(items.iterator().count())
++    for item in items { copy.push(item) }
++    put_back(var items, merge_sorted(copy, compare).iterator())
+ }
+ 
+ record Keyed<K, T> { key: K, value: T }
+ 
+-fn put_back<T, R: Writable<T>>(var items: R, sorted: Vector<T>) {
++fn put_back<T, R: Writable<T>, I: InputIterator<T, none>>(var items: R, sorted: I) {
+     var position = items.begin()
+     for item in sorted {
+         items[position] = item
+@@ -82,28 +85,28 @@ fn put_back<T, R: Writable<T>>(var items: R, sorted: Vector<T>) {
+ }
+ 
+ // Merges sorted runs of doubling length.
+-fn merge_sorted<T, E>(items: Vector<T>, compare: fn(T, T) -> Ordering raises E) -> Vector<T> raises E {
++fn merge_sorted<T, E>(items: Buffer<T>, compare: fn(T, T) -> Ordering raises E) -> Buffer<T> raises E {
+     var source = items
+     var length = 1
+-    while length < source.size() {
+-        var target: Vector<T> = []
++    while length < source.length() {
++        var target = buffer<T>(source.length())
+         var first = 0
+-        while first < source.size() {
+-            const middle = smaller(first + length, source.size())
+-            const last = smaller(middle + length, source.size())
++        while first < source.length() {
++            const middle = smaller(first + length, source.length())
++            const last = smaller(middle + length, source.length())
+             var left = first
+             var right = middle
+             while left < middle && right < last {
+                 if compare(source[right], source[left]) == Less {
+-                    target.add(source[right])
++                    target.push(source[right])
+                     right += 1
+                 } else {
+-                    target.add(source[left])
++                    target.push(source[left])
+                     left += 1
+                 }
+             }
+-            for index in left..middle { target.add(source[index]) }
+-            for index in right..last { target.add(source[index]) }
++            for index in left..middle { target.push(source[index]) }
++            for index in right..last { target.push(source[index]) }
+             first = last
+         }
+         source = target
+diff --git a/src/main/resources/dev/kilan/skl/collections/deque.kl b/src/main/resources/dev/kilan/skl/collections/deque.kl
+index e1eaf6f..3db9dd9 100644
+--- a/src/main/resources/dev/kilan/skl/collections/deque.kl
++++ b/src/main/resources/dev/kilan/skl/collections/deque.kl
+@@ -1,5 +1,5 @@
+ import skl { Equatable, Option, ToText }
+-import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess, Writable }
++import skl.iteration { Bidirectional, Forward, FromItems, InputIterator, RandomAccess, Writable }
+ 
+ // A sequence that grows and shrinks quickly at both ends.
+ //
+diff --git a/src/main/resources/dev/kilan/skl/collections/literals.kl b/src/main/resources/dev/kilan/skl/collections/literals.kl
+index 03f3989..2aeff10 100644
+--- a/src/main/resources/dev/kilan/skl/collections/literals.kl
++++ b/src/main/resources/dev/kilan/skl/collections/literals.kl
+@@ -1,7 +1 @@
+-import skl.iteration { InputIterator }
+-
+-pub trait FromItems<T> {
+-    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E
+-}
+-
+ pub record Entry<K, V> { key: K, value: V }
+diff --git a/src/main/resources/dev/kilan/skl/collections/map.kl b/src/main/resources/dev/kilan/skl/collections/map.kl
+index b478f27..82f18b6 100644
+--- a/src/main/resources/dev/kilan/skl/collections/map.kl
++++ b/src/main/resources/dev/kilan/skl/collections/map.kl
+@@ -1,5 +1,5 @@
+ import skl { Equatable, None, Option, ToText }
+-import skl.iteration { Forward, InputIterator }
++import skl.iteration { Forward, FromItems, InputIterator }
+ 
+ // Keeps the order in which the keys were added.
+ //
+diff --git a/src/main/resources/dev/kilan/skl/collections/queue.kl b/src/main/resources/dev/kilan/skl/collections/queue.kl
+index 770f203..aa1b323 100644
+--- a/src/main/resources/dev/kilan/skl/collections/queue.kl
++++ b/src/main/resources/dev/kilan/skl/collections/queue.kl
+@@ -1,6 +1,6 @@
+ import skl { Comparable, Equatable, Option, Ordering, ToText }
+ import skl.algorithms { sort_with }
+-import skl.iteration { InputIterator }
++import skl.iteration { FromItems, InputIterator }
+ 
+ // Returns the smallest item first, and equal ones in the order in which they were added. 'Reversed' turns this around.
+ //
+diff --git a/src/main/resources/dev/kilan/skl/collections/sorted.kl b/src/main/resources/dev/kilan/skl/collections/sorted.kl
+index 78a572b..2a17bf9 100644
+--- a/src/main/resources/dev/kilan/skl/collections/sorted.kl
++++ b/src/main/resources/dev/kilan/skl/collections/sorted.kl
+@@ -1,6 +1,6 @@
+ import skl { Comparable, Equatable, None, Option, Ordering, ToText }
+ import skl.algorithms { lower_bound, upper_bound }
+-import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess }
++import skl.iteration { Bidirectional, Forward, FromItems, InputIterator, RandomAccess }
+ 
+ // Keeps its entries in the order of their keys. A range of keys lies between two positions:
+ // prices.between(prices.lower_bound(from), prices.lower_bound(to))
+diff --git a/src/main/resources/dev/kilan/skl/collections/text.kl b/src/main/resources/dev/kilan/skl/collections/text.kl
+index 25336cb..14d3e8b 100644
+--- a/src/main/resources/dev/kilan/skl/collections/text.kl
++++ b/src/main/resources/dev/kilan/skl/collections/text.kl
+@@ -1,5 +1,5 @@
+ import skl { Option }
+-import skl.iteration { InputIterator }
++import skl.iteration { FromItems, InputIterator }
+ import skl.memory { Buffer, buffer }
+ 
+ pub fn join(self: Vector<String>, separator: String) -> String {
+diff --git a/src/main/resources/dev/kilan/skl/collections/vector.kl b/src/main/resources/dev/kilan/skl/collections/vector.kl
+index 7bdc2f2..d59e1b8 100644
+--- a/src/main/resources/dev/kilan/skl/collections/vector.kl
++++ b/src/main/resources/dev/kilan/skl/collections/vector.kl
+@@ -1,5 +1,5 @@
+ import skl { Equatable, Option, ToText }
+-import skl.iteration { Bidirectional, Forward, InputIterator, RandomAccess, Writable }
++import skl.iteration { Bidirectional, Forward, FromItems, InputIterator, RandomAccess, Writable }
+ import skl.memory { Buffer, buffer }
+ 
+ pub opaque record Vector<T> { items: Buffer<T> }
+diff --git a/src/main/resources/dev/kilan/skl/iteration/iterator.kl b/src/main/resources/dev/kilan/skl/iteration/iterator.kl
+index 21f0526..9cc27ab 100644
+--- a/src/main/resources/dev/kilan/skl/iteration/iterator.kl
++++ b/src/main/resources/dev/kilan/skl/iteration/iterator.kl
+@@ -1,5 +1,4 @@
+ import skl { Comparable, Option, Ordering }
+-import skl.collections { FromItems }
+ 
+ // One pass that can fail, such as reading a file. What allows several passes is a 'Forward'.
+ pub trait InputIterator<T, E> {
+@@ -176,3 +175,7 @@ impl<T, E, I: InputIterator<T, E>> InputIterator<Indexed<T>, E> for IndexIterato
+         }
+     }
+ }
++
++pub trait FromItems<T> {
++    fn from_items<E, I: InputIterator<T, E>>(items: I) -> Self raises E
++}
+diff --git a/src/main/resources/dev/kilan/skl/memory/buffer.kl b/src/main/resources/dev/kilan/skl/memory/buffer.kl
+index bead875..76aed23 100644
+--- a/src/main/resources/dev/kilan/skl/memory/buffer.kl
++++ b/src/main/resources/dev/kilan/skl/memory/buffer.kl
+@@ -1,5 +1,4 @@
+ import skl { Option }
+-import skl.collections { Vector }
+ import skl.iteration { Bidirectional, Forward, RandomAccess, Writable }
+ 
+ // A sequence of values with a fixed capacity. All collections are built on it.
+@@ -49,11 +48,13 @@ pub fn resized<T>(self: Buffer<T>, capacity: Int) -> Buffer<T> {
+ pub pure foreign fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> Buffer<T>
+ 
+ // All elements in one buffer.
+-pub fn joined<T>(parts: Vector<Buffer<T>>) -> Buffer<T> {
+-    const filled: Vector<Buffer<T>> = parts.iterator().filter(part => !part.is_empty()).collect()
+-    if filled.size() == 1 { return filled[0] }
+-    var result = buffer<T>(filled.iterator().fold(0, (sum, part) => sum + part.length()))
+-    for part in filled { for element in part { result.push(element) } }
++pub fn joined<T, R: Forward<Buffer<T>>>(parts: R) -> Buffer<T> {
++    const length = parts.iterator().fold(0, (sum, part) => sum + part.length())
++    var result = buffer<T>(length)
++    for part in parts {
++        if part.length() == length { return part }
++        for element in part { result.push(element) }
++    }
+     return result
+ }
+ 
+diff --git a/src/main/resources/dev/kilan/skl/output.kl b/src/main/resources/dev/kilan/skl/output.kl
+index 34e099b..00d82a9 100644
+--- a/src/main/resources/dev/kilan/skl/output.kl
++++ b/src/main/resources/dev/kilan/skl/output.kl
+@@ -1,5 +1,5 @@
+-import skl.collections { Entry, FromItems, Vector }
+-import skl.iteration { InputIterator }
++import skl.collections { Entry, Vector }
++import skl.iteration { FromItems, InputIterator }
+ 
+ // Names and simple values that accompany an error into logs and responses.
+ pub opaque record Context { entries: Vector<Entry<String, ContextValue>> }
