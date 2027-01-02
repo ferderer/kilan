@@ -1,6 +1,6 @@
 # Models of Foreign Functions
 
-**Draft · 2027-01-02 · decided by the author. Nothing is implemented yet**
+**Draft · 2027-01-02 · decided by the author. Nothing is implemented yet. `Kilan-Core.md` §11.6 has the rules**
 
 Questions: how does a foreign function find its implementation on each platform, what may cross the border, how is the implementation delivered, and what happens if a platform is missing?
 
@@ -240,7 +240,7 @@ name = "dev.kilan.kafka"
 
 ## 9. The library has one privilege
 
-Core §11 says that the SKL uses the same mechanism and has no privileges. This is not quite true today: its foreign functions are a `switch` in the interpreter ⚙, and 24 of them cannot be written outside of the compiler (§2).
+The SKL should use the same mechanism as any other package. Today it does not: its foreign functions are a `switch` in the interpreter ⚙, and 24 of them cannot be written outside of the compiler (§2).
 
 > Only packages whose name belongs to the compiler can declare a foreign function without an implementation beside it. The compiler supplies it.
 
@@ -254,12 +254,6 @@ Core §11 says that the SKL uses the same mechanism and has no privileges. This 
 - Copying takes time: about 30 ns for a record of 100 bytes, 2 µs for 10,000 bytes (§4.1).
 - A library with callbacks needs a thread and two queues in its adapter.
 - A foreign function that waits must end when its task is cancelled. On the JVM, this is an interrupt, to which not every library reacts. **Open** until the web server (C5), which needs it first.
-
-## 10. What changes in Core
-
-- §11: a foreign function finds its implementation in a file beside it, which the compiler checks. `foreign = true` is dropped.
-- §11: the SKL has one privilege, §9 of this document. The eighth foundation in `CLAUDE.md` says so as well.
-- §12.8: `impl ThreadSafe` is possible in a package with an implementation in another language.
 
 ## Sources
 

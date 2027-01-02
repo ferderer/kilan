@@ -13,11 +13,21 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); tests (§12.7) |
 | **Stage 3** | Tasks (§12.8) |
-| **Later** | Language blocks (`Block-Models.md`) |
+| **Later** | `Array<T, 7>`, graphemes, time zones |
+
+**Decided, but not implemented yet:**
+
+| Rules | Work package |
+|---|---|
+| §11 except for imports, `kilan api`, and §11.3 inside of one application; `[replaces]` and the reach of `provide` in §12.3; `[test-dependencies]` in §12.7; `impl ThreadSafe` in §12.8; functions of a type and a trait with the same name (§9), also for `at` and `place` of `Buffer` (§8.4); C-150 to C-168 | C3 |
+| `View` (§8.4); C-169, C-170 | B6 |
+| Texts in backticks (§12.11); C-171 to C-178 | D6 |
+
+Until C3, the prototype knows only `module.toml`, with a table `[package]` and `foreign = true`. Examples with backticks are not checked by a test until D6.
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
 
-Until stage 2, `print` is an ordinary function that needs no access. This is a temporary exception.
+Until package B5, `print` is an ordinary function that needs no access. This is a temporary exception.
 
 ## 2. Lexical rules
 
@@ -35,7 +45,7 @@ A newline does not end a statement if
 - the line ends with a comma, an opening bracket, `=`, `=>`, `->`, `?`, `:` or a binary operator, except `>`, which also ends type arguments, or
 - the next line starts with a bracket that closes, with `{`, `.`, `->`, `?`, `:`, `using`, `raises`, `catch` or `else`.
 
-**Literals.** `42`, `1_000`, `19.90`, `1.5e0`, `true`, `'a'`, `b'a'`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\r`, `\\`, `\"`, `\{` and `\}`, and `\u{E4}` for any character by its number. A `Char` has `\'` instead of the last three. A `Byte` is one ASCII character or two hexadecimal digits: `b'\xFF'`.
+**Literals.** `42`, `1_000`, `19.90`, `1.5e0`, `true`, `'a'`, `b'a'`, `"text"`. Strings interpolate expressions: `"Hello {name}"`. An interpolation contains no braces and no further interpolation; plain strings are allowed: `"{names.join(", ")}"`. A string ends on the line where it starts. Escapes are `\n`, `\t`, `\r`, `\\`, `\"`, `\{` and `\}`, and `\u{E4}` for any character by its number. A `Char` has `\'` instead of the last three. A `Byte` is one ASCII character or two hexadecimal digits: `b'\xFF'`. Texts over several lines stand in backticks (§12.11).
 
 **Comments.** `//` to the end of the line.
 
@@ -92,6 +102,7 @@ import skl.collections { Map, Vector }
 | Type arguments that may differ (§9) | `Some`, `Ok`, `Err` |
 | Check of what can be bound to a scope | `Value` |
 | Check of what may enter a task (§12.8) | `ThreadSafe` |
+| Text in backticks (§12.11) | `BlockProcessor` in `skl.blocks` |
 
 They are otherwise ordinary declarations without special rules. The other examples in this document omit imports.
 
@@ -757,15 +768,14 @@ pub pure foreign fn buffer<T>(capacity: Int) -> Buffer<T>
 
 pub pure foreign fn capacity<T>(self: Buffer<T>) -> Int
 pub pure foreign fn length<T>(self: Buffer<T>) -> Int
-pub pure foreign fn at<T>(self: Buffer<T>, index: Int) -> T
-pub pure foreign fn place<T>(var self: Buffer<T>, index: Int) -> var T
 pub pure foreign fn push<T>(var self: Buffer<T>, value: T)
 pub pure foreign fn pop<T>(var self: Buffer<T>) -> T
 ```
 
-- Only elements that were added can be read. There are no uninitialised values.
+- Elements are read and changed with `buffer[index]`, through `RandomAccess` and `Writable`. Only elements that were added can be read. There are no uninitialised values.
 - An index outside of the length, `push` to a full buffer and `pop` from an empty one are defects.
 - Like every value, a buffer behaves like a copy when it is assigned. All functions except `buffer` take constant time as long as no other variable holds the same value.
+- **`buffer.slice(first, last)` is a `View<T>`:** a part of the buffer without a copy of its elements. It is an ordinary value and `RandomAccess`. Whoever changes the buffer afterwards changes a copy, and the view keeps the old content. `to_string` and the writing of files accept a `View<Byte>` as well. `Tensor-Models.md` §4 has the reasons.
 
 ### 8.5 Collections
 
@@ -817,7 +827,7 @@ pub fn maximum<T: Comparable>(a: T, b: T) -> T {
 - Type arguments must match exactly. A `Vector<Circle>` is not a `Vector<Shape>`, although every `Circle` is a `Shape`. Only `Option` and `Result` fit if their content does: an `Option<Circle>` fits an `Option<Shape>`, and a `Result<Int, IoError>` a `Result<Int, IoError | ParseError>`. Other types are converted by the program, for example with `match`.
 - A trait stands only after the colon of a type parameter, in an `impl`, and in `using` and `provide`, where the compiler knows the one type that is meant. It cannot be the type of a field, a variable or a type argument: a record that contains a service has a type parameter for it, `record PolicyService<R> { repo: R }`. Several types that are chosen at run time are a union.
 - A function in a trait can have a body, which can use only what the trait and those it builds on promise. Without `default` it is fixed: no `impl` can replace it. With `default` it applies to every type whose `impl` does not define the function itself. Functions without a body must be implemented.
-- If two traits of a type have a function of the same name, a call with a dot is a compile error.
+- If two traits of a type have a function of the same name, or a trait and the type itself, a call with a dot is a compile error. Otherwise, a library could change what a program does by adding a function. Only the traits of `skl.inspection` step back: an enum can have a function `variant` of its own.
 - A function of a trait without `self` is called on the type: `C.from_items(items)` for a type parameter `C: FromItems<T>`.
 - A type parameter stands for a type or for a set of errors (§10.4), not for a generic type. **Later:** numbers, as in `Array<T, 7>`.
 - Generic code can depend on a type only through traits. It cannot ask which type a parameter stands for.
@@ -950,13 +960,13 @@ fn error_response<E: WebError>(error: E) -> Response {
 
 `PaymentError` satisfies `WebError` because `ErrorInfo` does, and a union of errors satisfies it if all its members do. A handler with any other error cannot be registered.
 
-## 11. Modules
+## 11. Modules and packages
 
-A directory is a module. Its name follows from its path: `policy/creation/` is `policy.creation`. How its declarations are spread over files does not matter to others.
+A directory is a module. How its declarations are spread over files does not matter to others.
 
 ```kl
-import common { Money }
 import policy { Policies, PolicyCreated }
+import dev.kilan.http { Request }
 ```
 
 An import names each declaration. There is no `*` and no passing on of imported names. A function with `self` needs no import; it belongs to its type.
@@ -971,12 +981,62 @@ import dev.b { Paid as OtherPaid, open as open_other }
 - A name is taken by another import, by a declaration of the file, or by a `pub` declaration of its directory. If it is free, `as` is a compile error. A search for a name therefore finds every use, except where two things have the same name.
 - The other name holds everywhere in the file. The type itself keeps its own: messages and `type_name()` show `Paid`.
 
-**Visibility.** A declaration is visible only in its own file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it.
+`Package-Models.md`, `Version-Models.md` and `Foreign-Models.md` have the reasons for the rules on packages, and describe the store and the commands.
+
+### 11.1 Projects, applications and packages
+
+| Term | What it is | Recognised by | Can be used |
+|---|---|---|---|
+| **Module** | A directory | – | As §11.3 says |
+| **Named module** | A module with dependencies of its own | `module.toml` with a `name` | In the whole project |
+| **Package** | A named module for everybody | `package.toml` with a `name` | Everywhere |
+| **Application** | A program | `main.kl`; settings in `app.toml` | By nobody |
+| **Project** | What is developed together | `project.toml` | – |
+
+- What applies to named modules applies to packages as well.
+- **A directory belongs to the nearest `project.toml` above it.** Without one, an application or a named module is a project of its own. A `project.toml` is a border in both directions: the project around it neither finds the modules below it nor checks them.
+- A directory has only one of `app.toml`, `package.toml` and `module.toml`. `project.toml` can stand beside each of them.
+- **Each file contains only what fits its kind:**
+
+| Setting | `project.toml` | `app.toml` | `package.toml` | `module.toml` |
+|---|---|---|---|---|
+| `kilan`, common `version`, `[sources]` | ✓ | | | |
+| `name`, `export`, `[java]` | | | ✓ | ✓ |
+| `version`, `include` | | | ✓ | |
+| `public` | | | | ✓, without `name` |
+| `[dependencies]`, `[test-dependencies]` | | ✓ | ✓ | ✓, with `name` |
+| `[uses]`, `[replaces]`, `[overrides]` | for modules that belong to no application | ✓ | | |
+
+- A file that belongs neither to an application nor to a named module is an error. Its module would have no name.
+
+A program starts with `main` in `main.kl`. If it ends with an error, the exit code is not zero. A single file with `main` is a program, too.
+
+### 11.2 Names
+
+**A module is called like the nearest named module above it, followed by the path inside of it.** Without one, the name starts at the directory of the application.
+
+```text
+negotex/
+    project.toml
+    runtime/api/package.toml     name = "dev.negotex.runtime.api"
+    runtime/api/events/          dev.negotex.runtime.api.events
+    apps/cli/main.kl
+    apps/cli/users/              users
+```
+
+- An import contains the whole name, also inside of the module itself. The line stays the same wherever the package is: in the project, installed, or in a store.
+- The directory of an application has no name, so other directories cannot import from it. What all parts need is in a directory such as `common/`.
+- The name of a named module consists of lowercase letters, digits, `_` and dots. Names without a dot belong to the compiler, such as `skl`.
+- Two modules with the same name in one project are an error, as is a name that fits into two named modules.
+
+### 11.3 Visibility
+
+A declaration is visible only in its own file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it.
 
 ```text
 policy/
-    service.kl          pub -> visible in the whole program
-    events.kl           pub -> visible in the whole program
+    service.kl          pub -> visible in the whole application
+    events.kl           pub -> visible in the whole application
     common/
         domain.kl       pub -> visible in policy/
     creation/
@@ -985,18 +1045,18 @@ policy/
 
 - Files of the same directory see each other's `pub` declarations without an import. A `pub` name is therefore unique in its directory, and no other file there can declare it.
 - The interface of a module consists of its `pub` declarations; `kilan api . policy` lists them. What lies deeper is hidden from outside. No file or directory has a special name or role, `common` included.
-- The root directory has no name, so other directories cannot import from it. What all parts need is in a directory such as `common/`.
 
-**Reach of a module.** The file `module.toml` in a directory extends the reach of its `pub` declarations:
+**Reach of a module.** A file with settings extends the reach of the `pub` declarations in its directory:
 
-| `module.toml` | `pub` is visible |
+| In the directory | `pub` is visible |
 |---|---|
-| None | One level out |
-| `public = true` | In the whole package, or in the whole application outside of packages |
-| `[package]` | Everywhere, also in other programs |
+| Nothing | One level out |
+| `module.toml` with `public = true` | In the whole application or named module to which it belongs |
+| `module.toml` with a `name` | In the whole project |
+| `package.toml` | Everywhere |
 
 ```toml
-[package]
+# package.toml
 name = "dev.ferderer.policy"
 version = "1.2.0"
 export = ["events", "creation.forms"]
@@ -1005,11 +1065,8 @@ export = ["events", "creation.forms"]
 "dev.ferderer.money" = "2.0"
 ```
 
-- The setting applies to the files directly in the directory, not to directories below it. `pub` is still required.
-- `export` lists the modules of a package that are visible everywhere, besides the package directory itself. It names whole modules, never single declarations.
-- From outside, only exported modules of a package can be imported, also within the same application. `public = true` ends at the border of the package.
-- Name and version of a package are required; `export` is optional. The root directory can state `[dependencies]` without being a package.
-- A package can be taken out of the application. All files in its directory and below therefore import only from there, from packages listed in its `[dependencies]` and from the SKL.
+- The reach applies to the files directly in the directory, not to directories below it. `pub` is still required.
+- `export` lists the modules inside of a named module that reach as far as the named module itself. It names whole modules, never single declarations. From outside, no others can be imported.
 - The reach is a property of the module, never of a single declaration. Declarations that reach further than their neighbours get a directory of their own:
 
 ```text
@@ -1020,9 +1077,7 @@ sales/policy/
         events.kl       pub -> visible in the whole application
 ```
 
-**Open:** how a program imports from a package that is not part of it, and which versions satisfy a dependency.
-
-**Candidate:** all of these rules, until the SKL is written and has confirmed them.
+**Candidate:** the rules of this section, until C3 is implemented and has confirmed them.
 
 **Complete interfaces.** A `pub` declaration names only types that are visible at least as far as itself. This covers fields (except those of opaque records), members of unions, underlying types, bounds and signatures, but not the bodies of functions. Whoever sees a declaration can therefore also use it.
 
@@ -1031,21 +1086,115 @@ sales/policy/
 - Under an opaque record it names the traits that the compiler adds: `// Equatable, Hashable`. They follow from fields that nobody else sees. What is missing there, such as `ThreadSafe`, does not hold.
 - `--uses` prints what the module uses from others in the same form, followed by the places at which an error leaves one of its functions.
 
-**Foreign functions.** A `foreign` function has a signature but no body. It is implemented outside of Kilan:
+Everything else, such as layers, dependencies between use cases or circular imports inside of an application, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
 
-```kl
-pub foreign fn print(text: String)
+### 11.4 Dependencies
+
+Applications and named modules name in `[dependencies]` what they import from. The SKL needs no entry.
+
+```toml
+# app.toml
+[dependencies]
+"dev.negotex.kafka" = "project"
+"dev.kilan.http" = "1.0"
+
+[test-dependencies]
+"dev.kilan.testing" = "1.0"
 ```
 
-- The compiler checks calls like any others, but has to trust the signature: types, `raises` and effects are a promise. This is the only place where the guarantees of the language end.
+| Value | The package comes from |
+|---|---|
+| `"1.0"` | A store: the central one, or the one that `[sources]` names |
+| `"project"` | The project. The only possible value for its modules |
+| `"local"` | This computer, where `kilan install` has put it |
+| `"../guard4j"` | A directory |
+
+- **Only what stands there can be imported,** also if another package brings it along, and also if it lies in the same project or below the same directory. A named module can therefore be taken out of its surroundings.
+- Named modules cannot depend on each other in a circle.
+- A package cannot depend on a module of the project that is no package. Nobody outside could compile it.
+- **`[test-dependencies]`** can be used only by tests and by declarations that only tests reach. Circles are allowed here. A package stands in one of the two tables, not in both.
+
+**Versions.** `"1.4.2"` means: at least this version, and below the next incompatible one. The first number that is not zero counts incompatible changes, so this is everything up to 2.0.0, and for `"0.4"` up to 0.5.0. There are no ranges and no upper limits. `kilan publish` compares the interface with the version before and rejects a number that is too small.
+
+- **Each package exists once in a program,** in the highest version that is asked for. If two packages need incompatible ones, this is an error. The application can decide it: `"dev.a" = ["dev.money 1.0.0 -> 2.0.0"]` in `[overrides]` replaces the requirement of `dev.a`. An entry without an effect is an error.
+- **The lock file** has a line with version and checksum for each package from a store: `app.lock` of an application, `project.lock` for everything else. A package that is missing in it and another checksum are errors. Only `kilan add` and `kilan update` change it.
+- `kilan = "0.3"` in `project.toml` states the oldest version of Kilan that is enough.
+
+### 11.5 Access and replaced services
+
+Signatures show access to the outside world, but not what a package needs inside of its `provide` functions. Therefore, the application states what packages from outside may do:
+
+```toml
+# app.toml
+[uses]
+"dev.kilan.http" = ["skl.time.Clock", "dev.kilan.net.Network"]
+"dev.kilan.net" = ["foreign"]
+
+[replaces]
+"dev.example.web" = ["skl.System"]
+```
+
+- **`[uses]`** names the services from packages with foreign functions, such as `Files` and `Clock`, that the signatures of a package require, and `foreign` if it contains foreign functions itself. A service that is built from others does not count.
+- **`[replaces]`** names the services with a `default provide` of another package that a `provide` function of this package replaces (§12.3).
+- The entry belongs to the package that requires or replaces the service, also if the application needs it only indirectly. Modules of the project need no entry.
+- A missing entry is an error that shows the way, and so is one that is not needed. `kilan add` and `kilan update` ask and write the entries.
+- What the application itself passes to a package, such as a callback that reads a file, does not count.
+
+### 11.6 Foreign functions
+
+A `foreign` function has a signature but no body. It is implemented in a file beside the one that declares it:
+
+```text
+net/
+    package.toml
+    net.kl          the declarations
+    Net.java        for the JVM and the interpreter
+    net.c           for native programs; or net.cpp
+    net.js          for the browser
+```
+
+```kl
+pub record Problem { message: String }
+pub enum NetworkError: Problem { Refused, UnknownHost, Interrupted }
+
+pub opaque record Connection { handle: Int }
+
+impl Resource for Connection {
+    fn cleanup(self) { close(self.handle) }
+}
+
+pub fn connect(host: String, port: Int) -> Connection raises NetworkError {
+    return Connection(open(host, port))
+}
+
+foreign fn open(host: String, port: Int) -> Int raises NetworkError
+foreign fn close(connection: Int)
+```
+
+- **Nothing about the implementation is written at the function.** `open` is the static method `open` of the class `Net`, in the Java package with the name of the module. In C, the name of the module stands in front: `dev_example_net_open`.
+- The name of the class follows the spelling of Java: `http_client.kl` has `HttpClient.java`.
+- **Only these types can cross the border:**
+
+| Kilan | Java | C | JavaScript |
+|---|---|---|---|
+| `Bool` | `boolean` | `bool` | `boolean` |
+| `Int` | `long` | `int64_t` | `bigint` |
+| `Float` | `double` | `double` | `number` |
+| `String` | `String` | `kl_bytes` in UTF-8 | `string` |
+| `Buffer<Byte>`, as an argument also `View<Byte>` | `byte[]` | `kl_bytes` | `Uint8Array` |
+| `Option` of a `String` or a `Buffer<Byte>` | the same or `null` | `bytes == NULL` | the same or `null` |
+| No result | `void` | `void` | nothing |
+
+- There are no records, no type parameters, no `var`, no `using` and no functions. An object of the other side is an `Int` in an opaque record. Nobody outside can change a value of Kilan.
+- **Errors.** An exception with the name of a variant is this error, and its fields are those of the error. Every other exception is a defect.
+- **The compiler compares declaration and implementation** as far as the other language allows it: whether the file and the function exist, their types, and the exceptions against `raises`. What comes back is checked when the program runs: `null` without an `Option`, a `Float` that is not finite and a text that is not valid are defects.
+- **What remains a promise:** that the function does what its name says, that `pure` is true, and that several tasks can call it at once. This is the only place where the guarantees of the language end.
 - **Every foreign function counts as access to the outside world, unless it states `pure`.** `pure foreign fn` promises that its result and what it changes depend only on its arguments. For all other functions the compiler finds out whether they reach the outside world. Reading a clock counts as well.
-- A package that declares foreign functions states `foreign = true` at the top of its `module.toml`; for the application itself, the root directory does. What is foreign in a program can therefore be found without reading the code.
-- The SKL uses the same mechanism and has no privileges. It needs foreign functions only for `Buffer`, for access to the content of a `String`, for converting between basic types and for access to the operating system.
-- **Open:** how a foreign function is connected to its implementation on each platform, and which types its signature may contain.
+- **Platforms.** A file that exists must implement all functions. A package supports a platform if every one of its files with foreign functions has an implementation for it. An application gets an error only if it reaches a function that has none for its platform.
+- **Java libraries** stand in `[java]` of the package that connects them, with exact versions and complete: `"org.postgresql:postgresql" = "42.7.4"`. Without an implementation in Java, the table is an error.
+- **The SKL has one privilege:** only packages whose name belongs to the compiler can declare a foreign function without an implementation beside it, and with other types. The compiler supplies what Kilan cannot express, such as `Buffer`. Everything else, such as access to files, uses this section like any other package.
 
-Everything else, such as layers, dependencies between use cases or circular imports, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
-
-A program starts with `main` in `main.kl`. If it ends with an error, the exit code is not zero.
+**Open:** how a foreign function that waits ends when its task is cancelled, and how a package finds libraries for C that belong to the system.
 
 ## 12. Services (stage 2)
 
@@ -1167,6 +1316,9 @@ provide fn fast_router() -> Router using (routes: all Route) {
 
 The dispatcher receives `fast_router`, because services are chosen for the whole program and not for each package. It does not matter who depends on whom.
 
+- **A `provide` function counts if its package can be reached through `[dependencies]`,** directly or indirectly. An import is not needed. Those of `[test-dependencies]` never count.
+- If a package from outside replaces a `default provide` of another one, the application has to agree with an entry in `[replaces]` (§11.5).
+
 If two libraries provide a `Router` by default, the application chooses one by its name:
 
 ```kl
@@ -1220,7 +1372,7 @@ impl PolicyRepo for InMemoryPolicyRepo {
 
 Scopes say nothing about memory. An implementation can give each scope an arena, a garbage collector needs none. Cleaning up means closing connections and rolling back transactions, and happens in either case.
 
-- Module boundaries stay intact: whoever requires a `PolicyRepo` must be able to import the type. If `policies` does not export it, no other module can obtain the repository.
+- Module boundaries stay intact: whoever requires a `PolicyRepo` must be able to import the type. If it is not visible outside of `policy`, no other module can obtain the repository.
 
 Plug-ins that are known only at run time are not part of this mechanism. They register with an object that the application passes to them, and are looked up as `Option`.
 
@@ -1240,7 +1392,7 @@ provide fn health() -> Route {
 
 The router of §12.3 receives both.
 
-- `all T` consists of the results of all `provide` functions for `T` in the whole program, packages included, and of the given values of this type. If there are none, it is empty.
+- `all T` consists of the results of all `provide` functions for `T` in the whole program, including the packages that it reaches, and of the given values of this type. If there are none, it is empty.
 - `default provide` is ignored. It supplies what can be replaced; a library that contributes to a collection uses `provide`. What it contributes is switched off by configuration, which it requires as a service with a default. Nothing in the language is needed for this.
 - Given values hide others as described in §12.2: `with (FakeRoute)` replaces the whole content, `with (health = ...)` only the one with this name.
 - Nothing is left out silently. If a `provide` function needs a service that does not exist where the collection is built, the compile error names the function and what it lacks.
@@ -1316,6 +1468,7 @@ A test has a name and a body, no parameters and no result. It stands beside the 
 - A defect ends only its test. The scopes of the test are cleaned up, because the program continues.
 - The compiler names the way to the foreign function (§11) that leads outside: `'greet' -> 'config' -> 'system' -> 'System' for 'OperatingSystem' -> 'environment_variable'`. A service that is replaced with `with` is not on it. Code that a `test` could reach but does not run counts, too.
 - `print` is allowed for now, because the output is caught.
+- Packages that only tests use stand in `[test-dependencies]` (§11.4). Their `provide` functions never count, because a `verify` could otherwise receive another clock than the program. The test gives the value: `with (fixed_clock(start)) { ... }`. Tests of packages from outside do not run.
 - In a `test`, tasks (§12.8) run one after another in the order of the input, so that the result is the same in every run. In `verify` they run in parallel.
 
 **What runs again.** Not the changes since the last run count, but what is not known to be green in the present state. Two hashes answer this:
@@ -1380,7 +1533,7 @@ fn rating(customer: Customer) -> Rating using (http: HttpClient, clock: Clock) r
 
 - A trait demands it for the types that implement it: `trait LlmClient: ThreadSafe`. The error then appears at the `impl` that contains a `Ref`. In `using`, it cannot be demanded in addition.
 - Only a service that is passed into a task needs it, not one that is built inside of it.
-- A resource can be changed by everyone who has access to it, whatever its fields are. `impl ThreadSafe for Pool {}` promises that its functions allow this from several tasks at once. The compiler cannot check it, so it is possible only in a package with `foreign = true`.
+- A resource can be changed by everyone who has access to it, whatever its fields are. `impl ThreadSafe for Pool {}` promises that its functions allow this from several tasks at once. The compiler cannot check it, so it is possible only in a module with an implementation in another language (§11.6).
 - An opaque record can promise it as well, because only its own module reaches its content. `Shared` does so and needs no privilege.
 - It excludes that two tasks change the same memory at once, but not a wrong order of steps: after `if !repo.exists(id)`, another task can be faster.
 
@@ -1492,6 +1645,65 @@ fn print_customers(path: Path) using (files: Files) raises IoError | TextError |
 - A `CsvError` names line and column, but not the value. After `WrongCount` and `WrongValue`, `next` goes on with the next row; after any other error there are no more rows.
 - `csv_rows(pieces, separator)` returns the rows as texts, for files whose columns the program does not know.
 
+### 12.11 Texts in backticks
+
+HTML, SQL and other texts stand in the program as they are. A backtick switches between code and text. `Block-Models.md` has the reasons.
+
+```text
+fn food_view(foods: Vector<Food>) using (user: Principal, html: Html) raises IoError {`
+    <p>Greetings {user.name}!</p>
+    <ul>
+    `for food in foods {`
+      <li>{food.name}: {food.protein} g</li>
+    `}`
+    </ul>
+`}
+```
+
+The text goes to a block processor, and so does every value in braces. It is a service:
+
+```text
+pub trait BlockProcessor<T, E> {
+    fn text(self, text: String) raises E
+    fn value(self, value: T) raises E
+    default fn parse(pieces: Vector<Piece>) -> Vector<Piece> | Mistake { return pieces }
+}
+
+impl<T: ToHtml> BlockProcessor<T, IoError> for Html { ... }
+```
+
+- **A function with text needs a processor** in its `using`, in an enclosing `with` or through the type of a callback, such as `fn() using (Query)`. The innermost one receives the text, whatever its name is. Two in the same `using` are an error.
+- **Only the compiler calls `text` and `value`.** `text` therefore receives only what stands in the program, never the input of a user. Each call is checked like any other: a value without `ToHtml` is an error at its place in the text.
+- Between two texts, every kind of code can stand: `for`, `if`, `match`, `const`, calls.
+- In a text, only `` \` `` and `\{` are escapes. An expression in braces contains no braces itself.
+
+**Texts as values.** Where an expression is expected, a text in backticks is a `String`. It can contain values, but no code:
+
+```text
+const usage = `
+    usage: kilan <command>
+
+      check   finds mistakes
+`
+```
+
+**Spaces.** Each line loses the indentation of the line in which the text starts, and one level more. A line in which only code or only the backtick stands writes nothing, not even its end. The formatter leaves texts as they are.
+
+**`parse` runs while the program is compiled.** It receives the pieces of a block in the order of the source, before anything is known about types:
+
+```kl
+pub type Piece = Text | Hole | Code
+pub record Text { text: String }
+pub record Hole { function: String = "value", name: String = "" }
+pub record Code
+
+pub record Mistake { piece: Int, message: String }
+```
+
+- It returns as many pieces in the same order. It can change a text, and choose another function of the processor for a value: `<input name="{field.name}">` becomes a call of `attribute("name", field.name)`, which can leave out the whole attribute. The compiler checks these calls as well.
+- A `Mistake` is a compile error at the place of its piece.
+- `parse` must be pure, and the compiler stops it after a limit of steps.
+
 ## 13. Grammar
 
 Notation: `[x]` optional, `{x}` repeated, `|` alternative. `list(x)` stands for `[ x { "," x } [ "," ] ]`. `NL` is a newline that is significant according to §2. `lname` and `uname` are names starting with a lowercase or uppercase letter.
@@ -1531,7 +1743,7 @@ type_arg    = "none" | type ;
 function_type = [ "task" ] "fn" "(" list(type) ")" [ "->" type ] [ "using" "(" list(type) ")" ] [ "raises" type ] ;
 
 block       = "{" [ statement { NL statement } ] "}" ;
-statement   = binding | assignment | if | while | for | with | exit | expr ;
+statement   = binding | assignment | if | while | for | with | exit | text | expr ;
 binding     = ( "const" | "var" ) lname [ ":" type ] "=" expr ;
 assignment  = postfix ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr ;
 if          = "if" head block [ "else" ( if | block ) ] ;
@@ -1559,13 +1771,14 @@ product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = { "!" | "-" } postfix ;
 postfix     = primary { "." ( lname | uname ) | "[" expr "]" | call } ;
 call        = [ type_args ] "(" list([ "var" ] expr) ")" [ "using" "(" list(lname "=" expr) ")" ] ;
-primary     = literal | lname | "self" | "(" expr ")" | list_literal
+primary     = literal | text | lname | "self" | "(" expr ")" | list_literal
             | uname [ type_args ] [ [ "." uname ] "{" list(init) "}" ] ;
 
 init        = lname ":" value ;
 list_literal = "[" list(value [ ":" value ]) "]" ;
 value       = "{" list(init) "}" | expr ;
 head        = expr ;
+text        = "`" { character | "{" expr "}" } "`" ;
 literal     = integer | decimal | float | char | byte | string | "true" | "false" ;
 ```
 
@@ -1577,6 +1790,7 @@ Rules the grammar does not express:
 4. `using`, `raises` and `|` belong to the nearest function type. Parentheses change this.
 5. An unused variable is written with a leading underscore, or `_` alone.
 6. The left side of an assignment and an argument after `var` are places (§3.2): they start with a variable or `self`.
+7. A `text` at the start of a statement goes to the block processor, everywhere else it is a `String`. Before and after such a statement, no `NL` is needed: code between two texts is the code between two statements.
 
 ## 14. First acceptance cases
 
@@ -1591,7 +1805,7 @@ Rules the grammar does not express:
 | C-07 | `map` with a callback that cannot fail | No error at the caller |
 | C-08 | Callback `raises E`, function calls it without handling or naming `E` | Compile error |
 | C-09 | Collect the same `InputIterator` twice | Compile error naming the first use |
-| C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible; accepted if its module is public or a package |
+| C-10 | Import a `pub` declaration from two levels further in | Compile error naming the directory where it is visible; accepted if its module has `public = true` or a name |
 | C-11 | Use a name that another directory declares, without importing it | Compile error with the import to add |
 | C-12 | Call a `self` function without a dot | Compile error with the correct form |
 | C-13 | `reverse` on a container without `Bidirectional` | Compile error naming the missing trait |
@@ -1620,7 +1834,7 @@ Rules the grammar does not express:
 | C-36 | Declare a record `Vector` | Accepted; `[1, 2]` still creates the `Vector` of the SKL |
 | C-37 | Create an opaque record, read its field or take it apart in another module | Compile error naming the module that can |
 | C-38 | Field of an opaque record with a type that is less visible | Accepted |
-| C-39 | Foreign function without `foreign = true` | Compile error naming the `module.toml` |
+| C-39 | Foreign function without an implementation beside it, outside of the SKL | Compile error naming the missing file |
 | C-40 | Read an element of a `Buffer` beyond its length | Defect, never an uninitialised value |
 | C-41 | Two calls in one request need `PolicyRepo`, which depends on the user | The same instance; another request gets another one |
 | C-42 | A transaction is the first to need the `PolicyRepo` of the request | Built in the scope of the request, not of the transaction |
@@ -1673,7 +1887,7 @@ Rules the grammar does not express:
 | C-89 | Lambda that captures a `Ref`, passed as a `task fn` | Compile error naming the variable |
 | C-90 | Function type without `task` where a `task fn` is expected, and the reverse | Compile error; the reverse is accepted |
 | C-91 | `impl` of a trait that builds on `ThreadSafe`, for a record with a `Ref` | Compile error naming the field |
-| C-92 | `impl ThreadSafe` in a package without `foreign = true`, or for a record that is neither a resource nor opaque | Compile error |
+| C-92 | `impl ThreadSafe` in a module without an implementation in another language, or for a record that is neither a resource nor opaque | Compile error |
 | C-93 | `parallel_map` where the third item fails first and the second one later | The error of the second item |
 | C-94 | `parallel_map` with `capture` in the task and one failure | All results, one of them an `Err` |
 | C-95 | Defect inside of `guard` with an open resource | The resource is cleaned up, the result is an `Err` |
@@ -1717,9 +1931,39 @@ Rules the grammar does not express:
 | C-133 | Import two records with the same name, one of them with `as` | Accepted; both can be created and matched |
 | C-134 | `as` for a name that is free in the file | Compile error |
 | C-135 | Union of two types with the same name, given to a function with `UnionInfo` | Compile error naming both reasons |
+| C-150 | Import from a package that stands only in `[dependencies]` of another one | Compile error naming the missing entry |
+| C-151 | Take a named module to another place in the project | No `import` changes |
+| C-152 | `project.toml` below another project | Neither finds the modules of the other |
+| C-153 | Two named modules with the same name, or a circle in `[dependencies]` | Compile error naming both, or the circle |
+| C-154 | Package that depends on a named module without `package.toml` | Compile error |
+| C-155 | `public = true` together with a `name`, or `[uses]` in `package.toml` | Compile error |
+| C-156 | `provide` function of a package in the project that nobody names | Does not count |
+| C-157 | Two packages ask for 1.1.0 and 1.4.0 of a third one | 1.4.0 |
+| C-158 | Two packages ask for 1.0.0 and 2.0.0 of a third one | Compile error naming both; accepted with an entry in `[overrides]` |
+| C-159 | Package that is missing in the lock file, or with another checksum | Error; the first one names the command that adds it |
+| C-160 | Package from outside that requires `Files` without an entry in `[uses]` | Compile error showing the way |
+| C-161 | Entry in `[uses]`, `[replaces]` or `[overrides]` without an effect | Compile error |
+| C-162 | Package from outside that provides a `System` | Compile error without an entry in `[replaces]` |
+| C-163 | Import from `[test-dependencies]` in a function that `main` reaches | Compile error |
+| C-164 | `Net.java` with `open(String, int)` for `open(host: String, port: Int)` | Compile error naming the expected method |
+| C-165 | `Net.java` throws a checked exception that `raises` does not name | Compile error naming the exception |
+| C-166 | Foreign function with a record or a type parameter, outside of the SKL | Compile error |
+| C-167 | Foreign function that returns `null` without an `Option` | Defect |
+| C-168 | `value.describe()`, where the type and one of its traits have `describe` | Compile error naming both |
+| C-169 | Change a buffer after taking a `View` of it | The view keeps the old content |
+| C-170 | `View` beyond the length of its buffer | Defect |
+| C-171 | Text in backticks as a statement, without a processor | Compile error |
+| C-172 | Two block processors in the same `using` | Compile error |
+| C-173 | Text in a callback `fn() using (Query)` inside of a function with `Html` | Goes to `Query` |
+| C-174 | Call `html.text(comment)` | Compile error |
+| C-175 | Value in braces whose type the processor does not accept | Compile error at its place in the text |
+| C-176 | Text in backticks as an argument where a `String` is expected | Accepted |
+| C-177 | `parse` returns a `Mistake`, or more pieces than it has received | Compile error |
+| C-178 | `required="{field.is_required}"` with `false` in a block for `Html` | The attribute is left out |
 
 ## 15. Open points
 
-1. Architecture rules checked by the compiler, use of external packages, implementation of foreign functions (§11)
-2. Listing all variants of an enum, for example to find a status by its code: decided, `EnumInfo` in `Generics.md` §7.2
-3. Graphemes, what a reader sees as one character (§3.3)
+1. How architecture rules are written that the compiler checks (§11.3)
+2. Foreign functions that wait when their task is cancelled, and libraries for C that belong to the system (§11.6)
+3. How the code of a package reads the files that it brings along (`Package-Models.md` §14)
+4. Graphemes, what a reader sees as one character (§3.3)

@@ -1,6 +1,6 @@
 # Models of Numeric Libraries
 
-**Draft · 2027-01-02 · idea of the author: libraries for data science and machine learning through C and C++, and views without copies. Decided by the author, nothing is implemented yet**
+**Draft · 2027-01-02 · idea of the author: libraries for data science and machine learning through C and C++, and views without copies. Decided by the author, nothing is implemented yet. `Kilan-Core.md` §8.4 has the rules for views**
 
 Questions: how does a Kilan program use ONNX Runtime, llama.cpp, LibTorch or OpenBLAS, does this need views without copies, and does it need numbers with 32 or 8 bits?
 

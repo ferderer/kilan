@@ -1,6 +1,6 @@
 # Kilan Roadmap
 
-**Working paper · 2026-12-31 · library and work packages. The content of the library (§1) and the division into packages (§2) are decided; what a package has to decide itself is stated there**
+**Working paper · 2027-01-02 · library and work packages. The content of the library (§1) and the division into packages (§2) are decided; what a package has to decide itself is stated there**
 
 Section 1 compares the candidates of the author with the Standard Kilan Library (SKL) as it is. Section 2 divides all open work into packages that can be done in separate chats. ⚙ marks what was tried with the prototype.
 
@@ -90,6 +90,8 @@ Text and JSON use ISO 8601.
 | **`skl`, `Option`** | ✓ `map`. No function that returns the value or raises an error: `match` calculates the error only when needed |
 | **`skl.csv`** | ✓ `read_csv`, `csv_rows`, `FromCsv`. Writing comes with the first program that needs it; it has to decide about formulas (`CSV-Models.md` §1.6) |
 | **`skl`, `System`** | Number of processors |
+| **`skl.memory`** | `View<T>`, a part of a `Buffer` without a copy (Core §8.4) |
+| **`skl.blocks`** | `BlockProcessor` for texts in backticks (Core §12.11). The processors for HTML and SQL are packages |
 | **`skl.random`** | Service `Random`, also needed for identifiers such as UUIDs |
 | Later | Hashes such as SHA-256, Base64, graphemes with upper and lower case, regular expressions |
 
@@ -131,7 +133,7 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **B5 Log and output** (needs B2, B3). `Logger`, `print` as a service.
 
 **B6 Views.** `View<T>` in `skl.memory`: a part of a buffer without a copy. `slice` returns it and is no longer a foreign function (`Tensor-Models.md` §4).
-*Done when* lines are read from a file without copying bytes that do not change, and `View` is tested with random parts against copies.
+*Done when* lines are read from a file without copying bytes that do not change, and `View` is tested with random parts against copies. Core §8.4 has the rule.
 
 ### Group C: concurrency and the outside
 
@@ -141,11 +143,12 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`, cancellation, and tasks one after another in a `test`. Services that a task needs are built before it starts. `within`, `Channel` with the first program that needs it.
 *Done when* C-93, C-94 and C-96 hold, also under load with real parallelism.
 
-**C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform. Three steps: how a package is obtained (`Package-Models.md`), which version is chosen (`Version-Models.md`) and how foreign functions are connected (`Foreign-Models.md`) are decided.
+**C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform. Three steps: how a package is obtained (`Package-Models.md`), which version is chosen (`Version-Models.md`) and how foreign functions are connected (`Foreign-Models.md`) are decided. Core §11 has the rules.
+*Done when* C-150 to C-168 hold, and `skl.files` reaches the operating system through a Java file beside it.
 
 **C4 `dev.kilan.http`, client** (needs C2, C3). First external package, provided by us.
 
-**C5 Web server** (needs C4). A failed task must then also interrupt an iterator that waits, such as one for connections. Experiment 5: routes, requests, defects as status 500.
+**C5 Web server** (needs C4, and D6 for pages in HTML). A failed task must then also interrupt an iterator that waits, such as one for connections. Experiment 5: routes, requests, defects as status 500.
 
 **C6 `dev.kilan.onnx`, JVM** (needs C4). Models for machine learning through ONNX Runtime (`Tensor-Models.md`).
 *Done when* a network gives the same numbers as in Python.
@@ -159,12 +162,12 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **D3 Formatter and `kilan api`.** Independent.
 *Done when* all Kilan files of the repository have the form of the formatter, and a module can be used without reading its source.
 
-**D4 Architecture rules.** Which imports are allowed, circular ones included. Independent.
+**D4 Architecture rules.** Which imports are allowed, circular ones included. Starts with a comparison. Independent, but its settings have to fit the files of C3.
 
 **D5 Last rules of the language.** All six comparisons through traits, `as` in imports for names that are taken, no `UnionInfo` for a union with two equal names (`Block-Models.md` §7). Independent.
 *Done when* Core contains them, and no rule in Core is open except those for modules.
 
-**D6 Blocks** (needs D5). `BlockProcessor` in `skl.blocks`, texts in backticks, `parse` while compiling, and the formatter (`Block-Models.md` §3 and §5). The processor for HTML is the package `dev.kilan.html`, which the web server (C5) uses first.
+**D6 Blocks** (needs D5). `BlockProcessor` in `skl.blocks`, texts in backticks, `parse` while compiling, and the formatter (`Block-Models.md` §3 and §5). Core §12.11 has the rules. The processor for HTML is the package `dev.kilan.html`, which the web server (C5) uses first.
 *Done when* the page of the trial gives the same output as Okygraph, and an attribute without a value is left out.
 
 ### Later
@@ -173,23 +176,24 @@ Time zones, graphemes, upper and lower case, `Array<T, 7>`, `BitSet`, `AtomicInt
 
 ### Small decisions without a package
 
-The rules for modules (Core §11) are still a candidate. Their condition, a library written in Kilan, is met; they are confirmed after C3, which can still change them.
+The rules for the visibility of modules (Core §11.3) are still a candidate. Their condition, a library written in Kilan, is met; they are confirmed after C3, which can still change them.
 
 ### When the language is finished
 
-Two stages: **complete** when no rule is open any more, and **frozen** with version 1.0, after C5 and D2. From then on, no update breaks an old program (`Block-Models.md` §9). The first stage needs D6, and the rules for modules after C3.
+Two stages: **complete** when no rule is open any more, and **frozen** with version 1.0, after C5 and D2. From then on, no update breaks an old program (`Block-Models.md` §9). The first stage needs D6, and the rules for the visibility of modules after C3.
 
 ## 3. Order and state
 
+What is left, and what it waits for:
+
 ```text
-A1 Texts ──────────┬────────────> B3 Time ──> B5 Log
-A4 Numbers ────────┼─> B4 CSV      ^
-A2 Algorithms ─┬─> B1  ^           │
-A3 Hashing ────┘       │           │
-A5 Concurrency ──> B2 Files ───────┘ (B5)
-       └─────────> C1 ──> C2 ──> C4 ──> C5, C6
-                   │      C3 ────^
-                   └──────┴──> D1 ──> D2
+B5 Log                          can start
+B6 Views                        can start
+D4 Architecture rules           can start
+D6 Blocks ─────────────────────────────┐
+C3 Packages ──┬──> C4 HTTP client ──┬──┴──> C5 Web server
+              │                     └─────> C6 ONNX
+              └──> D1 Intermediate form ──> D2 Backends
 ```
 
 | Package | State |
@@ -207,7 +211,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | B4 | Done, reading only; Core §12.10, reasons in `CSV-Models.md` |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
 | D5 | Done; Core §9 and §11, reasons in `Block-Models.md` §7 |
-| C3, D6 | Decided, not implemented |
+| B6, C3, D6 | Decided and described in Core, not implemented |
 | All others | Not started |
 
 ## 4. Rules for parallel chats
