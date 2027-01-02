@@ -143,8 +143,19 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`, cancellation, and tasks one after another in a `test`. Services that a task needs are built before it starts. `within`, `Channel` with the first program that needs it.
 *Done when* C-93, C-94 and C-96 hold, also under load with real parallelism.
 
-**C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform. Three steps: how a package is obtained (`Package-Models.md`), which version is chosen (`Version-Models.md`) and how foreign functions are connected (`Foreign-Models.md`) are decided. Core §11 has the rules.
-*Done when* C-150 to C-168 hold, and `skl.files` reaches the operating system through a Java file beside it.
+**C3 External packages and foreign functions.** How a program obtains a package (`Package-Models.md`), which version is chosen (`Version-Models.md`), and how a foreign function is connected to its implementation (`Foreign-Models.md`). Core §11 has the rules. Four parts, one after the other, because each one changes the names, the settings or the services that the next one needs:
+
+**C3.1 Projects and visibility.** `project.toml`, `app.toml`, `package.toml` and `module.toml`, each with what fits its kind. Names of modules from the nearest named module, borders of projects, what a command works on. `[dependencies]` with `"project"` and with a directory, circles included, `[test-dependencies]`, and which `provide` functions count.
+*Done when* C-150 to C-156 and C-163 hold, and the SKL and `example` use the new files.
+
+**C3.2 Foreign functions and access** (needs C3.1). A Java file beside the Kilan file, compared with the declarations, translated and cached; `foreign = true` disappears, also for `impl ThreadSafe`. Files, clock and environment leave the interpreter. `[uses]` and `[replaces]`, because access is counted from the packages with foreign functions.
+*Done when* C-160 to C-162 and C-164 to C-167 hold, C-161 without `[overrides]`, and `skl.files` reaches the operating system through a Java file beside it.
+
+**C3.3 Versions** (needs C3.2). Everything that reads a store, which can be a directory: choosing versions in rounds, `app.lock` and `project.lock`, checksums over the content, the common cache, `[overrides]`, `[sources]`, `[java]`, the oldest version of Kilan, and the commands `add`, `update` and `dependencies`. In addition, functions of a type and a trait with the same name, because otherwise a new version could change the output without a message.
+*Done when* C-157 to C-159, C-161 for `[overrides]`, and C-168 hold, and the choice is tested with random stores against `docs/measurements/packages/resolve.py`.
+
+**C3.4 Store and `publish`** (needs C3.3). Everything that writes: `install` with `"local"`, the archive with `include`, `publish` with the comparison of interfaces, `withdraw`, and the central store `packages.kilan.dev` with its accounts.
+*Done when* a package is published, used by a program on another computer, and withdrawn, and `publish` judges the 24 changes of `docs/measurements/packages/changes.py` as `Version-Models.md` §2 does.
 
 **C4 `dev.kilan.http`, client** (needs C2, C3). First external package, provided by us.
 
@@ -211,7 +222,7 @@ C3 Packages ──┬──> C4 HTTP client ──┬──┴──> C5 Web ser
 | B6 | Done; Core §8.4, reasons in `Tensor-Models.md` §4 |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
 | D5 | Done; Core §9 and §11, reasons in `Block-Models.md` §7 |
-| C3, D6 | Decided and described in Core, not implemented |
+| C3.1 to C3.4, D6 | Decided and described in Core, not implemented |
 | All others | Not started |
 
 ## 4. Rules for parallel chats
