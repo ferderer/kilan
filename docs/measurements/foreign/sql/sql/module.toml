@@ -1,0 +1,5 @@
+foreign = true
+
+[package]
+name = "dev.kilan.sql"
+version = "0.1.0"

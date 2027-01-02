@@ -1,0 +1,19 @@
+import net { NetworkError, connect }
+import skl { Option, System, print }
+
+fn main() using (system: System) {
+    request("localhost", 8123) catch error => print("{error}")
+    request("localhost", 1) catch error => print("{error}")
+}
+
+fn request(host: String, port: Int) raises NetworkError {
+    with (connection = connect(host, port)) {
+        connection.write("GET /hello.txt HTTP/1.0\r\n\r\n")
+        for _ in 0..10 {
+            match connection.read() {
+                Some(piece) => print("{piece.to_string().or("?")}")
+                None => break
+            }
+        }
+    }
+}

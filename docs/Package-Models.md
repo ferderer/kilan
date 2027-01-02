@@ -1,6 +1,6 @@
 # Models of Packages
 
-**Draft · 2027-01-02 · how a program obtains a package is decided by the author. Nothing is implemented yet. `Version-Models.md` describes the choice of versions. §14 lists what follows: foreign functions, delivery of applications**
+**Draft · 2027-01-02 · how a program obtains a package is decided by the author. Nothing is implemented yet. `Version-Models.md` describes the choice of versions. `Foreign-Models.md` the connection to other languages. §14 lists what follows**
 
 Questions: where does a package come from, who owns its name, what guarantees its content, and what may it do?
 
@@ -114,7 +114,8 @@ With one name for all files, the project would be the topmost directory with a `
 | Setting | `project.toml` | `app.toml` | `package.toml` | `module.toml` |
 |---|---|---|---|---|
 | `[sources]`, common `version`, `kilan` | ✓ | | | |
-| `name`, `export`, `foreign` | | | ✓ | ✓ |
+| `name`, `export` | | | ✓ | ✓ |
+| `[java]` | | | ✓ | ✓, with `name` |
 | `version`, `include` | | | ✓ | |
 | `public` | | | | ✓, without `name` |
 | `[dependencies]`, `[test-dependencies]` | | ✓ | ✓ | ✓, with `name` |
@@ -177,6 +178,7 @@ import users { User }                            // a module of the application
 - Short names, stated with the dependency, were left out: the same package would have another name in every program.
 - Two modules with the same name in one project are an error, as is a name that fits into two named modules.
 - Names without a dot belong to the compiler. The SKL is called `skl`.
+- A name consists of small letters, digits, `_` and dots. Since an import contains the whole name, a hyphen would be a minus there ⚙. A hyphen in a domain becomes `_`: `foo-bar.com` owns `com.foo_bar`. A domain cannot contain a `_`, so this is unambiguous.
 - **Only what stands in `[dependencies]` can be imported,** in applications, too. Who imports `Money` from `money` names `money`, even if another package brings it along.
 - Named modules cannot depend on each other in a circle. Only `[dependencies]` count for this.
 - An `impl` stays in the module of the trait or of the type (Core §9), also between packages. A record of one's own around the foreign type is the way out.
@@ -543,10 +545,9 @@ Tests of packages from outside do not run with `kilan test`; `publish` and `inst
 
 ## 14. Open
 
-1. **Foreign functions:** how they are connected to their implementation.
-2. **Delivery of applications:** as programs from `kilan build` rather than through a store. Belongs to the backends.
-3. **Files of a package:** how its code reads them, wherever the package is. Today it cannot, so `include` has no use yet.
-4. Releases from a build server, and the public database of checksums.
+1. **Delivery of applications:** as programs from `kilan build` rather than through a store. Belongs to the backends.
+2. **Files of a package:** how its code reads them, wherever the package is. Today it cannot, so `include` has no use yet.
+3. Releases from a build server, and the public database of checksums.
 
 ## Sources
 

@@ -1,0 +1,209 @@
+
+--- a/src/main/java/dev/kilan/Main.java	2027-01-01 22:12:29.545500903 +0100
++++ b/src/main/java/dev/kilan/Main.java	2027-01-02 05:24:37.454530129 +0100
+@@ -68,6 +68,17 @@
+         }
+         Program.Analysis program = Program.analyse(read(root));
+         program.findings().forEach(command.equals("check") ? System.out::println : System.err::println);
++        if (program.findings().isEmpty()) {
++            try {
++                List<String> foreign = dev.kilan.run.Foreign.load(program, Files.isRegularFile(root) ? root.toAbsolutePath().getParent() : root, program.types().types());
++                foreign.forEach(System.out::println);
++                if (!foreign.isEmpty()) {
++                    System.exit(1);
++                }
++            } catch (Exception e) {
++                throw new RuntimeException(e);
++            }
++        }
+         if (command.equals("api") && options.isEmpty()) {
+             // It is also needed while something is still wrong
+             System.exit(print(new Interface(program), names));
+
+--- a/src/main/java/dev/kilan/run/Foreign.java	1970-01-01 01:00:00.000000000 +0100
++++ b/src/main/java/dev/kilan/run/Foreign.java	2027-01-02 06:00:24.492969271 +0100
+@@ -0,0 +1,133 @@
++package dev.kilan.run;
++
++import dev.kilan.names.Names;
++import dev.kilan.names.Program;
++import dev.kilan.syntax.Ast.FunctionDeclaration;
++import dev.kilan.types.*;
++import dev.kilan.types.Type.Named;
++import java.lang.invoke.*;
++import java.lang.reflect.Method;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.*;
++import java.util.*;
++import java.util.stream.*;
++import javax.tools.*;
++
++/** Trial: a foreign function of 'net.kl' is a static method of the class 'Net' in 'Net.java' beside it. */
++public final class Foreign {
++
++    static final Map<String, MethodHandle> METHODS = new HashMap<>();
++    static final Map<String, Type> ERRORS = new HashMap<>();
++
++    public static List<String> load(Program.Analysis program, Path root, Types types) throws Exception {
++        List<String> findings = new ArrayList<>();
++        for (Names names : program.files()) {
++            List<Function> functions = names.file().syntax().declarations().stream()
++                .filter(d -> d instanceof FunctionDeclaration f && f.body().isEmpty()).map(d -> types.function((FunctionDeclaration) d)).toList();
++            if (functions.isEmpty() || names.moduleName().startsWith("skl")) {
++                continue;
++            }
++            String file = names.file().name();
++            Path kilan = root.resolve(file);
++            String simple = kilan.getFileName().toString().replace(".kl", "");
++            String type = Character.toUpperCase(simple.charAt(0)) + simple.substring(1);
++            Path java = kilan.resolveSibling(type + ".java");
++            if (!Files.exists(java)) {
++                findings.add(file + ": there is no '" + java.getFileName() + "' with the foreign functions " + functions.stream().map(f -> "'" + f.name() + "'").collect(Collectors.joining(", ")));
++                continue;
++            }
++            long start = System.nanoTime();
++            Path out = Files.createTempDirectory("kl");
++            var compiler = ToolProvider.getSystemJavaCompiler();
++            var problems = new DiagnosticCollector<JavaFileObject>();
++            var manager = compiler.getStandardFileManager(null, null, null);
++            if (!compiler.getTask(null, manager, problems, List.of("-d", out.toString(), "-proc:none", "-cp", String.join(":", jars(kilan))), null, manager.getJavaFileObjects(java)).call()) {
++                problems.getDiagnostics().forEach(d -> findings.add(root.relativize(java) + ":" + d.getLineNumber() + ":" + d.getColumnNumber() + ": " + d.getMessage(null)));
++                continue;
++            }
++            System.err.println("[compiled " + java.getFileName() + " in " + (System.nanoTime() - start) / 1_000_000 + " ms]");
++            Class<?> found = Class.forName((names.moduleName().isEmpty() ? "" : names.moduleName() + ".") + type, true, new java.net.URLClassLoader(urls(out, kilan)));
++            for (Function f : functions) {
++                String wanted = javaType(f.result()) + " " + f.name() + f.parameters().stream().map(p -> javaType(p.type())).collect(Collectors.joining(", ", "(", ")"));
++                Method method = Arrays.stream(found.getDeclaredMethods()).filter(m -> m.getName().equals(f.name())).findFirst().orElse(null);
++                String given = method == null ? null : method.getReturnType().getSimpleName() + " " + method.getName()
++                    + Arrays.stream(method.getParameterTypes()).map(Class::getSimpleName).collect(Collectors.joining(", ", "(", ")"));
++                String at = file + ":" + f.syntax().at().line() + ":" + f.syntax().at().column() + ": ";
++                if (!wanted.equals(given)) {
++                    findings.add(at + "'" + java.getFileName() + "' needs 'static " + wanted + "'" + (given == null ? "" : ", found '" + given + "'"));
++                    continue;
++                }
++                Set<String> variants = f.raises() instanceof Named n && n.definition().syntax() instanceof dev.kilan.syntax.Ast.EnumDeclaration e
++                    ? e.variants().stream().map(v -> v.name()).collect(Collectors.toSet()) : Set.of();
++                for (Class<?> thrown : method.getExceptionTypes()) {
++                    if (!variants.contains(thrown.getSimpleName())) {
++                        findings.add(at + "'" + java.getFileName() + "' throws '" + thrown.getSimpleName() + "', which '" + f.name() + "' does not raise");
++                    } else if (types.underlying(((Named) f.raises()).definition()) instanceof Named content) {
++                        for (var field : ((dev.kilan.syntax.Ast.RecordDeclaration) content.definition().syntax()).fields()) {
++                            if (!field.name().equals("message") && Arrays.stream(thrown.getDeclaredFields()).noneMatch(d -> d.getName().equals(field.name()))) {
++                                String finding = "'" + thrown.getSimpleName() + "' in '" + java.getFileName() + "' needs a field '" + field.name() + "', because '" + Types.nameOf(f.raises()) + "' has one";
++                                if (!findings.contains(finding)) {
++                                    findings.add(finding);
++                                }
++                            }
++                        }
++                    }
++                }
++                method.setAccessible(true);
++                METHODS.put(names.moduleName() + "." + f.name(), MethodHandles.lookup().unreflect(method));
++                ERRORS.put(names.moduleName() + "." + f.name(), f.raises());
++            }
++        }
++        return findings;
++    }
++
++    /** The field of an error is the field of the exception with the same name, and 'message' is its message. */
++    static Object field(Throwable e, String name) {
++        try {
++            if (name.equals("message")) {
++                return String.valueOf(e.getMessage());
++            }
++            var field = e.getClass().getDeclaredField(name);
++            field.setAccessible(true);
++            return Objects.requireNonNull(field.get(e), "'" + name + "' of '" + e.getClass().getSimpleName() + "' is null");
++        } catch (ReflectiveOperationException problem) {
++            throw new IllegalStateException(problem);
++        }
++    }
++
++    static String name(Type type) {
++        return Types.nameOf(type).replaceFirst("^None \\| Some<(.*)>$", "Option<$1>");
++    }
++
++    private static String javaType(Type type) {
++        return switch (type == null ? "void" : name(type)) {
++            case "Int" -> "long";
++            case "Bool" -> "boolean";
++            case "Float" -> "double";
++            case "String", "Option<String>" -> "String";
++            case "Buffer<Byte>", "Option<Buffer<Byte>>" -> "byte[]";
++            case "Option<Int>" -> "Long";
++            case "void", "none", "nothing" -> "void";
++            default -> "(no type for '" + Types.nameOf(type) + "')";
++        };
++    }
++
++    /** Trial: the Java libraries of a package are in 'libraries' beside it. */
++    private static List<String> jars(Path kilan) throws Exception {
++        Path libraries = kilan.resolveSibling("libraries");
++        if (!Files.exists(libraries)) {
++            return List.of();
++        }
++        try (var files = Files.list(libraries)) {
++            return files.map(Path::toString).toList();
++        }
++    }
++
++    private static java.net.URL[] urls(Path out, Path kilan) throws Exception {
++        List<java.net.URL> all = new ArrayList<>(List.of(out.toUri().toURL()));
++        for (String jar : jars(kilan)) {
++            all.add(Path.of(jar).toUri().toURL());
++        }
++        return all.toArray(java.net.URL[]::new);
++    }
++}
+
+--- a/src/main/java/dev/kilan/run/Interpreter.java	2027-01-01 22:12:29.546035112 +0100
++++ b/src/main/java/dev/kilan/run/Interpreter.java	2027-01-02 06:00:24.492225698 +0100
+@@ -1005,7 +1005,46 @@
+                 }
+                 yield text.substring(first, last);
+             }
+-            default -> throw new Defect("the foreign function '" + function.name() + "' has no implementation");
++            default -> {
++                var method = Foreign.METHODS.get(name);
++                if (method == null) {
++                    throw new Defect("the foreign function '" + function.name() + "' has no implementation");
++                }
++                Object[] given = new Object[arguments.length];
++                for (int i = 0; i < given.length; i++) {
++                    Object argument = arguments[i];
++                    if (argument instanceof Value.Record option && Set.of("Some", "None").contains(option.type.definition().name())) {
++                        argument = option.fields.length == 0 ? null : option.fields[0];
++                    }
++                    given[i] = argument instanceof Value.Buffer b ? bytes(b) : argument;
++                }
++                Object result;
++                try {
++                    result = method.invokeWithArguments(given);
++                } catch (Throwable e) {
++                    if (function.raises() instanceof Named error && error.definition().syntax() instanceof EnumDeclaration d
++                        && d.variants().stream().anyMatch(v -> v.name().equals(e.getClass().getSimpleName()))) {
++                        Named content = (Named) types.underlying(error.definition());
++                        throw new Raised(new Value.Variant(error, e.getClass().getSimpleName(), content == null ? null
++                            : new Value.Record(content, fieldNames(content).stream().map(n -> Foreign.field(e, n)).toArray())));
++                    }
++                    throw new Defect("the foreign function '" + function.name() + "' failed: " + e);
++                }
++                boolean optional = function.result() != null && Foreign.name(function.result()).startsWith("Option<");
++                if (result == null && function.result() != null && !Types.nameOf(function.result()).equals("nothing")) {
++                    if (optional) {
++                        yield none();
++                    }
++                    throw new Defect("the foreign function '" + function.name() + "' returned null");
++                }
++                if (result instanceof Double d && !Double.isFinite(d)) {
++                    throw new Defect("the foreign function '" + function.name() + "' returned " + d);
++                }
++                if (result instanceof String t && !StandardCharsets.UTF_8.newEncoder().canEncode(t)) {
++                    throw new Defect("the foreign function '" + function.name() + "' returned a text that is not valid");
++                }
++                yield result instanceof byte[] b ? optional ? some(buffer(b).type, buffer(b)) : buffer(b) : optional ? some((String) result) : result;
++            }
+         };
+     }
+ 

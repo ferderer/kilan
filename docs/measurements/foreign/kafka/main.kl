@@ -1,0 +1,74 @@
+import kafka { Assigned, Consumer, Header, KafkaError, Lost, Message, Messages, Received, Revoked, Setting, consumer, open_handles, producer }
+import skl { Option, Result, capture, print }
+import skl.collections { Vector }
+
+fn server() -> Vector<Setting> { return [{ name: "bootstrap.servers", value: "localhost:9092" }] }
+
+fn group() -> Vector<Setting> {
+    var all = server()
+    all.add(Setting { name: "group.id", value: "group-1" })
+    all.add(Setting { name: "auto.offset.reset", value: "earliest" })
+    all.add(Setting { name: "enable.auto.commit", value: "false" })
+    return all
+}
+
+fn main() raises KafkaError {
+    with (output = producer(server())) {
+        const message = Message {
+            key: Some("policy-7".bytes()),
+            value: Some("created".bytes()),
+            headers: [{ name: "trace", value: "a1".bytes() }],
+        }
+        const empty = Message { key: None, value: None }
+        print("sent at {output.send("topic-1", [message, empty])}")
+        match capture(() => output.send("not allowed!", [message])) {
+            Ok(offsets) => print("sent at {offsets}")
+            Err(error) => print("refused: {error}")
+        }
+    }
+    with (first = consumer(group(), "topic-1")) {
+        var open: Vector<Received> = []
+        for _ in 0..8 { open = step("first", first, open) }
+        with (second = consumer(group(), "topic-1")) {
+            for _ in 0..8 {
+                open = step("first", first, open)
+                step("second", second, [])
+            }
+        }
+    }
+    print("open handles: {open_handles()}")
+}
+
+// Returns what is not committed yet.
+fn step(name: String, source: Consumer, open: Vector<Received>) -> Vector<Received> raises KafkaError {
+    match source.next(400) {
+        Assigned(partitions) => print("{name}: assigned {partitions}")
+        Revoked(partitions) => {
+            print("{name}: revoked {partitions}, committing {open.iterator().count()}")
+            source.commit(open)
+            return []
+        }
+        Lost(partitions) => print("{name}: lost {partitions}")
+        Messages(items) => {
+            for item in items { print("{name}: {describe(item)}") }
+            var all = open
+            all.add_all(items)
+            return all
+        }
+    }
+    return open
+}
+
+fn describe(item: Received) -> String {
+    const key = match item.message.key {
+        Some(bytes) => bytes.to_string().or("?")
+        None => "no key"
+    }
+    const value = match item.message.value {
+        Some(bytes) => bytes.to_string().or("?")
+        None => "no value"
+    }
+    var headers = ""
+    for header in item.message.headers { headers = "{headers} {header.name}={header.value.to_string().or("?")}" }
+    return "{item.partition.number}/{item.offset} {key}: {value}{headers}"
+}

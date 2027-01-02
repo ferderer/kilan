@@ -1,0 +1,108 @@
+import skl { Option, Resource, Value }
+import skl.collections { Vector }
+import skl.memory { Buffer }
+
+// The state is the one of the SQL standard.
+pub record Problem { message: String, state: String }
+
+pub enum SqlError: Problem { AlreadyExists, Failed }
+
+pub record Null
+
+pub type Parameter = Int | Decimal | String | Buffer<Byte> | Null
+
+pub opaque record Database { handle: Int }
+
+impl Resource for Database {
+    fn cleanup(self) { close(self.handle) }
+}
+
+// A statement or the rows of its result.
+record Open { handle: Int }
+
+impl Resource for Open {
+    fn cleanup(self) { close(self.handle) }
+}
+
+pub fn database(url: String) -> Database raises SqlError { return Database(open(url)) }
+
+pub fn commit(self: Database) raises SqlError { commit_changes(self.handle) }
+
+pub fn undo(self: Database) raises SqlError { rollback(self.handle) }
+
+pub fn execute(self: Database, text: String, values: Vector<Parameter>) -> Int raises SqlError {
+    with (statement = Open(prepare(self.handle, text))) {
+        fill(statement.handle, values)
+        return change(statement.handle)
+    }
+}
+
+pub fn execute_all(self: Database, text: String, rows: Vector<Vector<Parameter>>) raises SqlError {
+    with (statement = Open(prepare(self.handle, text))) {
+        for row in rows {
+            fill(statement.handle, row)
+            add_batch(statement.handle)
+        }
+        run_batch(statement.handle)
+    }
+}
+
+pub opaque record Row { handle: Int }
+
+pub fn read<T: Value>(self: Database, text: String, values: Vector<Parameter>, create: fn(Row) -> T raises SqlError) -> Vector<T> raises SqlError {
+    var found: Vector<T> = []
+    with (statement = Open(prepare(self.handle, text))) {
+        fill(statement.handle, values)
+        with (rows = Open(query(statement.handle))) {
+            while next_row(rows.handle) { found.add(create(Row(rows.handle))) }
+        }
+    }
+    return found
+}
+
+pub fn int(self: Row, index: Int) -> Option<Int> raises SqlError {
+    return is_null(self.handle, index) ? None : Some(int_at(self.handle, index))
+}
+
+pub fn text(self: Row, index: Int) -> Option<String> raises SqlError { return text_at(self.handle, index) }
+
+pub fn decimal(self: Row, index: Int) -> Option<Decimal> raises SqlError {
+    return match text_at(self.handle, index) {
+        Some(text) => text.to_decimal()
+        None => None
+    }
+}
+
+fn fill(statement: Int, values: Vector<Parameter>) raises SqlError {
+    for index in 0..values.size() {
+        match values[index] {
+            number: Int => set_int(statement, index + 1, number)
+            number: Decimal => set_decimal(statement, index + 1, "{number}")
+            text: String => set_text(statement, index + 1, Some(text))
+            Null => set_text(statement, index + 1, None)
+            bytes: Buffer<Byte> => set_bytes(statement, index + 1, bytes)
+        }
+    }
+}
+
+foreign fn open(url: String) -> Int raises SqlError
+foreign fn prepare(connection: Int, text: String) -> Int raises SqlError
+foreign fn commit_changes(connection: Int) raises SqlError
+foreign fn rollback(connection: Int) raises SqlError
+foreign fn set_int(statement: Int, index: Int, value: Int) raises SqlError
+foreign fn set_decimal(statement: Int, index: Int, value: String) raises SqlError
+foreign fn set_text(statement: Int, index: Int, value: Option<String>) raises SqlError
+foreign fn set_bytes(statement: Int, index: Int, value: Buffer<Byte>) raises SqlError
+foreign fn add_batch(statement: Int) raises SqlError
+foreign fn run_batch(statement: Int) raises SqlError
+foreign fn change(statement: Int) -> Int raises SqlError
+foreign fn query(statement: Int) -> Int raises SqlError
+foreign fn next_row(rows: Int) -> Bool raises SqlError
+foreign fn is_null(rows: Int, index: Int) -> Bool raises SqlError
+foreign fn int_at(rows: Int, index: Int) -> Int raises SqlError
+foreign fn text_at(rows: Int, index: Int) -> Option<String> raises SqlError
+foreign fn bytes_at(rows: Int, index: Int) -> Option<Buffer<Byte>> raises SqlError
+foreign fn close(handle: Int)
+
+// How many objects the Java side keeps.
+pub foreign fn open_handles() -> Int

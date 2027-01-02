@@ -27,7 +27,7 @@ Every proposal is measured against these. A proposal that breaks one of them nee
 5. **Generic code is checked once, against declared traits.** A trait is a condition on types, never the type of a value.
 6. **The compiler finds out what it can.** The program does not repeat it, but the compiler shows it: services, lost changes, the way to the outside world. It never changes behaviour to be faster.
 7. **The same program behaves alike everywhere and in every run.** No observable difference between backends, no order that depends on a hash code.
-8. **The library has no privileges.** It is a package written in Kilan and uses foreign functions like any other. They are the only place where the guarantees of the language end.
+8. **The library has one privilege.** It is a package written in Kilan, but the compiler supplies what Kilan cannot express, such as `Buffer`. Everything else uses foreign functions like any other package. They are the only place where the guarantees of the language end.
 9. **Messages are part of the language.** Each one says what is wrong, where, and how to correct it if that is certain. Both people and agents work with them.
 10. **Least surprise.** If a familiar notation means the same, Kilan uses it. If it means something else, it gets another form.
 
@@ -47,7 +47,7 @@ The [language design specification](docs/Kilan-Specification-v0.1-draft.md) has 
 |---|---|
 | `docs/Kilan-Core.md` | **The specification that applies.** Rules, grammar (§13), acceptance cases (§14), open points (§15) |
 | `docs/Generics.md`, `docs/Memory-Model.md`, `docs/Concurrency.md` | Reasons for the rules on traits and generics, on values, references and resources, on tasks |
-| `docs/Generics-Models.md`, `docs/Text-Models.md`, `docs/Number-Models.md`, `docs/File-Models.md`, `docs/Time-Models.md`, `docs/Format-Models.md`, `docs/Package-Models.md`, `docs/Version-Models.md` | Comparisons of languages behind decisions that are made |
+| `docs/Generics-Models.md`, `docs/Text-Models.md`, `docs/Number-Models.md`, `docs/File-Models.md`, `docs/Time-Models.md`, `docs/Format-Models.md`, `docs/Package-Models.md`, `docs/Version-Models.md`, `docs/Foreign-Models.md` | Comparisons of languages behind decisions that are made |
 | `docs/measurements` | Programs behind the numbers in the documents |
 | `docs/Backends.md` | Working paper; what is not marked as decided is a proposal |
 | `docs/Roadmap.md` | Content of the library, work packages, their order and state |
