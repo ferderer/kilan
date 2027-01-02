@@ -1,0 +1,38 @@
+import skl { Option, Result, capture, print }
+import skl.collections { Vector }
+import sql { Database, Null, Parameter, SqlError, database, open_handles }
+
+record Policy { number: Int, holder: Option<String>, premium: Option<Decimal>, start: Option<String> }
+
+fn policies(db: Database) -> Vector<Policy> raises SqlError {
+    return db.read("select number, holder, premium, start from policy order by number", [], row => Policy {
+        number: row.int(1).or(0),
+        holder: row.text(2),
+        premium: row.decimal(3),
+        start: row.text(4),
+    })
+}
+
+fn main() raises SqlError {
+    with (db = database("jdbc:h2:mem:test")) {
+        db.execute("create table policy (number bigint primary key, holder varchar, premium decimal(20, 4), start timestamp, document varbinary)", [])
+        const insert = "insert into policy values (?, ?, ?, ?, ?)"
+        const first: Vector<Parameter> = [1, "Alice", 1234567890123456.7891, "2027-01-02 05:54:00", "pdf".bytes()]
+        const second: Vector<Parameter> = [2, Null, Null, Null, Null]
+        db.execute_all(insert, [first, second])
+        db.commit()
+        for policy in policies(db) { print("{policy}") }
+        match capture(() => db.execute(insert, second)) {
+            Ok(count) => print("{count}")
+            Err(error) => print("{error}")
+        }
+        match capture(() => db.execute("selct", [])) {
+            Ok(count) => print("{count}")
+            Err(error) => print("{error}")
+        }
+        print("changed {db.execute("update policy set premium = premium * 2 where number = ?", [1])}")
+        db.undo()
+        print("{policies(db)[0].premium}")
+    }
+    print("open handles: {open_handles()}")
+}

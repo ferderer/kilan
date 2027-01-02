@@ -1,0 +1,28 @@
+import skl { Option, Resource }
+import skl.memory { Buffer, buffer }
+
+pub record Problem { message: String }
+
+pub enum NetworkError: Problem { Refused, UnknownHost, Interrupted }
+
+pub record Connection { handle: Int }
+
+impl Resource for Connection {
+    fn cleanup(self) { close(self.handle) }
+}
+
+pub fn connect(host: String, port: Int) -> Connection raises NetworkError { return Connection(open(host, port)) }
+
+pub fn write(self: Connection, text: String) raises NetworkError { send(self.handle, text.bytes()) }
+
+pub fn read(self: Connection) -> Option<Buffer<Byte>> raises NetworkError {
+    const bytes = receive(self.handle)
+    return bytes.is_empty() ? None : Some(bytes)
+}
+
+foreign fn open(host: String, port: Int) -> Int raises NetworkError
+foreign fn send(connection: Int, bytes: Buffer<Byte>) raises NetworkError
+
+// Empty at the end.
+foreign fn receive(connection: Int) -> Buffer<Byte> raises NetworkError
+foreign fn close(connection: Int)

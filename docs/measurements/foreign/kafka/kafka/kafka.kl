@@ -1,0 +1,143 @@
+import skl { Option, Resource }
+import skl.collections { Vector }
+import skl.memory { Buffer }
+
+pub record Problem { message: String }
+
+pub enum KafkaError: Problem { TimedOut, NotPermitted, Rejected }
+
+pub record Partition { topic: String, number: Int }
+
+pub record Header { name: String, value: Buffer<Byte> }
+
+pub record Message { key: Option<Buffer<Byte>>, value: Option<Buffer<Byte>>, headers: Vector<Header> = [] }
+
+pub record Received { partition: Partition, offset: Int, timestamp: Int, message: Message }
+
+pub type Event = Messages | Assigned | Revoked | Lost
+
+pub record Messages { items: Vector<Received> }
+pub record Assigned { partitions: Vector<Partition> }
+
+// The next call of 'next' hands the partitions over. Until then, offsets can be committed.
+pub record Revoked { partitions: Vector<Partition> }
+pub record Lost { partitions: Vector<Partition> }
+
+pub record Setting { name: String, value: String }
+
+pub opaque record Producer { handle: Int }
+
+record Batch { handle: Int }
+
+pub opaque record Consumer { handle: Int }
+
+impl Resource for Producer {
+    fn cleanup(self) { close_producer(self.handle) }
+}
+
+impl Resource for Batch {
+    fn cleanup(self) { close_batch(self.handle) }
+}
+
+impl Resource for Consumer {
+    fn cleanup(self) { close_consumer(self.handle) }
+}
+
+pub fn producer(given: Vector<Setting>) -> Producer raises KafkaError { return Producer(open_producer(all(given))) }
+
+// Sends all messages at once, then waits until the broker has confirmed them. Returns their offsets.
+pub fn send(self: Producer, topic: String, messages: Vector<Message>) -> Vector<Int> raises KafkaError {
+    var offsets: Vector<Int> = []
+    with (batch = Batch(new_batch())) {
+        for message in messages {
+            const handle = new_record(topic, -1, -1, message.key, message.value)
+            for header in message.headers { add_header(handle, header.name, header.value) }
+            start_sending(self.handle, batch.handle, handle)
+        }
+        for _ in messages { offsets.add(next_offset(batch.handle)) }
+    }
+    return offsets
+}
+
+pub fn consumer(given: Vector<Setting>, topic: String) -> Consumer raises KafkaError {
+    const opened = Consumer(open_consumer(all(given)))
+    subscribe(opened.handle, topic)
+    return opened
+}
+
+pub fn next(self: Consumer, milliseconds: Int) -> Event raises KafkaError {
+    return match next_event(self.handle, milliseconds) {
+        "assigned" => Assigned(self.partitions())
+        "revoked" => Revoked(self.partitions())
+        "lost" => Lost(self.partitions())
+        _ => Messages(self.received())
+    }
+}
+
+pub fn commit(self: Consumer, next: Vector<Received>) raises KafkaError {
+    for item in next { mark(self.handle, item.partition.topic, item.partition.number, item.offset + 1) }
+    commit_marked(self.handle)
+}
+
+fn all(given: Vector<Setting>) -> Int {
+    const handle = settings()
+    for setting in given { set(handle, setting.name, setting.value) }
+    return handle
+}
+
+fn partitions(self: Consumer) -> Vector<Partition> {
+    var found: Vector<Partition> = []
+    while next_partition(self.handle) {
+        found.add(Partition { topic: partition_topic(self.handle), number: partition_number(self.handle) })
+    }
+    return found
+}
+
+fn received(self: Consumer) -> Vector<Received> {
+    const handle = self.handle
+    var found: Vector<Received> = []
+    while next_record(handle) {
+        var headers: Vector<Header> = []
+        while next_header(handle) { headers.add(Header { name: header_name(handle), value: header_value(handle) }) }
+        found.add(Received {
+            partition: { topic: record_topic(handle), number: record_partition(handle) },
+            offset: record_offset(handle),
+            timestamp: record_timestamp(handle),
+            message: { key: record_key(handle), value: record_value(handle), headers: headers },
+        })
+    }
+    return found
+}
+
+foreign fn settings() -> Int
+foreign fn set(settings: Int, name: String, value: String)
+foreign fn open_producer(settings: Int) -> Int raises KafkaError
+foreign fn new_record(topic: String, partition: Int, timestamp: Int, key: Option<Buffer<Byte>>, value: Option<Buffer<Byte>>) -> Int
+foreign fn add_header(handle: Int, name: String, value: Buffer<Byte>)
+foreign fn new_batch() -> Int
+foreign fn start_sending(producer: Int, batch: Int, message: Int)
+foreign fn next_offset(batch: Int) -> Int raises KafkaError
+foreign fn close_batch(batch: Int)
+
+// How many objects the Java side keeps.
+pub foreign fn open_handles() -> Int
+foreign fn close_producer(producer: Int)
+foreign fn open_consumer(settings: Int) -> Int raises KafkaError
+foreign fn subscribe(consumer: Int, topics: String) raises KafkaError
+foreign fn next_event(consumer: Int, milliseconds: Int) -> String raises KafkaError
+foreign fn next_partition(consumer: Int) -> Bool
+foreign fn partition_topic(consumer: Int) -> String
+foreign fn partition_number(consumer: Int) -> Int
+foreign fn next_record(consumer: Int) -> Bool
+foreign fn record_topic(consumer: Int) -> String
+foreign fn record_partition(consumer: Int) -> Int
+foreign fn record_offset(consumer: Int) -> Int
+foreign fn record_timestamp(consumer: Int) -> Int
+foreign fn record_key(consumer: Int) -> Option<Buffer<Byte>>
+foreign fn record_value(consumer: Int) -> Option<Buffer<Byte>>
+foreign fn next_header(consumer: Int) -> Bool
+foreign fn header_name(consumer: Int) -> String
+foreign fn header_value(consumer: Int) -> Buffer<Byte>
+foreign fn mark(consumer: Int, topic: String, partition: Int, offset: Int)
+foreign fn commit_marked(consumer: Int) raises KafkaError
+foreign fn close_consumer(consumer: Int)
