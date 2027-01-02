@@ -1102,7 +1102,9 @@ sales/policy/
 - Under an opaque record it names the traits that the compiler adds: `// Equatable, Hashable`. They follow from fields that nobody else sees. What is missing there, such as `ThreadSafe`, does not hold.
 - `--uses` prints what the module uses from others in the same form, followed by the places at which an error leaves one of its functions.
 
-Everything else, such as layers, dependencies between use cases or circular imports inside of an application, depends on the project and is a matter for architecture tests. **Open:** how they are written. The compiler knows all imports and can check them.
+**Circular imports** are allowed inside of an application and of a named module. Modules have no state, so nothing depends on their order, and services that need each other are an error already (§12.3).
+
+There are no further rules for architecture. Whoever wants a boundary, for example between layers, gives the directory a name: it then imports only what stands in its `[dependencies]`, and these form no circle (§11.4). Reasons in `Architecture-Models.md`.
 
 ### 11.4 Dependencies
 
@@ -1977,10 +1979,10 @@ Rules the grammar does not express:
 | C-177 | `parse` returns a `Mistake`, or more pieces than it has received | Compile error |
 | C-178 | `required="{field.is_required}"` with `false` in a block for `Html` | The attribute is left out |
 | C-179 | `"ab".bytes() == "abc".bytes().slice(0, 2)` | `true`, with the same hash code |
+| C-180 | Two directories of an application import from each other | Accepted |
 
 ## 15. Open points
 
-1. How architecture rules are written that the compiler checks (§11.3)
-2. Foreign functions that wait when their task is cancelled, and libraries for C that belong to the system (§11.6)
-3. How the code of a package reads the files that it brings along (`Package-Models.md` §14)
-4. Graphemes, what a reader sees as one character (§3.3)
+1. Foreign functions that wait when their task is cancelled, and libraries for C that belong to the system (§11.6)
+2. How the code of a package reads the files that it brings along (`Package-Models.md` §14)
+3. Graphemes, what a reader sees as one character (§3.3)

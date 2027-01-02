@@ -1,0 +1,18 @@
+import skl { System, print }
+import skl.algorithms { sort }
+import skl.collections { Vector }
+import skl.time { Clock, stopwatch }
+
+fn main() using (clock: Clock, system: System) {
+    for _ in 0..3 {
+        var numbers: Vector<Int> = []
+        var next = 7
+        for _ in 0..20000 {
+            next = (next * 1103515245 + 12345) % 2147483648
+            numbers.add(next)
+        }
+        const watch = stopwatch()
+        sort(var numbers)
+        print("{watch.elapsed()} {numbers[0]}")
+    }
+}

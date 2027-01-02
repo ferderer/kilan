@@ -162,7 +162,7 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **D3 Formatter and `kilan api`.** Independent.
 *Done when* all Kilan files of the repository have the form of the formatter, and a module can be used without reading its source.
 
-**D4 Architecture rules.** Which imports are allowed, circular ones included. Starts with a comparison. Independent, but its settings have to fit the files of C3.
+**D4 Architecture rules.** Which imports are allowed, circular ones included. Decided without a new rule: named modules and their `[dependencies]` are the only boundary besides `pub`, and they come with C3 (`Architecture-Models.md`).
 
 **D5 Last rules of the language.** All six comparisons through traits, `as` in imports for names that are taken, no `UnionInfo` for a union with two equal names (`Block-Models.md` §7). Independent.
 *Done when* Core contains them, and no rule in Core is open except those for modules.
@@ -178,6 +178,8 @@ Time zones, graphemes, upper and lower case, `Array<T, 7>`, `BitSet`, `AtomicInt
 
 The rules for the visibility of modules (Core §11.3) are still a candidate. Their condition, a library written in Kilan, is met; they are confirmed after C3, which can still change them.
 
+`sort` can work on a `Buffer` instead of a `Vector`. In the interpreter, this was twice as fast (`Architecture-Models.md` §6).
+
 ### When the language is finished
 
 Two stages: **complete** when no rule is open any more, and **frozen** with version 1.0, after C5 and D2. From then on, no update breaks an old program (`Block-Models.md` §9). The first stage needs D6, and the rules for the visibility of modules after C3.
@@ -188,7 +190,6 @@ What is left, and what it waits for:
 
 ```text
 B5 Log                          can start
-D4 Architecture rules           can start
 D6 Blocks ─────────────────────────────┐
 C3 Packages ──┬──> C4 HTTP client ──┬──┴──> C5 Web server
               │                     └─────> C6 ONNX
@@ -210,6 +211,7 @@ C3 Packages ──┬──> C4 HTTP client ──┬──┴──> C5 Web ser
 | B4 | Done, reading only; Core §12.10, reasons in `CSV-Models.md` |
 | B6 | Done; Core §8.4, reasons in `Tensor-Models.md` §4 |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
+| D4 | Done, without code; Core §11.3, reasons in `Architecture-Models.md` |
 | D5 | Done; Core §9 and §11, reasons in `Block-Models.md` §7 |
 | C3, D6 | Decided and described in Core, not implemented |
 | All others | Not started |

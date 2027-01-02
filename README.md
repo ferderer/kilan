@@ -12,6 +12,7 @@ A general-purpose programming language for human and AI-assisted software engine
 - [CSV](docs/CSV-Models.md) — comparison of libraries and decision
 - [Formatter and interfaces](docs/Format-Models.md) — comparison of tools and decision
 - [Language blocks](docs/Block-Models.md) — HTML, SQL and long texts in a program: comparison of languages and decision; not implemented
+- [Architecture rules](docs/Architecture-Models.md) — comparison of tools, and why circular imports are allowed
 - [Packages](docs/Package-Models.md) — comparison of languages and decision; not implemented; [versions](docs/Version-Models.md) and [foreign functions](docs/Foreign-Models.md) as well. [Numeric libraries and views](docs/Tensor-Models.md) — decided, not implemented
 - [Concurrency](docs/Concurrency.md) — tasks and common state
 - [Backends](docs/Backends.md) — working paper, mostly not decided
