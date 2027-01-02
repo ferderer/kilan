@@ -10,6 +10,7 @@ A general-purpose programming language for human and AI-assisted software engine
 - [Texts, characters and bytes](docs/Text-Models.md) — comparison of languages and decision
 - [Files](docs/File-Models.md) — comparison of languages and decision
 - [Formatter and interfaces](docs/Format-Models.md) — comparison of tools and decision
+- [Packages](docs/Package-Models.md) — comparison of languages and decision; not implemented
 - [Concurrency](docs/Concurrency.md) — tasks and common state
 - [Backends](docs/Backends.md) — working paper, mostly not decided
 - [Roadmap](docs/Roadmap.md) — content of the library and work packages
