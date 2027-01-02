@@ -1146,7 +1146,11 @@ public final class Types {
             int mark = mark();
             Map<Parameter, Type> substitution = variables(impl.parameters(), at);
             if (unify(substitute(impl.target(), substitution), type) && missingBound(impl.parameters(), substitution) == null) {
-                return ofTrait((Named) substitute(impl.trait(), substitution), name, type, at);
+                Method method = ofTrait((Named) substitute(impl.trait(), substitution), name, type, at);
+                // Those of the 'impl' come along, because only the arguments of the call tell the ones that stand nowhere but in the trait
+                Map<Parameter, Type> all = new LinkedHashMap<>(substitution);
+                all.putAll(method.substitution());
+                return new Method(method.function(), all);
             }
             undo(mark);
         }
