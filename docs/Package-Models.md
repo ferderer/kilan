@@ -1,6 +1,6 @@
 # Models of Packages
 
-**Draft · 2027-01-02 · how a program obtains a package is decided by the author. Nothing is implemented yet. §14 lists what follows: versions, foreign functions, delivery of applications**
+**Draft · 2027-01-02 · how a program obtains a package is decided by the author. Nothing is implemented yet. `Version-Models.md` describes the choice of versions. §14 lists what follows: foreign functions, delivery of applications**
 
 Questions: where does a package come from, who owns its name, what guarantees its content, and what may it do?
 
@@ -113,12 +113,12 @@ With one name for all files, the project would be the topmost directory with a `
 
 | Setting | `project.toml` | `app.toml` | `package.toml` | `module.toml` |
 |---|---|---|---|---|
-| `[sources]`, common `version` | ✓ | | | |
+| `[sources]`, common `version`, `kilan` | ✓ | | | |
 | `name`, `export`, `foreign` | | | ✓ | ✓ |
 | `version`, `include` | | | ✓ | |
 | `public` | | | | ✓, without `name` |
 | `[dependencies]`, `[test-dependencies]` | | ✓ | ✓ | ✓, with `name` |
-| `[uses]`, `[replaces]` | for modules that belong to no application | ✓ | | |
+| `[uses]`, `[replaces]`, `[overrides]` | for modules that belong to no application | ✓ | | |
 | Lock file | `project.lock`, likewise | `app.lock` | | |
 
 - Each file contains only what fits its kind. The table `[package]` is no longer needed.
@@ -195,7 +195,7 @@ The value in `[dependencies]` says it:
 | `"../guard4j"` | a directory, for working on both at once |
 
 - A module of the project can only be stated as `"project"`. A number would have no effect and become outdated.
-- The value in an application holds for the whole program, also for packages that need the same one indirectly.
+- `"project"`, `"local"` and a directory in an application hold for the whole program, also for packages that need the same one indirectly. A number is one requirement among several (`Version-Models.md` §5).
 - If it is missing, the message says what to do: `'dev.guard4j' is not installed on this computer (run 'kilan install dev.guard4j' where its source is, or state a version)`.
 
 **Stores.** Without an entry in `[sources]`, `https://packages.kilan.dev` applies.
@@ -325,7 +325,7 @@ dev.kilan.http 1.0.3 sha256:005929fa4be5…
 - **A different checksum is always an error.** There is no option to ignore it; who wants the change removes the line.
 - **It does not name the source.** That follows from `[sources]` and does not matter for the content. npm stores the address, and a pull request can exchange address and checksum together in a file that nobody reads [17].
 - At the first time, there is nothing to compare with, and the store is trusted once. Go closes this gap with a public database [1]; the central store can offer one later.
-- **The version of Kilan is not in it.** The SKL comes with the compiler, so it does influence the result. But it is a decision for the whole project, not something that was loaded, and a newer compiler must not make every lock file invalid. It belongs into `project.toml` (§14).
+- **The version of Kilan is not in it.** The SKL comes with the compiler, so it does influence the result. But it is a decision for the whole project, not something that was loaded, and a newer compiler must not make every lock file invalid. It is in `project.toml` (`Version-Models.md` §7).
 - **Neither are backends that were checked.** Such a result changes with the code, not with the dependencies. The results of tests are in `.kilan/green`. Whether a package offers its foreign functions for a platform is found out by the compiler.
 - Checksums beside the file, as with Maven, only show that it was transferred correctly [18].
 - **Signatures of authors are left out.** Maven Central requires them, Maven does not check them [19]. PyPI removed them, because 30 % of the keys could not be found [20].
@@ -460,8 +460,8 @@ An earlier proposal allowed only the project to replace a default. It would have
 
 | Command | Effect |
 |---|---|
-| `kilan add [--test] <package> [<version>]` | Adds the stated version, or the newest one that is old enough. Shows access and replaced services, asks, and writes settings and lock file |
-| `kilan update [<package>]` | Raises versions and asks like `add`. In the project for all applications, in an application for this one |
+| `kilan add [--test] <package> [<version>]` | Adds the stated version, or the newest one that is old enough. What it brings along comes in the stated version (`Version-Models.md` §5). Shows access and replaced services, asks, and writes settings and lock file |
+| `kilan update [<package> [<version>]]` | Raises versions and asks like `add`. In the project for all applications, in an application for this one |
 | `kilan update --check` | Names what is newer, withdrawn or blocked |
 | `kilan dependencies [<package>]` | Lists all packages, or shows why one is there |
 | `kilan install <package>` | Checks, tests and stores a package of the project on this computer, with the packages of the project that it needs |
@@ -493,7 +493,7 @@ dev.kilan.tls 0.4.1 from packages.kilan.dev
 ## 11. Publishing
 
 1. `publish` finds the package by its name.
-2. It checks the package with what the store contains, and runs its tests. `"project"` becomes the version of that package; `"local"` and directories are errors.
+2. It checks the package with what the store contains, and runs its tests, both with exactly the versions that it states. It compares the interface with the version before and rejects a number that is too small (`Version-Models.md` §3). `"project"` becomes the version of that package; `"local"` and directories are errors.
 3. It packs the archive itself (§6.1), lists the files and uploads it to the store that `[sources]` names.
 4. A version that exists is rejected.
 
@@ -510,7 +510,7 @@ Several packages are first checked together, then uploaded in the order of their
 
 - Cargo has only the first; a proposal adds the second, because withdrawn versions could still be loaded [24].
 - **A replacement is optional** and can be added later, when it exists. It is shown and never chosen on its own.
-- **It is a version of the same package,** so that all imports stay as they are. It should also keep the interface; whether `withdraw` can check this belongs to the versions (§14). If an author recommends another package instead, imports change, and the program must be adapted by hand. This is a text for people, not a replacement.
+- **It is a version of the same package,** so that all imports stay as they are. It should also keep the interface: `withdraw` compares it and asks if it is not compatible. If an author recommends another package instead, imports change, and the program must be adapted by hand. This is a text for people, not a replacement.
 
 **Three days.** `add` and `update` take versions from the central store only when they are three days old. Of the ten attacks in §1.4, this would have prevented at least seven. Dependabot waits as long [25]. Who states a version gets it at once, for example an urgent correction.
 
@@ -521,7 +521,7 @@ Tests of packages from outside do not run with `kilan test`; `publish` and `inst
 - Publishing is a step of its own. In Go, a tag is enough.
 - A repository in Git cannot be a dependency. This could be added without breaking programs.
 - The same package stands in the lock files of several applications.
-- There are three kinds of files with settings instead of one.
+- There are four kinds of files with settings instead of one.
 - What is changed in the cache after removing the protection is not noticed.
 - Nothing is loaded at run time. Who wants to choose adapters builds an application with them, and the packages that it needs must be public.
 
@@ -543,11 +543,10 @@ Tests of packages from outside do not run with `kilan test`; `publish` and `inst
 
 ## 14. Open
 
-1. **Versions:** what `"1.0"` allows, whether a program can contain two versions of a package, who decides if two requirements differ, what an incompatible change is, whether `withdraw` and `publish` check it, and how a project and a package state which version of Kilan they need.
-2. **Foreign functions:** how they are connected to their implementation.
-3. **Delivery of applications:** as programs from `kilan build` rather than through a store. Belongs to the backends.
-4. **Files of a package:** how its code reads them, wherever the package is. Today it cannot, so `include` has no use yet.
-5. Releases from a build server, and the public database of checksums.
+1. **Foreign functions:** how they are connected to their implementation.
+2. **Delivery of applications:** as programs from `kilan build` rather than through a store. Belongs to the backends.
+3. **Files of a package:** how its code reads them, wherever the package is. Today it cannot, so `include` has no use yet.
+4. Releases from a build server, and the public database of checksums.
 
 ## Sources
 

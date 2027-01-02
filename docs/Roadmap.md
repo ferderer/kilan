@@ -138,7 +138,7 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **C2 `skl.concurrent`** (needs C1). `parallel_map`, `parallel_each`, `both`, `Shared`, cancellation, and tasks one after another in a `test`. Services that a task needs are built before it starts. `within`, `Channel` with the first program that needs it.
 *Done when* C-93, C-94 and C-96 hold, also under load with real parallelism.
 
-**C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform. Three steps: how a package is obtained is decided (`Package-Models.md`); the choice of versions and foreign functions follow.
+**C3 External packages and foreign functions.** How a program obtains a package, which version is chosen, and how a foreign function is connected to its implementation on each platform. Three steps: how a package is obtained (`Package-Models.md`) and which version is chosen (`Version-Models.md`) are decided; foreign functions follow.
 
 **C4 `dev.kilan.http`, client** (needs C2, C3). First external package, provided by us.
 
@@ -191,7 +191,7 @@ A5 Concurrency ──> B2 Files ───────┘ (B5)
 | C1 | Done; Core §12.8 |
 | C2 | Done, without `Channel`; Core §12.8 |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
-| C3 | How a package is obtained: decided, not implemented. Versions and foreign functions: open |
+| C3 | How a package is obtained and versions: decided, not implemented. Foreign functions: open |
 | All others | Not started |
 
 ## 4. Rules for parallel chats
