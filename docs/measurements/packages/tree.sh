@@ -19,3 +19,4 @@ M
 echo "packages: $(cargo tree --prefix none --no-dedupe 2> /dev/null | sort -u | wc -l)"
 echo "tree, repetitions shortened: $(cargo tree 2> /dev/null | wc -l) lines"
 echo "tree, complete: $(cargo tree --no-dedupe 2> /dev/null | wc -l) lines"
+echo "entries of the lock file: $(grep -c "^name" Cargo.lock), names that occur twice: $(grep "^name" Cargo.lock | sort | uniq -d | wc -l)"
