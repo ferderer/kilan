@@ -13,7 +13,7 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 | **Core (this document)** | `const`/`var`, `record`, unions with `type`, `enum`, `trait`, generics, functions, lambdas, errors, iterators, literals, modules |
 | **Stage 2** | Services: `using`, `with`, `provide` (§12); tests (§12.7) |
 | **Stage 3** | Tasks (§12.8) |
-| **Later** | Language blocks, `spec`, `catch` for blocks |
+| **Later** | Language blocks (`Block-Models.md`) |
 
 `Memory-Model.md` gives the reasons for the rules on values, references and resources, and describes how they are implemented.
 
@@ -84,7 +84,8 @@ import skl.collections { Map, Vector }
 | `for` | `Forward`, `InputIterator` and, through `next`, `Option` |
 | `[...]` | `FromItems`, `Vector`, `Entry` |
 | `..` | `Range` in `skl.iteration` |
-| `==` | `Equatable` |
+| `==`, `!=` | `Equatable` |
+| `<`, `<=`, `>`, `>=` | `Comparable` (§9) |
 | `"{...}"` | `ToText` |
 | `.` | `Ref` |
 | End of a scope | `Resource` |
@@ -215,7 +216,7 @@ const pieces = (length / 0.3).round(0, Down).to_int()
 fn due(invoice: Date, months: Int) -> Date { return invoice.plus_months(months) }
 
 fn is_expired(created: Instant) -> Bool using (clock: Clock) {
-    return clock.now().since(created).compare(minutes(30)) == Greater
+    return clock.now().since(created) > minutes(30)
 }
 ```
 
@@ -726,7 +727,7 @@ pub fn lower_bound<T: Comparable, R: RandomAccess<T>>(items: R, target: T) -> R.
     while count > 0 {
         const half = count / 2
         const middle = items.advance(first, half)
-        if items[middle].compare(target) == Less {
+        if items[middle] < target {
             first = items.after(middle)
             count = count - half - 1
         } else {
@@ -799,9 +800,12 @@ impl Comparable for Customer {
 }
 
 pub fn maximum<T: Comparable>(a: T, b: T) -> T {
-    return a.compare(b) == Less ? b : a
+    return a < b ? b : a
 }
 ```
+
+- **Every comparison stands for a function of a trait.** `==` and `!=` use `equals` of `Equatable`. `<`, `<=`, `>` and `>=` use `compare` of `Comparable`: `a < b` means `a.compare(b) == Less`. Numbers, characters and bytes are compared directly. Both sides have the same type.
+- `==` does not follow from `compare`. Two customers with the same name are `Equal` in the order above, but not the same customer. The other direction must hold: equal values are `Equal` in the order.
 
 - Conformance is declared with `impl`. Only the compiler adds traits by itself, and only those that follow from the structure of a type: `Equatable`, `Hashable`, `Value` and `ThreadSafe`.
 - An `impl` must be in the module of the trait or of the type. At most one exists for each pair.
@@ -955,7 +959,17 @@ import common { Money }
 import policy { Policies, PolicyCreated }
 ```
 
-An import names each declaration. There is no `*`, no renaming and no passing on of imported names. A function with `self` needs no import; it belongs to its type.
+An import names each declaration. There is no `*` and no passing on of imported names. A function with `self` needs no import; it belongs to its type.
+
+**Two equal names.** If the name of a declaration is taken in the file, the import gives it another one:
+
+```kl
+import dev.a { Paid, open }
+import dev.b { Paid as OtherPaid, open as open_other }
+```
+
+- A name is taken by another import, by a declaration of the file, or by a `pub` declaration of its directory. If it is free, `as` is a compile error. A search for a name therefore finds every use, except where two things have the same name.
+- The other name holds everywhere in the file. The type itself keeps its own: messages and `type_name()` show `Paid`.
 
 **Visibility.** A declaration is visible only in its own file unless marked `pub`. **`pub` reaches one level out:** the declaration is visible in the directory above its own, with everything below it.
 
@@ -1484,7 +1498,7 @@ Notation: `[x]` optional, `{x}` repeated, `|` alternative. `list(x)` stands for 
 
 ```ebnf
 file        = { import NL } { declaration NL } ;
-import      = "import" lname { "." lname } "{" list(name) "}" ;
+import      = "import" lname { "." lname } "{" list(name [ "as" name ]) "}" ;
 name        = lname | uname ;
 
 declaration = [ "pub" ] ( record | union | enum | trait | function | foreign | constant )
@@ -1558,7 +1572,7 @@ literal     = integer | decimal | float | char | byte | string | "true" | "false
 Rules the grammar does not express:
 
 1. In a `head`, a `{` after a type name starts the block, not a record literal. Inside brackets this restriction does not apply.
-2. After a function name, `<` starts type arguments if a matching `>` followed by `(` can be read as such. This is unambiguous because comparisons cannot be chained.
+2. After a function name, `<` starts type arguments if a matching `>` followed by `(` can be read as such. The same holds after the name of a type or variant, where `{` or `.` can follow as well. Otherwise `<` compares, as in `Small < Large`. This is unambiguous because comparisons cannot be chained.
 3. After `=>`, a `{` always starts a block.
 4. `using`, `raises` and `|` belong to the nearest function type. Parentheses change this.
 5. An unused variable is written with a leading underscore, or `_` alone.
@@ -1697,6 +1711,12 @@ Rules the grammar does not express:
 | C-127 | `read_csv` with a separator that the file does not use | `MissingColumn` in line 1 |
 | C-128 | An empty field for an `Option<Int>`, and for an `Int` | `None`; `WrongValue` naming line and column |
 | C-129 | A row whose closing quote is missing | `WrongQuote`, no further rows |
+| C-130 | `a < b` for a record with `impl Comparable`, and for `T: Comparable` | The result of `compare` |
+| C-131 | `a < b` for a type without `Comparable` | Compile error naming the trait |
+| C-132 | Two customers that are `Equal` in the order but differ in their number | `a <= b` and `b <= a`, but not `a == b` |
+| C-133 | Import two records with the same name, one of them with `as` | Accepted; both can be created and matched |
+| C-134 | `as` for a name that is free in the file | Compile error |
+| C-135 | Union of two types with the same name, given to a function with `UnionInfo` | Compile error naming both reasons |
 
 ## 15. Open points
 

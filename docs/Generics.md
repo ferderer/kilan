@@ -214,10 +214,10 @@ impl FromJson for Shape { fn from_json(json: Json) -> Shape raises JsonError { r
 - Private fields were considered and rejected. Visibility says who can see a field, not where it is written: the same password belongs into the database, but not into JSON. Fields that `fields()` leaves out silently would be missing without a message, and the record could not be read.
 - The price: whoever writes an `impl` by hand must think of new fields.
 
-Open:
+Two limits:
 
-1. A field of type `Int | Shape` is the union `Int | Circle | Square`. The `impl` for `Shape` no longer applies to it.
-2. Two types with the same name from different modules have the same `type_name()`. As members of one union, a reader cannot tell them apart.
+1. A field of type `Int | Shape` is the union `Int | Circle | Square`. The `impl` for `Shape` no longer applies to it. A record around `Shape` keeps it.
+2. Two types with the same name from different modules have the same `type_name()`. A union of both does not satisfy `UnionInfo`, because a reader could not tell its members apart ⚙.
 
 ### 7.3 Functions with a body in traits
 

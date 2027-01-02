@@ -922,9 +922,15 @@ public final class Types {
             case "TypeInfo" -> type instanceof Special ? null : new Named(trait, List.of());
             case "RecordInfo" -> type instanceof Named n && n.isRecord() && isOpen(n) ? new Named(trait, List.of(union(fieldsOf(n), null))) : null;
             case "EnumInfo" -> type instanceof Named n && n.isEnum() && isOpen(underlying(n.definition())) ? new Named(trait, List.of(union(fieldsOf(n), null))) : null;
-            case "UnionInfo" -> type instanceof Union u && !u.members().isEmpty() ? new Named(trait, List.of(union(membersOf(u), null))) : null;
+            case "UnionInfo" -> type instanceof Union u && !u.members().isEmpty() && repeatedName(u) == null ? new Named(trait, List.of(union(membersOf(u), null))) : null;
             default -> throw new IllegalStateException(trait.name());
         };
+    }
+
+    /** A name that several members of the union have, because they come from different modules, or null. */
+    static String repeatedName(Union union) {
+        Set<String> names = new HashSet<>();
+        return union.members().stream().map(Types::nameOf).filter(n -> !names.add(n)).findFirst().orElse(null);
     }
 
     /** Whether values can be taken apart and created here. An object with an identity is more than its content. */

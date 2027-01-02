@@ -1,4 +1,4 @@
-import skl { Ordering, ThreadSafe }
+import skl { ThreadSafe }
 
 pub trait Clock: ThreadSafe {
     // Can jump, also back, when the computer sets its clock.
@@ -19,7 +19,7 @@ impl Clock for SystemClock {
 
     // More than an 'Int' can hold are 292 years
     fn sleep(self, duration: Duration) {
-        if duration.compare(seconds(0)) == Greater { sleep_nanoseconds(duration.total_nanoseconds().or(9_223_372_036_854_775_807)) }
+        if duration > seconds(0) { sleep_nanoseconds(duration.total_nanoseconds().or(9_223_372_036_854_775_807)) }
     }
 }
 

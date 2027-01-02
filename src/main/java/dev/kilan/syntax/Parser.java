@@ -4,6 +4,7 @@ import dev.kilan.syntax.Ast.*;
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -118,7 +119,14 @@ public final class Parser {
             module.add(name());
         } while (accept("."));
         expect("{");
-        return new Import(at, List.copyOf(module), list("}", () -> at(TokenType.TYPE_NAME) ? typeName() : name()));
+        return new Import(at, List.copyOf(module), list("}", this::importedName));
+    }
+
+    private ImportedName importedName() {
+        Position at = current().at();
+        boolean isType = at(TokenType.TYPE_NAME);
+        String name = isType ? typeName() : name();
+        return new ImportedName(at, name, acceptName("as") ? Optional.of(isType ? typeName() : name()) : Optional.empty());
     }
 
     private Declaration declaration(boolean exported) {
@@ -601,7 +609,7 @@ public final class Parser {
                 Expression position = bracketed(this::expression);
                 expect("]");
                 expression = new Index(at, expression, position);
-            } else if (at("(") || atTypeArguments()) {
+            } else if (at("(") || atTypeArguments("(")) {
                 List<Type> typeArguments = typeArguments();
                 expect("(");
                 expression = new Call(at, expression, typeArguments, list(")", this::argument), using(this::provision));
@@ -629,7 +637,7 @@ public final class Parser {
             case NAME -> new Name(at, next().text());
             case TYPE_NAME -> {
                 String name = next().text();
-                List<Type> arguments = typeArguments();
+                List<Type> arguments = atTypeArguments("(", "{", ".") ? typeArguments() : List.of();
                 Optional<String> member = Optional.empty();
                 if (!inHead && at(".") && tokens.get(index + 1).type() == TokenType.TYPE_NAME && tokens.get(index + 2).is("{")) {
                     next();
@@ -852,7 +860,8 @@ public final class Parser {
     }
 
     /** '<' starts type arguments if only types follow up to the matching '>' and then '('. */
-    private boolean atTypeArguments() {
+    /** @param followers what can stand behind the closing '>'. Without it, '<' compares. */
+    private boolean atTypeArguments(String... followers) {
         if (!at("<")) {
             return false;
         }
@@ -863,10 +872,10 @@ public final class Parser {
                 depth++;
             } else if (token.is(">")) {
                 if (--depth == 0) {
-                    return tokens.get(i + 1).is("(");
+                    return Arrays.stream(followers).anyMatch(tokens.get(i + 1)::is);
                 }
             } else if (token.type() != TokenType.TYPE_NAME && !token.is(",") && !token.is("|") && !token.is(".") && !token.is("(") && !token.is(")")
-                    && !token.is("fn") && !token.is("->") && !token.is("raises") && !token.is("using") && !(token.type() == TokenType.NAME && token.text().equals("none"))) {
+                    && !token.is("fn") && !token.is("->") && !token.is("raises") && !token.is("using") && !(token.type() == TokenType.NAME && (token.text().equals("none") || token.text().equals("task")))) {
                 return false;
             }
         }

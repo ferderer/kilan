@@ -50,6 +50,22 @@ class ModulesTest {
     }
 
     @Test
+    void explainsOtherNames() {
+        assertEquals("""
+            // module shop
+
+            import b { Paid as OtherPaid }
+            pub record Paid
+            pub fn convert(paid: OtherPaid) -> Paid
+            """, new Interface(Program.analyse(Map.of("b/b.kl", "pub record Paid\npub record Open", "shop/a.kl", """
+            import b { Open as OtherOpen, Paid as OtherPaid }
+            pub record Paid
+            record Open { other: OtherOpen }
+            pub fn convert(paid: OtherPaid) -> Paid { return Paid }
+            """))).print("shop"));
+    }
+
+    @Test
     void showsWhichFunctionsOfATraitHaveABody() {
         assertEquals("""
             // module shop

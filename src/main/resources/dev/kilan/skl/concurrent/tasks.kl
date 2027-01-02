@@ -1,4 +1,4 @@
-import skl { None, Option, Ordering, Ref, Resource, Some, ThreadSafe, snapshot }
+import skl { None, Option, Ref, Resource, Some, ThreadSafe, snapshot }
 import skl.collections { Deque, Vector }
 import skl.iteration { InputIterator }
 import skl.time { Clock, Duration, stopwatch }
@@ -91,11 +91,11 @@ pub fn within<T, E>(limit: Duration, action: task fn() -> T raises E) -> Option<
     const value = race(action, () => reach(limit)) catch {
         Reached => return None
         error => {
-            if watch.elapsed().compare(limit) == Greater { return None }
+            if watch.elapsed() > limit { return None }
             raise error
         }
     }
-    return watch.elapsed().compare(limit) == Greater ? None : Some(value)
+    return watch.elapsed() > limit ? None : Some(value)
 }
 
 fn race<T, E>(action: task fn() -> T raises E, alarm: task fn() -> None raises E) -> T raises E {

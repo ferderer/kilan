@@ -1,0 +1,10 @@
+true true false false
+false true false true
+true true false false, false false true true, true true false false, false false true true
+true false true
+Version { major: 1, minor: 9 } Version { major: 2, minor: 0 }
+true false
+true
+false [0, 1]
+Err(Defect { message: assertion failed: Version { major: 2, minor: 0 } < Version { major: 1, minor: 9 }, trace: [main.kl:56:9] })
+true false
