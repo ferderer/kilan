@@ -1,0 +1,14 @@
+import blog { Entry, blog_view }
+import html { html }
+import skl { System }
+import skl.files { Console, IoError }
+
+fn main() using (console: Console) raises IoError {
+    const output = console.output()
+    with (html = html(text => output.write(text.bytes()))) {
+        blog_view([
+            Entry { slug: "compile-time-templates", title: "Compile-time templates", words: 1250 },
+            Entry { slug: "x\" onmouseover=\"alert(1)", title: "<script>alert('a & b')</script>", words: 830 },
+        ])
+    }
+}

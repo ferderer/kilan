@@ -1,0 +1,3 @@
+pub record Paid { note: String }
+pub enum Kind { Small, Large }
+pub fn open() -> Int { return 2 }

@@ -1,0 +1,43 @@
+import html { Html, html }
+import skl { print }
+import skl.collections { Vector }
+import skl.files { Console, IoError }
+import sql { Database, Parameter, Row, SqlError, database }
+
+record Customer { id: Int, name: String }
+
+fn customer(row: Row) -> Customer raises SqlError { return Customer { id: row.int(1).or(0), name: row.text(2).or("") } }
+
+// Reads and shows in one function: the callback of 'all' has its own processor
+fn customers(at_least: Int) using (db: Database, html: Html) raises SqlError | IoError {
+    const title = `Customers from {at_least}`
+    const found = db.all(customer, () => {`select id, name from customer where id >= {at_least}`})
+    `
+    <h1>{title}</h1>
+    <ul>
+    `for customer in found {
+        const label = `{customer.id}: {customer.name}`
+        `
+      <li>{label}</li>
+    `}`
+    </ul>
+    `
+}
+
+const usage = `
+    usage: kilan <command>
+
+      check   finds mistakes
+      \{ } and C:\new stay
+`
+
+fn main() using (console: Console) raises SqlError | IoError {
+    const output = console.output()
+    with (db = database("jdbc:h2:mem:test"), html = html(text => output.write(text.bytes()))) {
+        db.execute("create table customer (id bigint primary key, name varchar)", [])
+        const rows: Vector<Vector<Parameter>> = [[1, "Ada"], [2, "Grace <Hopper>"], [3, "Mary"]]
+        db.execute_all("insert into customer values (?, ?)", rows)
+        customers(2)
+    }
+    print(usage)
+}

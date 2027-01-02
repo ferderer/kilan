@@ -1,0 +1,18 @@
+import skl { Comparable, Ordering, Reversed, min, print }
+import skl.time { minutes, seconds }
+
+record Version { major: Int, minor: Int }
+
+impl Comparable for Version {
+    fn compare(self, other: Self) -> Ordering { return self.major.compare(other.major).then(self.minor.compare(other.minor)) }
+}
+
+fn largest<T: Comparable>(a: T, b: T) -> T { return a < b ? b : a }
+
+fn main() {
+    const old = Version { major: 1, minor: 9 }
+    const new = Version { major: 2, minor: 0 }
+    print("{old < new} {old >= new} {old <= old} {new > old}")
+    print("{largest(old, new)} {largest(3, 2)} {largest("a", "b")} {"ab" < "b"}")
+    print("{min(seconds(3), minutes(1)) < minutes(1)} {Reversed(1) < Reversed(2)}")
+}

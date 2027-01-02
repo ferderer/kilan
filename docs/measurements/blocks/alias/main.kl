@@ -1,0 +1,17 @@
+import a { Paid, open }
+import b { Kind, Paid as OtherPaid, open as open_other }
+import skl { print }
+
+type Either = Paid | OtherPaid
+
+fn text(paid: Either) -> String {
+    return match paid {
+        Paid(amount) => "a {amount}"
+        OtherPaid(note) => "b {note}"
+    }
+}
+
+fn main() {
+    const kind: Kind = Small
+    print("{text(Paid(1))}, {text(OtherPaid("y"))}, {open()}, {open_other()}, {kind}")
+}

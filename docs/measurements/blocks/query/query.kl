@@ -1,0 +1,16 @@
+// A statement with its parameters. In a block, the text is the statement, and every value in braces becomes a parameter.
+pub opaque record Query { text: Ref<Vector<String>>, values: Ref<Vector<Parameter>> }
+
+impl BlockProcessor<Parameter, none> for Query {
+    fn text(self, text: String) { self.text.add(text) }
+    fn value(self, value: Parameter) {
+        self.text.add("?")
+        self.values.add(value)
+    }
+}
+
+pub fn all<T: Value>(self: Database, create: fn(Row) -> T raises SqlError, write: fn() using (Query)) -> Vector<T> raises SqlError {
+    const query = Query { text: Ref([]), values: Ref([]) }
+    with (query) { write() }
+    return self.read(snapshot(query.text).join(""), snapshot(query.values), create)
+}

@@ -1,0 +1,451 @@
+diff --git a/src/main/java/dev/kilan/names/Resolver.java b/src/main/java/dev/kilan/names/Resolver.java
+index 417bf00..bf26c82 100644
+--- a/src/main/java/dev/kilan/names/Resolver.java
++++ b/src/main/java/dev/kilan/names/Resolver.java
+@@ -153,7 +153,9 @@ final class Resolver {
+             return;
+         }
+         checkDependency(statement, source);
+-        for (String imported : statement.names()) {
++        for (String item : statement.names()) {
++            String imported = item.split(" as ")[0];
++            String known = item.contains(" as ") ? item.split(" as ")[1] : imported;
+             Symbol symbol = find(source, imported);
+             if (symbol == null) {
+                 String owner = source.files().stream().map(f -> enumWith(f, imported)).filter(e -> e != null).findFirst().orElse(null);
+@@ -167,10 +169,10 @@ final class Resolver {
+                 error(statement.at(), "'" + imported + "' is not visible outside of '" + symbol.file().name() + "'", "mark it 'pub' there");
+             } else if (!source.isVisibleIn(module)) {
+                 error(statement.at(), "'" + imported + "' is not visible here", "it is visible only " + source.describeReach());
+-            } else if (declared(imported) != null) {
+-                error(statement.at(), "'" + imported + "' is already declared or imported", "");
++            } else if (declared(known) != null) {
++                error(statement.at(), "'" + known + "' is already declared or imported", "give one of them another name: '" + imported + " as Other" + imported + "'");
+             } else {
+-                bring(symbol.file(), symbol.declaration());
++                bring(symbol.file(), symbol.declaration(), known);
+             }
+         }
+     }
+@@ -200,9 +202,13 @@ final class Resolver {
+ 
+     /** Adds a declaration under its name, together with the variants of an enum or the records of a union. */
+     private void bring(SourceFile source, Declaration declaration) {
+-        add(nameOf(declaration), new Symbol(source, declaration, null));
++        bring(source, declaration, nameOf(declaration));
++    }
++
++    private void bring(SourceFile source, Declaration declaration, String known) {
++        add(known, new Symbol(source, declaration, null));
+         if (declaration instanceof EnumDeclaration e) {
+-            e.variants().forEach(v -> variants.computeIfAbsent(v.name(), k -> new TreeSet<>()).add(e.name()));
++            e.variants().forEach(v -> variants.computeIfAbsent(v.name(), k -> new TreeSet<>()).add(known));
+         } else if (declaration instanceof TypeDeclaration t) {
+             for (String member : members(t)) {
+                 Symbol symbol = lookup(source, member);
+@@ -742,7 +748,7 @@ final class Resolver {
+     }
+ 
+     private void name(Name name) {
+-        if (scope.find(name.name()) != null) {
++        if (name.name().equals("block_processor") || scope.find(name.name()) != null) {
+             return;
+         }
+         if (name.name().equals("self")) {
+@@ -934,8 +940,11 @@ final class Resolver {
+         }
+         for (Import statement : source.syntax().imports()) {
+             Module target = modules.get(Module.name(statement.module()));
+-            if (target != null && statement.names().contains(name) && find(target, name) != null) {
+-                return find(target, name);
++            for (String item : statement.names()) {
++                String[] parts = item.split(" as ");
++                if (target != null && parts[parts.length - 1].equals(name) && find(target, parts[0]) != null) {
++                    return find(target, parts[0]);
++                }
+             }
+         }
+         return null;
+diff --git a/src/main/java/dev/kilan/run/Interpreter.java b/src/main/java/dev/kilan/run/Interpreter.java
+index 6557b32..8495135 100644
+--- a/src/main/java/dev/kilan/run/Interpreter.java
++++ b/src/main/java/dev/kilan/run/Interpreter.java
+@@ -1494,6 +1494,9 @@ public final class Interpreter {
+     }
+ 
+     private Object name(Name name, Frame frame) {
++        if (name.name().equals("block_processor")) {
++            return supply(facts.services(name).getFirst(), frame.scopes);
++        }
+         Place variable = frame.variables.get(name.name());
+         if (variable != null) {
+             return variable.read();
+@@ -1823,6 +1826,15 @@ public final class Interpreter {
+     }
+ 
+     private Object binary(Binary binary, Frame frame) {
++        if (facts.comparisons.get(binary) instanceof Call call) {
++            String order = text(evaluate(call, frame));
++            return switch (binary.operator()) {
++                case "<" -> order.contains("Less");
++                case "<=" -> !order.contains("Greater");
++                case ">" -> order.contains("Greater");
++                default -> !order.contains("Less");
++            };
++        }
+         Object left = evaluate(binary.left(), frame);
+         switch (binary.operator()) {
+             case "&&" -> {
+diff --git a/src/main/java/dev/kilan/syntax/Lexer.java b/src/main/java/dev/kilan/syntax/Lexer.java
+index 3952e75..5e70464 100644
+--- a/src/main/java/dev/kilan/syntax/Lexer.java
++++ b/src/main/java/dev/kilan/syntax/Lexer.java
+@@ -1,6 +1,8 @@
+ package dev.kilan.syntax;
+ 
++import java.util.ArrayDeque;
+ import java.util.ArrayList;
++import java.util.Deque;
+ import java.util.List;
+ import java.util.Set;
+ 
+@@ -26,6 +28,11 @@ final class Lexer {
+     private LexerContext context = LexerContext.CODE;
+     private boolean lineEnded = false;
+ 
++    private int depth = 0;
++    private boolean inBlock = false;
++    private final StringBuilder text = new StringBuilder();
++    private Position textAt;
++
+     private Lexer(List<Diagnostic> diagnostics) {
+         this.diagnostics = diagnostics;
+     }
+@@ -38,7 +45,36 @@ final class Lexer {
+         return source.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
+     }
+ 
++    // Trial: 'kilan.pieces' receives the pieces of all blocks, 'kilan.plan' has what 'parse' made of them
++    private final List<String> pieces = new ArrayList<>();
++    private final Deque<Integer> open = new ArrayDeque<>();
++    private int count = 0;
++    private String key;
++    private java.util.Map<String, String[]> plan = java.util.Map.of();
++
++    private void readPlan(String source) {
++        key = Integer.toHexString(source.hashCode());
++        String file = System.getProperty("kilan.plan");
++        if (file != null) {
++            plan = new java.util.HashMap<>();
++            try {
++                for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(file))) {
++                    String[] parts = line.split("\t", -1);
++                    plan.put(parts[0], parts);
++                }
++            } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
++        }
++    }
++
++    /** Returns what the plan says, or null. */
++    private String[] piece(String kind, String text) {
++        String id = key + ":" + pieces.size();
++        pieces.add(id + "\t" + key + ":" + open.peek() + "\t" + kind + "\t" + text.replace("\\", "\\\\").replace("\n", "\\n"));
++        return plan.get(id);
++    }
++
+     private List<Token> run(String source) {
++        readPlan(source);
+         String[] lines = lines(source);
+         for (int i = 0; i < lines.length; i++) {
+             int position = 0;
+@@ -47,12 +83,32 @@ final class Lexer {
+             }
+             endLine(new Position(i + 1, position + 1));
+         }
++        if (inBlock) {
++            diagnostics.add(new Diagnostic(textAt, "the block is not closed", "it ends with '`'"));
++        }
+         tokens.add(new Token(TokenType.END, "", new Position(lines.length, lines[lines.length - 1].length() + 1)));
++        String file = System.getProperty("kilan.pieces");
++        if (file != null && !pieces.isEmpty()) {
++            try {
++                java.nio.file.Files.write(java.nio.file.Path.of(file), pieces, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
++            } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
++        }
+         return tokens;
+     }
+ 
+     /** Reads one token and returns its length. */
+     private int token(String line, int position, Position at) {
++        if (inBlock && context == LexerContext.CODE) {
++            return blockText(line, position, at);
++        }
++        if (inBlock && line.charAt(position) == '}') {
++            add(isLiteral ? new Token(TokenType.EXPRESSION_END, "}", at) : new Token(TokenType.SYMBOL, ")", at));
++            context = LexerContext.CODE;
++            return 1;
++        }
++        if (context == LexerContext.CODE && line.charAt(position) == '`') {
++            return openBlock(line, position, at);
++        }
+         for (TokenPattern pattern : context.patterns) {
+             String text = pattern.match(line, position);
+             if (text != null) {
+@@ -73,6 +129,133 @@ final class Lexer {
+         return character.length();
+     }
+ 
++    private static final Set<String> BEFORE_EXPRESSION = Set.of("return", "raise", "in", "if", "while", "match");
++
++    /** Where an expression is expected, a backtick starts a text as a value. Everywhere else it starts text for the block processor. */
++    private int openBlock(String line, int position, Position at) {
++        Token last = tokens.isEmpty() ? null : tokens.getLast();
++        isLiteral = last != null && !last.is("{") && (continues(last, CONTINUES_AFTER) || last.type() == TokenType.KEYWORD && BEFORE_EXPRESSION.contains(last.text()));
++        if (isLiteral) {
++            add(new Token(TokenType.STRING_START, "`", at));
++            margin = indentOf(line) + 4;
++        } else {
++            lineEnded = true;
++            if (margins.isEmpty() || margins.peek()[0] < depth && last.is("{") && tokens.size() > 1 && tokens.get(tokens.size() - 2).is("=>")) {
++                margins.push(new int[] {depth, indentOf(line) + 4});
++                open.push(count++);
++            } else {
++                piece("Code", "");
++            }
++            margin = margins.peek()[1];
++        }
++        inBlock = true;
++        textAt = new Position(at.line(), at.column() + 1);
++        boolean isLast = line.substring(position + 1).isBlank();
++        skipLineEnd = isLast && !lineHasText;
++        return isLast ? line.length() - position : 1;
++    }
++
++    private static int indentOf(String line) { return line.length() - line.stripLeading().length(); }
++
++    private boolean isLiteral = false;
++    private int margin;
++    /** Brace depth and margin of each block. */
++    private final Deque<int[]> margins = new ArrayDeque<>();
++    private boolean skipLineEnd = false;
++    private boolean lineHasText = false;
++
++    private int blockText(String line, int position, Position at) {
++        if (text.isEmpty()) {
++            textAt = at;
++        }
++        int i = position;
++        if (position == 0) { // without the indentation that comes from the code
++            while (i < line.length() && i < margin && line.charAt(i) == ' ') { i++; }
++        }
++        while (i < line.length()) {
++            char c = line.charAt(i);
++            if (c == '\\' && i + 1 < line.length() && "`{".indexOf(line.charAt(i + 1)) >= 0) {
++                text.append(line.charAt(i + 1));
++                i += 2;
++            } else if (c == '`') {
++                if (isOnlyCode(line, i)) {
++                    text.setLength(text.lastIndexOf("\n") + 1);
++                }
++                writeText();
++                inBlock = false;
++                if (isLiteral) {
++                    add(new Token(TokenType.STRING_END, "`", new Position(at.line(), i + 1)));
++                } else {
++                    lineEnded = true;
++                }
++                return i + 1 - position;
++            } else if (c == '{') {
++                writeText();
++                lineHasText = true;
++                Position here = new Position(at.line(), i + 1);
++                if (isLiteral) { add(new Token(TokenType.EXPRESSION_START, "{", here)); } else {
++                    String[] planned = piece("Hole", "");
++                    call(planned == null ? "value" : planned[1], here);
++                    if (planned != null && !planned[2].isEmpty()) {
++                        add(new Token(TokenType.STRING_START, "\"", here));
++                        add(new Token(TokenType.TEXT, planned[2], here));
++                        add(new Token(TokenType.STRING_END, "\"", here));
++                        add(new Token(TokenType.SYMBOL, ",", here));
++                    }
++                }
++                context = LexerContext.EXPRESSION;
++                return i + 1 - position;
++            } else {
++                text.append(c);
++                lineHasText |= c != ' ';
++                i++;
++            }
++        }
++        return i - position;
++    }
++
++    /** A line in which only code stands writes nothing, neither its spaces nor its end. */
++    private static boolean isOnlyCode(String line, int backtick) {
++        String[] parts = line.split("(?<!\\\\)`", -1);
++        for (int i = 0; i < parts.length; i += 2) {
++            if (!parts[i].isBlank()) { return false; }
++        }
++        return line.substring(0, backtick).isBlank();
++    }
++
++    private void writeText() {
++        if (!text.isEmpty() && !isLiteral) {
++            String[] planned = piece("Text", text.toString());
++            if (planned != null) {
++                text.setLength(0);
++                text.append(planned[1].replace("\\n", "\n").replace("\\\\", "\\"));
++            }
++        }
++        if (!text.isEmpty()) {
++            if (!isLiteral) {
++                call("text", textAt);
++                add(new Token(TokenType.STRING_START, "\"", textAt));
++            }
++            add(new Token(TokenType.TEXT, text.toString().replace("\\", "\\\\").replace("\"", "\\\"").replace("{", "\\{").replace("}", "\\}")
++                .replace("\n", "\\n").replace("\t", "\\t"), textAt));
++            if (!isLiteral) {
++                add(new Token(TokenType.STRING_END, "\"", textAt));
++                add(new Token(TokenType.SYMBOL, ")", textAt));
++            }
++            text.setLength(0);
++        }
++    }
++
++    private void call(String function, Position at) {
++        if (tokens.getLast().is(")")) {
++            lineEnded = true;
++        }
++        add(new Token(TokenType.NAME, "block_processor", at));
++        add(new Token(TokenType.SYMBOL, ".", at));
++        add(new Token(TokenType.NAME, function, at));
++        add(new Token(TokenType.SYMBOL, "(", at));
++    }
++
+     private Token name(String text, Position at) {
+         if (KEYWORDS.contains(text)) {
+             return new Token(TokenType.KEYWORD, text, at);
+@@ -91,7 +274,15 @@ final class Lexer {
+     }
+ 
+     private void add(Token token) {
+-        if (lineEnded && !tokens.isEmpty() && !continues(tokens.getLast(), CONTINUES_AFTER) && !continues(token, CONTINUES_BEFORE)) {
++        if (context == LexerContext.CODE && token.type() == TokenType.SYMBOL) {
++            if (token.is("{")) {
++                depth++;
++            } else if (token.is("}")) {
++                depth--;
++                while (!margins.isEmpty() && margins.peek()[0] > depth) { margins.pop(); open.pop(); }
++            }
++        }
++        if (lineEnded && !tokens.isEmpty() && tokens.getLast().type() != TokenType.NEWLINE && !continues(tokens.getLast(), CONTINUES_AFTER) && !continues(token, CONTINUES_BEFORE)) {
+             tokens.add(new Token(TokenType.NEWLINE, "", token.at()));
+         }
+         lineEnded = false;
+@@ -103,6 +294,14 @@ final class Lexer {
+     }
+ 
+     private void endLine(Position at) {
++        if (inBlock) {
++            if (context == LexerContext.CODE && !skipLineEnd) {
++                text.append('\n');
++            }
++            skipLineEnd = false;
++            lineHasText = false;
++            return;
++        }
+         if (context != LexerContext.CODE) {
+             diagnostics.add(new Diagnostic(at, "the string is not closed", "a string ends on the line where it starts"));
+             if (context == LexerContext.EXPRESSION) {
+@@ -112,5 +311,6 @@ final class Lexer {
+             context = LexerContext.CODE;
+         }
+         lineEnded = true;
++        lineHasText = false;
+     }
+ }
+diff --git a/src/main/java/dev/kilan/syntax/Parser.java b/src/main/java/dev/kilan/syntax/Parser.java
+index 7388df1..5eaefe9 100644
+--- a/src/main/java/dev/kilan/syntax/Parser.java
++++ b/src/main/java/dev/kilan/syntax/Parser.java
+@@ -118,7 +118,13 @@ public final class Parser {
+             module.add(name());
+         } while (accept("."));
+         expect("{");
+-        return new Import(at, List.copyOf(module), list("}", () -> at(TokenType.TYPE_NAME) ? typeName() : name()));
++        // Trial: an alias travels as 'Paid as OtherPaid'
++        return new Import(at, List.copyOf(module), list("}", () -> {
++            String imported = at(TokenType.TYPE_NAME) ? typeName() : name();
++            if (!(at(TokenType.NAME) && current().text().equals("as"))) { return imported; }
++            name();
++            return imported + " as " + (at(TokenType.TYPE_NAME) ? typeName() : name());
++        }));
+     }
+ 
+     private Declaration declaration(boolean exported) {
+diff --git a/src/main/java/dev/kilan/types/Facts.java b/src/main/java/dev/kilan/types/Facts.java
+index 1e281f5..9592e6c 100644
+--- a/src/main/java/dev/kilan/types/Facts.java
++++ b/src/main/java/dev/kilan/types/Facts.java
+@@ -29,6 +29,8 @@ public final class Facts {
+     final Map<Ast.Expression, Type> types = new IdentityHashMap<>();
+     final Map<Ast.Expression, Target> targets = new IdentityHashMap<>();
+     final Map<Ast.Expression, Target> places = new IdentityHashMap<>();
++    /** Trial: the call of 'compare' that a comparison of other types than numbers stands for. */
++    public final Map<Ast.Binary, Ast.Call> comparisons = new IdentityHashMap<>();
+     final Map<Ast, Case> cases = new IdentityHashMap<>();
+     final Map<Ast.Pattern, Type> patterns = new IdentityHashMap<>();
+     final Map<Ast.FunctionDeclaration, Function> functions = new IdentityHashMap<>();
+diff --git a/src/main/java/dev/kilan/types/TypeChecker.java b/src/main/java/dev/kilan/types/TypeChecker.java
+index 9e9cf3c..87d3529 100644
+--- a/src/main/java/dev/kilan/types/TypeChecker.java
++++ b/src/main/java/dev/kilan/types/TypeChecker.java
+@@ -1030,7 +1030,35 @@ public final class TypeChecker {
+         return null;
+     }
+ 
++    /** The innermost service that is a 'BlockProcessor'. */
++    private Type processor(Name name) {
++        for (int level = levels.size() - 1; level >= 0; level--) {
++            List<Integer> found = new ArrayList<>();
++            List<Entry> entries = levels.get(level).entries;
++            for (int i = 0; i < entries.size(); i++) {
++                Type type = entries.get(i).type();
++                var method = types.method(type, "text", name.at());
++                if (method != null && types.traitsWith(type, method.function()).stream().anyMatch(d -> d.name().equals("BlockProcessor"))) {
++                    found.add(i);
++                }
++            }
++            if (found.size() > 1) {
++                error(name.at(), "it is not clear which 'BlockProcessor' receives the text", list(found.stream().map(i -> entries.get(i).type().toString()).toList()) + " are available here");
++                return Special.UNKNOWN;
++            }
++            if (found.size() == 1) {
++                facts.services.put(name, List.of(new Service.Given(level, found.getFirst())));
++                return entries.get(found.getFirst()).type();
++            }
++        }
++        error(name.at(), "nothing receives this text", "a function with a block needs a 'BlockProcessor' in 'using'; as a value, a text stands after '=', 'return' or in brackets");
++        return Special.UNKNOWN;
++    }
++
+     private Type name(Name name, Type expected) {
++        if (name.name().equals("block_processor")) {
++            return processor(name);
++        }
+         Local local = find(name.name());
+         if (local != null) {
+             if (task != null && local.lambda() < task.lambda()) {
+@@ -1765,6 +1793,12 @@ public final class TypeChecker {
+                 }
+                 boolean numbers = left == right && isNumber(left) && (left == Type.INT || !operator.equals("%"));
+                 boolean ordered = comparison && left == right && (left == Type.CHAR || left == Type.BYTE);
++                if (comparison && !numbers && !ordered && types.complete(left).toString().equals(types.complete(right).toString()) && types.method(left, "compare", binary.at()) != null) {
++                    Call call = new Call(binary.at(), new Member(binary.at(), binary.left(), "compare"), List.of(), List.of(binary.right()), List.of());
++                    call(call, null);
++                    facts.comparisons.put(binary, call);
++                    return Type.BOOL;
++                }
+                 if (!numbers && !ordered) {
+                     boolean text = operator.equals("+") && (left == Type.STRING || right == Type.STRING);
+                     error(binary.at(), "'" + operator + "' does not work with '" + types.complete(left) + "' and '" + types.complete(right) + "'",

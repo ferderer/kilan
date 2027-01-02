@@ -1,0 +1,35 @@
+import skl { Option, print }
+import skl.collections { Vector }
+import sql { Database, Parameter, Row, SqlError, database }
+
+record Customer { id: Int, name: String }
+
+fn customer(row: Row) -> Customer raises SqlError { return Customer { id: row.int(1).or(0), name: row.text(2).or("") } }
+
+fn search(db: Database, name: Option<String>, at_least: Int) -> Vector<Customer> raises SqlError {
+    return db.all(customer, () => {`
+        select id, name
+        from customer
+        where id >= {at_least}
+        `match name {
+            Some(wanted) => {`
+          and name = {wanted}
+            `}
+            None => { }
+        }`
+        order by id
+    `})
+}
+
+fn main() raises SqlError {
+    with (db = database("jdbc:h2:mem:test")) {
+        db.execute("create table customer (id bigint primary key, name varchar)", [])
+        const rows: Vector<Vector<Parameter>> = [[1, "Ada"], [2, "Grace"], [3, "x' or '1' = '1"]]
+        db.execute_all("insert into customer values (?, ?)", rows)
+        print("{search(db, None, 2)}")
+        print("{search(db, Some("Ada"), 0)}")
+        print("{search(db, Some("x' or '1' = '1"), 0)}")
+        const found = db.all(customer, () => {`select * from customer where name like {"G%"}`})
+        print("{found}")
+    }
+}

@@ -1,0 +1,2 @@
+pub record Paid { amount: Int }
+pub fn open() -> Int { return 1 }

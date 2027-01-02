@@ -1,0 +1,76 @@
+import blocks { BlockProcessor, Mistake, Piece }
+import skl { None, Option, Some }
+import skl.collections { Vector }
+import skl.files { IoError }
+
+pub opaque record Html { write: fn(String) raises IoError }
+
+pub fn html(write: fn(String) raises IoError) -> Html { return Html(write) }
+
+pub fn raw(self: Html, markup: String) raises IoError { self.write(markup) }
+
+pub trait ToHtml {
+    fn write_to(self) using (html: Html) raises IoError
+}
+
+impl<T: ToHtml> BlockProcessor<T, IoError> for Html {
+    fn text(self, text: String) raises IoError { self.write(text) }
+    fn value(self, value: T) raises IoError { with (html = self) { value.write_to() } }
+    fn parse(pieces: Vector<Piece>) -> Vector<Piece> | Mistake { return parse_html(pieces) }
+}
+
+impl ToHtml for String {
+    fn write_to(self) using (html: Html) raises IoError {
+        html.raw(escaped(self))
+    }
+}
+
+impl ToHtml for Int {
+    fn write_to(self) using (html: Html) raises IoError { html.raw("{self}") }
+}
+
+impl ToHtml for Decimal {
+    fn write_to(self) using (html: Html) raises IoError { html.raw("{self}") }
+}
+
+fn escaped(text: String) -> String {
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+// 'parse' chooses this function for class="{name}". Neither the name nor the quotes are written yet, so the whole attribute can be left out.
+pub fn attribute<T: ToAttribute>(self: Html, name: String, value: T) raises IoError {
+    match value.to_attribute() {
+        text: String => { self.write(" {name}=\"{escaped(text)}\"") }
+        OnlyName => { self.write(" {name}") }
+        Omitted => {}
+    }
+}
+
+// For a value between other text, as in href="/blog/{slug}"
+pub fn part<T: ToAttribute>(self: Html, value: T) raises IoError {
+    match value.to_attribute() {
+        text: String => { self.write(escaped(text)) }
+        _ => {}
+    }
+}
+
+pub type AttributeValue = String | OnlyName | Omitted
+pub record OnlyName
+pub record Omitted
+
+// What can stand in an attribute.
+pub trait ToAttribute {
+    fn to_attribute(self) -> AttributeValue
+}
+
+impl ToAttribute for String { fn to_attribute(self) -> AttributeValue { return self } }
+impl ToAttribute for Int { fn to_attribute(self) -> AttributeValue { return "{self}" } }
+impl ToAttribute for Bool { fn to_attribute(self) -> AttributeValue { return self ? OnlyName : Omitted } }
+impl<T: ToAttribute> ToAttribute for Option<T> {
+    fn to_attribute(self) -> AttributeValue {
+        return match self {
+            Some(value) => value.to_attribute()
+            None => Omitted
+        }
+    }
+}

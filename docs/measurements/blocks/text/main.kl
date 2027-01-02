@@ -1,0 +1,23 @@
+import html { Html, html }
+import skl.collections { Vector }
+import skl.files { Console, IoError }
+
+record Principal { name: String }
+
+record Food { name: String, protein: Decimal }
+
+fn food_view(foods: Vector<Food>) using (user: Principal, html: Html) raises IoError {`
+    <p>Greetings {user.name}!</p>
+    <ul>
+    `for food in foods {`
+      <li>{food.name}: {food.protein} g</li>
+    `}`
+    </ul>
+`}
+
+fn main() using (console: Console) raises IoError {
+    const output = console.output()
+    with (html = html(text => output.write(text.bytes())), user = Principal("Ada & Co")) {
+        food_view([Food { name: "Lentils", protein: 9.0 }, Food { name: "Oats < 1 kg", protein: 13.5 }])
+    }
+}
