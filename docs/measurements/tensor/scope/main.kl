@@ -1,0 +1,19 @@
+import skl { Resource, print }
+
+pub opaque record Tensor { handle: Int }
+
+impl Resource for Tensor {
+    fn cleanup(self) { print("freed") }
+}
+
+record TensorView { tensor: Tensor, first: Int, last: Int }
+
+fn rows(tensor: Tensor) -> TensorView { return TensorView { tensor: tensor, first: 0, last: 3 } }
+
+fn escape() -> TensorView {
+    with (tensor = Tensor(1)) { return rows(tensor) }
+}
+
+fn main() {
+    with (tensor = Tensor(1)) { print("{rows(tensor).last}") }
+}

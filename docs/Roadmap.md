@@ -130,6 +130,9 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 
 **B5 Log and output** (needs B2, B3). `Logger`, `print` as a service.
 
+**B6 Views.** `View<T>` in `skl.memory`: a part of a buffer without a copy. `slice` returns it and is no longer a foreign function (`Tensor-Models.md` §4).
+*Done when* lines are read from a file without copying bytes that do not change, and `View` is tested with random parts against copies.
+
 ### Group C: concurrency and the outside
 
 **C1 What may enter a task** (needs A5). `task fn`, `ThreadSafe` and `guard` in the compiler and the interpreter.
@@ -143,6 +146,9 @@ Each package is made for one chat. It ends with code, tests, an updated `Kilan-C
 **C4 `dev.kilan.http`, client** (needs C2, C3). First external package, provided by us.
 
 **C5 Web server** (needs C4). A failed task must then also interrupt an iterator that waits, such as one for connections. Experiment 5: routes, requests, defects as status 500.
+
+**C6 `dev.kilan.onnx`, JVM** (needs C4). Models for machine learning through ONNX Runtime (`Tensor-Models.md`).
+*Done when* a network gives the same numbers as in Python.
 
 ### Group D: compiler and tools
 
@@ -173,7 +179,7 @@ A4 Numbers ────────┼─> B4 CSV      ^
 A2 Algorithms ─┬─> B1  ^           │
 A3 Hashing ────┘       │           │
 A5 Concurrency ──> B2 Files ───────┘ (B5)
-       └─────────> C1 ──> C2 ──> C4 ──> C5
+       └─────────> C1 ──> C2 ──> C4 ──> C5, C6
                    │      C3 ────^
                    └──────┴──> D1 ──> D2
 ```
