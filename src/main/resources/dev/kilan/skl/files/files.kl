@@ -1,11 +1,11 @@
 import skl { Option, Path, ThreadSafe }
 import skl.collections { Vector }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer }
+import skl.memory { View }
 
 // The files that a program reads and writes as a whole. Several tasks can use them at once.
 pub trait Files: ThreadSafe {
-    type Reader: InputIterator<Buffer<Byte>, IoError>
+    type Reader: InputIterator<View<Byte>, IoError>
     type Target: Writer
 
     // The content in pieces. It can be read only once.
@@ -42,7 +42,7 @@ pub trait Files: ThreadSafe {
 }
 
 pub trait Writer {
-    fn write(self, bytes: Buffer<Byte>) raises IoError
+    fn write(self, bytes: View<Byte>) raises IoError
 }
 
 // The size of a directory is 0.
@@ -50,7 +50,7 @@ pub record FileInfo { size: Int, is_directory: Bool }
 
 // What comes from and goes to where the program was started.
 pub trait Console: ThreadSafe {
-    type Input: InputIterator<Buffer<Byte>, IoError>
+    type Input: InputIterator<View<Byte>, IoError>
     type Output: Writer
 
     fn input(self) -> Input

@@ -42,7 +42,7 @@ pub fn add_all<T, R: Forward<T>>(var self: Vector<T>, items: R) {
 }
 
 // A copy of the items from 'first' up to, but not including 'last'.
-pub fn slice<T>(self: Vector<T>, first: Int, last: Int) -> Vector<T> { return Vector(self.items.slice(first, last)) }
+pub fn slice<T>(self: Vector<T>, first: Int, last: Int) -> Vector<T> { return self.items.slice(first, last).iterator().collect() }
 
 // Leaves only one of equal neighbours. After sorting, no item occurs twice.
 pub fn remove_repeated<T: Equatable>(var self: Vector<T>) {

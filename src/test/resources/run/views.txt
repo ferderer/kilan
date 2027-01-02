@@ -1,0 +1,12 @@
+[1, 2, 3] [2, 3] 3 3 Some(1) Some(3) true
+== a change of the buffer
+[1, 2, 3] [0, 1, 9, 3]
+== equal content at different places
+true true false
+true true
+== texts
+Some(hä) None Some(häuser)
+Some(us) 0
+== files
+är
+0 wrong

@@ -1,10 +1,10 @@
 import skl { Option }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer, buffer }
+import skl.memory { Buffer, View, buffer }
 
 pub fn join(self: Vector<String>, separator: String) -> String {
     const between = separator.bytes()
-    const parts: Vector<Buffer<Byte>> = self.iterator().map(part => part.bytes()).collect()
+    const parts: Vector<View<Byte>> = self.iterator().map(part => part.bytes()).collect()
     var length = 0
     for part in parts { length = length + part.length() + between.length() }
     var bytes = buffer<Byte>(length)
@@ -12,10 +12,10 @@ pub fn join(self: Vector<String>, separator: String) -> String {
         if index > 0 { append(var bytes, between) }
         append(var bytes, parts[index])
     }
-    return bytes.to_string().or("")
+    return bytes.slice(0, bytes.length()).to_string().or("")
 }
 
-fn append(var target: Buffer<Byte>, source: Buffer<Byte>) {
+fn append(var target: Buffer<Byte>, source: View<Byte>) {
     for index in 0..source.length() { target.push(source[index]) }
 }
 

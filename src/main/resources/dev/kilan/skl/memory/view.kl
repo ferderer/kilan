@@ -1,0 +1,68 @@
+import skl { Equatable, Option, ToText, assert }
+import skl.collections { HashCode, Hashable, Vector, hash_of }
+import skl.iteration { Bidirectional, Forward, RandomAccess }
+
+// A part of a buffer, without a copy of its elements. Whoever changes the buffer afterwards does not change the view.
+pub opaque record View<T> { items: Buffer<T>, start: Int, length: Int }
+
+// The elements from 'first' up to, but not including 'last'.
+pub fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> View<T> { return View { items: self, start: 0, length: self.length() }.slice(first, last) }
+
+pub fn slice<T>(self: View<T>, first: Int, last: Int) -> View<T> {
+    assert(0 <= first)
+    assert(first <= last)
+    assert(last <= self.length)
+    return View { items: self.items, start: self.start + first, length: last - first }
+}
+
+pub fn length<T>(self: View<T>) -> Int { return self.length }
+
+impl<T> Forward<T> for View<T> {
+    type Position = Int
+
+    fn begin(self) -> Position { return 0 }
+    fn end(self) -> Position { return self.length }
+    fn after(self, position: Position) -> Position { return position + 1 }
+
+    fn at(self, position: Position) -> T {
+        assert(0 <= position)
+        assert(position < self.length)
+        return self.items[self.start + position]
+    }
+
+    fn distance(self, first: Position, last: Position) -> Int { return last - first }
+}
+
+impl<T> Bidirectional<T> for View<T> {
+    fn before(self, position: Position) -> Position { return position - 1 }
+}
+
+impl<T> RandomAccess<T> for View<T> {
+    fn advance(self, position: Position, steps: Int) -> Position { return position + steps }
+}
+
+impl<T: Equatable> Equatable for View<T> {
+    fn equals(self, other: Self) -> Bool { return items_of(self) == items_of(other) }
+}
+
+impl<T: Hashable> Hashable for View<T> {
+    fn hash(self) -> HashCode { return hash_of(items_of(self)) }
+}
+
+impl<T> ToText for View<T> {
+    fn to_text(self) -> String { return "{items_of(self)}" }
+}
+
+fn items_of<T>(view: View<T>) -> Vector<T> { return view.iterator().collect() }
+
+// All elements in one piece. Copies them only if they come from several parts.
+pub fn joined<T>(parts: Vector<View<T>>) -> View<T> {
+    const filled: Vector<View<T>> = parts.iterator().filter(part => !part.is_empty()).collect()
+    if filled.size() == 1 { return filled[0] }
+    var result = buffer<T>(filled.iterator().fold(0, (sum, part) => sum + part.length()))
+    for part in filled { for element in part { result.push(element) } }
+    return result.slice(0, result.length())
+}
+
+// Reads UTF-8. None if the bytes are not valid.
+pub pure foreign fn to_string(self: View<Byte>) -> Option<String>

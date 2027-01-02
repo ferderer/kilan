@@ -762,18 +762,23 @@ public final class Interpreter {
         }
     }
 
-    private Value.Buffer buffer(byte[] bytes) {
+    /** A 'View' of all bytes. */
+    private Value.Record view(byte[] bytes) {
         Object[] items = new Object[bytes.length];
         for (int i = 0; i < bytes.length; i++) {
             items[i] = bytes[i];
         }
-        return new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.BYTE)), items, items.length);
+        Value.Buffer buffer = new Value.Buffer(new Named(types.library("skl.memory", "Buffer"), List.of(Type.BYTE)), items, items.length);
+        return new Value.Record(new Named(types.library("skl.memory", "View"), List.of(Type.BYTE)), new Object[] {buffer, 0L, (long) items.length});
     }
 
-    private static byte[] bytes(Value.Buffer buffer) {
-        byte[] bytes = new byte[buffer.length];
+    private static byte[] bytes(Object view) {
+        Object[] parts = ((Value.Record) view).fields;
+        Object[] items = ((Value.Buffer) parts[0]).items;
+        int start = ((Long) parts[1]).intValue();
+        byte[] bytes = new byte[((Long) parts[2]).intValue()];
         for (int i = 0; i < bytes.length; i++) {
-            bytes[i] = (Byte) buffer.items[i];
+            bytes[i] = (Byte) items[start + i];
         }
         return bytes;
     }
@@ -785,9 +790,9 @@ public final class Interpreter {
             return switch (function) {
                 case "open_reading" -> files.openReading((String) arguments[0]);
                 case "open_writing" -> files.openWriting((String) arguments[0], (String) arguments[1]);
-                case "read_piece" -> buffer(files.read((Long) arguments[0]));
+                case "read_piece" -> view(files.read((Long) arguments[0]));
                 case "write_piece" -> {
-                    files.write((Long) arguments[0], bytes((Value.Buffer) arguments[1]), program.output);
+                    files.write((Long) arguments[0], bytes(arguments[1]), program.output);
                     yield null;
                 }
                 case "finish" -> {
@@ -894,17 +899,6 @@ public final class Interpreter {
             }
             case "skl.memory.capacity" -> (long) ((Value.Buffer) self).items.length;
             case "skl.memory.length" -> (long) ((Value.Buffer) self).length;
-            case "skl.memory.slice" -> {
-                Value.Buffer buffer = (Value.Buffer) self;
-                long first = (Long) arguments[0];
-                long last = (Long) arguments[1];
-                if (first < 0 || first > last || last > buffer.length) {
-                    throw new Defect("a buffer with " + buffer.length + " elements has no part from " + first + " to " + last);
-                }
-                Object[] items = Arrays.copyOfRange(buffer.items, (int) first, (int) last);
-                Arrays.stream(items).forEach(Value::share);
-                yield new Value.Buffer(buffer.type, items, items.length);
-            }
             case "skl.memory.at" -> {
                 Value.Buffer buffer = (Value.Buffer) self;
                 yield Value.share(buffer.items[buffer.check((Long) arguments[0])]);
@@ -930,7 +924,7 @@ public final class Interpreter {
                 buffer.items[buffer.length] = null;
                 yield last;
             }
-            case "skl.bytes" -> buffer(((String) self).getBytes(StandardCharsets.UTF_8));
+            case "skl.bytes" -> view(((String) self).getBytes(StandardCharsets.UTF_8));
             case "skl.to_decimal" -> {
                 BigDecimal number = self instanceof Double value ? Numbers.toDecimal(value) : Numbers.parse((String) self);
                 yield number == null ? none() : self instanceof Double ? number : some(Type.DECIMAL, number);
@@ -970,7 +964,7 @@ public final class Interpreter {
                 Value.Record variant = (Value.Record) self;
                 yield create((Named) variant.type.arguments().getFirst(), (String) variant.fields[0], elements(arguments[0]));
             }
-            case "skl.memory.to_string" -> fromUtf8((Value.Buffer) self);
+            case "skl.memory.to_string" -> fromUtf8(self);
             case "skl.collections.text_of" -> {
                 Value.Buffer chars = (Value.Buffer) arguments[0];
                 StringBuilder text = new StringBuilder();
@@ -1136,14 +1130,9 @@ public final class Interpreter {
         return (int) position;
     }
 
-    private Object fromUtf8(Value.Buffer buffer) {
-        byte[] bytes = new byte[buffer.length];
-        for (int i = 0; i < bytes.length; i++) {
-            bytes[i] = (Byte) buffer.items[i];
-        }
+    private Object fromUtf8(Object view) {
         try {
-            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            return some(text);
+            return some(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes(view))).toString());
         } catch (CharacterCodingException e) {
             return none();
         }

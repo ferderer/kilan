@@ -1,11 +1,11 @@
 import skl.collections { Vector }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer }
+import skl.memory { View }
 
 pub fn is_empty(self: String) -> Bool { return self == "" }
 
 // The text in UTF-8.
-pub pure foreign fn bytes(self: String) -> Buffer<Byte>
+pub pure foreign fn bytes(self: String) -> View<Byte>
 
 pub fn chars(self: String) -> Chars { return Chars(self) }
 

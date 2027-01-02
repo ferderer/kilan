@@ -1,6 +1,6 @@
 # Models of Numeric Libraries
 
-**Draft · 2027-01-02 · idea of the author: libraries for data science and machine learning through C and C++, and views without copies. Decided by the author, nothing is implemented yet. `Kilan-Core.md` §8.4 has the rules for views**
+**Draft · 2027-01-02 · idea of the author: libraries for data science and machine learning through C and C++, and views without copies. Decided by the author, only the view (§4) is implemented. `Kilan-Core.md` §8.4 has its rules**
 
 Questions: how does a Kilan program use ONNX Runtime, llama.cpp, LibTorch or OpenBLAS, does this need views without copies, and does it need numbers with 32 or 8 bits?
 
@@ -67,22 +67,35 @@ impl RandomAccess<Float> for Tensor { ... }     // at, advance, before
 
 ## 4. A view inside of Kilan
 
-`ByteView` is useful for something else: parts of a buffer. Today, `slice` copies them. In the SKL, this happens when texts and lines are read, and `to_string` then copies a second time.
+`ByteView` is useful for something else: parts of a buffer. `slice` used to copy them. In the SKL, this happened when texts and lines were read, and `to_string` then copied a second time.
 
 A view needs nothing from the compiler. It is a record of 30 lines in Kilan ⚙:
 
 ```kl
 // A part of a buffer, without a copy of its elements.
-pub opaque record View<T> { items: Buffer<T>, first: Int, last: Int }
+pub opaque record View<T> { items: Buffer<T>, start: Int, length: Int }
 
 impl<T> RandomAccess<T> for View<T> { ... }
 ```
 
 - **Measured:** a format that is nested 200 times in 200,000 bytes is read in 0.02 to 0.03 s instead of 0.20 s ⚙.
 - **It is an ordinary value.** Whoever changes the buffer afterwards changes a copy, and the view keeps the old content ⚙. Nobody has to think about lifetimes. Views in C# and Swift are windows on memory that somebody else can change [5, 6].
-- **For every type of element, not only for bytes.** `View<Byte>` is the case of the author; `Vector` and `SortedMap` use `slice` as well.
-- **One type comes, one foreign function goes:** `slice` returns a `View<T>` instead of a copy, and is no longer a foreign function. `to_string` and the writing of files accept a `View<Byte>`. Who needs a copy collects the elements. This change of the SKL was not tried yet; 11 places use `slice` of a buffer or a `Vector`.
+- **For every type of element, not only for bytes.** `View<Byte>` is the case of the author. `slice` of a `Vector` still returns a `Vector`: all four places in the SKL that use it need one.
+- **One type comes, one foreign function goes:** `slice` returns a `View<T>` instead of a copy, and is no longer a foreign function. `to_string` and the writing of files accept a `View<Byte>`. Who needs a copy collects the elements.
+- **Bytes are views everywhere.** If a file is written with views, it must be read with views as well, otherwise `for bytes in input { output.write(bytes) }` would not compile. The same holds for `text.bytes()`. A `Buffer` is left for building.
 - **Two costs:** a small view keeps a large buffer in memory. And as long as a view exists, the first change of the buffer copies it.
+- **Slower in the interpreter, except for large parts.** An access through a view is one more call and a check of its own, which the interpreter does not remove ⚙:
+
+| | Before | With views |
+|---|---|---|
+| 2,000 parts of 64 KB | 0.30 s | 0.05 to 0.11 s |
+| 2,000 parts of 16 bytes | 0.11 s | 0.15 to 0.19 s |
+| 14,000 lines, 717 KB | 3.1 s | 3.8 to 4.5 s |
+| 10,000 rows of CSV, 495 KB | 6.1 s | 6.6 to 7.6 s |
+| Sort 5,000 texts, which compares their bytes | 3.8 s | 6.0 s |
+| Copy 100 MB | 0.5 s | 0.5 s |
+
+What a compiler makes of it is not measured yet. The programs are in `docs/measurements/views`.
 
 **At the border,** an argument can then be a `View<Byte>`. C receives a pointer and a length, both `const`, and nothing is copied. Java receives a copy as before, because a `byte[]` can be changed by anybody.
 

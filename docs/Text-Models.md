@@ -123,7 +123,7 @@ match reader.peek() {                   // Option<Char>
 2. **`Byte` is a number from 0 to 255 that stands for data.** Both types are built in, because they have literals (Core §3).
 3. **No type turns into another by itself.** `'a' == b'a'`, `'a' == "a"` and `'a' + 1` are compile errors. Conversions have names: `letter.code()` is an `Int`, `char_of(228)` an `Option<Char>`, `byte.to_int()`, `number.to_byte()` an `Option<Byte>`.
 4. **Both can be ordered:** `letter >= '0' && letter <= '9'`.
-5. **A `String` has no index, no length and no iteration of its own.** The program names the level: `text.chars()`, later `text.graphemes()` in a library, and `to_utf8(text)` for a `Buffer<Byte>`.
+5. **A `String` has no index, no length and no iteration of its own.** The program names the level: `text.chars()`, later `text.graphemes()` in a library, and `to_utf8(text)` for a `View<Byte>`.
 6. **`text.chars()` offers positions (Core §8.2).** `chars[position]` is a `Char`. A position is opaque, so nobody can compute one in the middle of a character, and the JVM can keep its own strings.
 7. **`==` compares code points.** `é` as one or as two code points are different texts, as in most languages. Swift treats them as equal.
 

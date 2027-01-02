@@ -95,6 +95,7 @@ foreign fn close(connection: Int)
 **Nobody outside can change a value of Kilan.** Java receives and returns copies: a method that keeps an array and changes it later changes nothing ⚙. C receives a pointer to the memory of Kilan, `const` and valid until the function returns, so nothing is copied; a result is allocated with `malloc`, and Kilan releases it. No further rule about memory is needed.
 
 - An argument can also be a `View<Byte>`, a part of a buffer (`Tensor-Models.md` §4).
+- **Candidate:** `View<Byte>` takes the place of `Buffer<Byte>` at the border, for results as well. Since B6, the SKL passes on all bytes as views, so one type for bytes is enough.
 - In C++, the compiler generates the border, and the author uses `std::string`, `std::vector` and exceptions (`Tensor-Models.md` §6).
 
 **What comes back is checked** ⚙:

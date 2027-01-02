@@ -1,0 +1,9 @@
+import skl { print }
+import skl.files { Files, IoError, TextError, lines }
+import skl.time { Clock, stopwatch }
+fn main() using (files: Files, clock: Clock) raises IoError | TextError {
+    const watch = stopwatch()
+    var n = 0
+    with (input = files.read("/tmp/b/text.txt".to_path())) { for line in lines(input) { if line != "" { n += 1 } } }
+    print("lines {n} {watch.elapsed()}")
+}

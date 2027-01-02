@@ -1,23 +1,23 @@
 import skl { Option, Some, min }
 import skl.collections { Vector }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer, buffer, joined }
+import skl.memory { View, joined }
 
 pub enum TextError { NotUtf8 }
 
 // The text that the bytes contain in UTF-8, in pieces. A byte order mark at the start is left out.
-pub fn texts<E, I: InputIterator<Buffer<Byte>, E>>(pieces: I) -> TextIterator<I> {
-    return TextIterator { pieces: pieces, rest: buffer<Byte>(0), is_start: true }
+pub fn texts<E, I: InputIterator<View<Byte>, E>>(pieces: I) -> TextIterator<I> {
+    return TextIterator { pieces: pieces, rest: "".bytes(), is_start: true }
 }
 
 // 'rest' is the beginning of a character that continues in the next piece.
-pub opaque record TextIterator<I> { pieces: I, rest: Buffer<Byte>, is_start: Bool }
+pub opaque record TextIterator<I> { pieces: I, rest: View<Byte>, is_start: Bool }
 
-impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<String, E | TextError> for TextIterator<I> {
+impl<E, I: InputIterator<View<Byte>, E>> InputIterator<String, E | TextError> for TextIterator<I> {
     fn next(var self) -> Option<String> raises E | TextError {
         const piece = match self.pieces.next() {
             Some(piece) => piece
-            None => buffer<Byte>(0)
+            None => "".bytes()
         }
         if piece.is_empty() {
             if !self.rest.is_empty() { raise NotUtf8 }
@@ -33,7 +33,7 @@ impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<String, E | TextError> 
     }
 }
 
-fn decoded(bytes: Buffer<Byte>) -> String raises TextError {
+fn decoded(bytes: View<Byte>) -> String raises TextError {
     return match bytes.to_string() {
         Some(text) => text
         None => raise NotUtf8
@@ -47,7 +47,7 @@ fn without_mark(text: String) -> String {
 }
 
 // Without the beginning of a character at the end. Its first byte tells how many belong to it.
-fn complete_length(bytes: Buffer<Byte>) -> Int {
+fn complete_length(bytes: View<Byte>) -> Int {
     const length = bytes.length()
     for back in 1..min(length, 3) + 1 {
         const byte = bytes[length - back]
@@ -61,14 +61,14 @@ fn complete_length(bytes: Buffer<Byte>) -> Int {
 }
 
 // The lines of the text that the bytes contain in UTF-8, as 'lines' of a 'String' returns them. Only one line at a time is in memory.
-pub fn lines<E, I: InputIterator<Buffer<Byte>, E>>(pieces: I) -> TextLineIterator<I> {
-    return TextLineIterator { pieces: pieces, piece: buffer<Byte>(0), start: 0, unfinished: [], is_first: true }
+pub fn lines<E, I: InputIterator<View<Byte>, E>>(pieces: I) -> TextLineIterator<I> {
+    return TextLineIterator { pieces: pieces, piece: "".bytes(), start: 0, unfinished: [], is_first: true }
 }
 
 // The next line begins at 'start' of the current piece, or with 'unfinished' from those before it.
-pub opaque record TextLineIterator<I> { pieces: I, piece: Buffer<Byte>, start: Int, unfinished: Vector<Buffer<Byte>>, is_first: Bool }
+pub opaque record TextLineIterator<I> { pieces: I, piece: View<Byte>, start: Int, unfinished: Vector<View<Byte>>, is_first: Bool }
 
-impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<String, E | TextError> for TextLineIterator<I> {
+impl<E, I: InputIterator<View<Byte>, E>> InputIterator<String, E | TextError> for TextLineIterator<I> {
     fn next(var self) -> Option<String> raises E | TextError {
         while true {
             // In UTF-8, no other character contains this byte
@@ -86,7 +86,7 @@ impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<String, E | TextError> 
             match self.pieces.next() {
                 Some(piece) => { self.piece = piece }
                 None => {
-                    self.piece = buffer<Byte>(0)
+                    self.piece = "".bytes()
                     const line = self.finished()
                     return line.is_empty() ? None : Some(line)
                 }

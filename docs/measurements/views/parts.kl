@@ -1,0 +1,16 @@
+import skl { print }
+import skl.memory { buffer }
+import skl.time { Clock, stopwatch }
+fn main() using (clock: Clock) {
+    var bytes = buffer<Byte>(65536)
+    for _ in 0..65536 { bytes.push(b'x') }
+    for size in [16, 1024, 65536] {
+        const watch = stopwatch()
+        var n = 0
+        for _ in 0..2000 { n += bytes.slice(0, size).length() }
+        print("{size}: 2000 slices {watch.elapsed()} {n}")
+        const other = stopwatch()
+        for _ in 0..500 { if bytes.slice(0, size).to_string().is_some() { n += 1 } }
+        print("{size}: 500 texts {other.elapsed()}")
+    }
+}

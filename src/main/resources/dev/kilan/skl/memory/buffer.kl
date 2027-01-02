@@ -1,5 +1,3 @@
-import skl { Option }
-import skl.collections { Vector }
 import skl.iteration { Bidirectional, Forward, RandomAccess, Writable }
 
 // A sequence of values with a fixed capacity. All collections are built on it.
@@ -44,18 +42,3 @@ pub fn resized<T>(self: Buffer<T>, capacity: Int) -> Buffer<T> {
     for index in 0..self.length() { result.push(self[index]) }
     return result
 }
-
-// The elements from 'first' up to, but not including 'last'.
-pub pure foreign fn slice<T>(self: Buffer<T>, first: Int, last: Int) -> Buffer<T>
-
-// All elements in one buffer.
-pub fn joined<T>(parts: Vector<Buffer<T>>) -> Buffer<T> {
-    const filled: Vector<Buffer<T>> = parts.iterator().filter(part => !part.is_empty()).collect()
-    if filled.size() == 1 { return filled[0] }
-    var result = buffer<T>(filled.iterator().fold(0, (sum, part) => sum + part.length()))
-    for part in filled { for element in part { result.push(element) } }
-    return result
-}
-
-// Reads UTF-8. None if the bytes are not valid.
-pub pure foreign fn to_string(self: Buffer<Byte>) -> Option<String>
