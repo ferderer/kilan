@@ -90,7 +90,7 @@ Text and JSON use ISO 8601.
 | **`skl`, `Option`** | ✓ `map`. No function that returns the value or raises an error: `match` calculates the error only when needed |
 | **`skl.csv`** | ✓ `read_csv`, `csv_rows`, `FromCsv`. Writing comes with the first program that needs it; it has to decide about formulas (`CSV-Models.md` §1.6) |
 | **`skl`, `System`** | Number of processors |
-| **`skl.memory`** | `View<T>`, a part of a `Buffer` without a copy (Core §8.4) |
+| **`skl.memory`** | ✓ `View<T>`, a part of a `Buffer` without a copy (Core §8.4) |
 | **`skl.blocks`** | `BlockProcessor` for texts in backticks (Core §12.11). The processors for HTML and SQL are packages |
 | **`skl.random`** | Service `Random`, also needed for identifiers such as UUIDs |
 | Later | Hashes such as SHA-256, Base64, graphemes with upper and lower case, regular expressions |
@@ -188,7 +188,6 @@ What is left, and what it waits for:
 
 ```text
 B5 Log                          can start
-B6 Views                        can start
 D4 Architecture rules           can start
 D6 Blocks ─────────────────────────────┐
 C3 Packages ──┬──> C4 HTTP client ──┬──┴──> C5 Web server
@@ -209,9 +208,10 @@ C3 Packages ──┬──> C4 HTTP client ──┬──┴──> C5 Web ser
 | C1 | Done; Core §12.8 |
 | C2 | Done, without `Channel`; Core §12.8 |
 | B4 | Done, reading only; Core §12.10, reasons in `CSV-Models.md` |
+| B6 | Done; Core §8.4, reasons in `Tensor-Models.md` §4 |
 | D3 | Done; Core §2 and §11, reasons in `Format-Models.md` |
 | D5 | Done; Core §9 and §11, reasons in `Block-Models.md` §7 |
-| B6, C3, D6 | Decided and described in Core, not implemented |
+| C3, D6 | Decided and described in Core, not implemented |
 | All others | Not started |
 
 ## 4. Rules for parallel chats

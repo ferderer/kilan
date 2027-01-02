@@ -3,7 +3,7 @@ import skl.collections { Vector }
 import skl.csv { CsvError, FromCsv, csv_rows, read_csv }
 import skl.files { Files, IoError, TextError, memory_files }
 import skl.json { Json, ToJson, format_json, write_record }
-import skl.memory { Buffer, buffer }
+import skl.memory { View, buffer }
 import skl.time { Date, DateTime, Duration, Instant, Time }
 
 record Customer { id: Int, name: String, city: Option<String>, limit: Decimal = 100.0 }
@@ -107,7 +107,7 @@ fn go_on(text: String) raises TextError | CsvError {
     }
 }
 
-fn all_rows(bytes: Buffer<Byte>, separator: Byte) -> Vector<Vector<String>> raises TextError | CsvError {
+fn all_rows(bytes: View<Byte>, separator: Byte) -> Vector<Vector<String>> raises TextError | CsvError {
     return csv_rows([bytes].iterator(), separator).map(row => row.fields).collect()
 }
 
@@ -148,17 +148,17 @@ fn wrong_rows() -> Int raises TextError | CsvError {
     return wrong
 }
 
-fn no_text() -> Buffer<Byte> {
+fn no_text() -> View<Byte> {
     var bytes = buffer<Byte>(2)
     bytes.push(b'a')
     bytes.push(b'\xFF')
-    return bytes
+    return bytes.slice(0, 2)
 }
 
 fn next(random: Int) -> Int { return (random * 1_103_515_245 + 12_345) % 2_147_483_648 }
 
-fn cut(bytes: Buffer<Byte>, size: Int) -> Vector<Buffer<Byte>> {
-    var result: Vector<Buffer<Byte>> = []
+fn cut(bytes: View<Byte>, size: Int) -> Vector<View<Byte>> {
+    var result: Vector<View<Byte>> = []
     var start = 0
     while start < bytes.length() {
         const end = start + size < bytes.length() ? start + size : bytes.length()

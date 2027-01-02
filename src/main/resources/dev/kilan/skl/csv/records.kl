@@ -3,12 +3,12 @@ import skl.collections { Vector }
 import skl.files { TextError }
 import skl.inspection { Field, FieldValue, RecordInfo }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer }
+import skl.memory { View }
 import skl.time { Date, DateTime, Duration, Instant, Time, parse_date, parse_date_time, parse_duration, parse_instant, parse_time }
 
 // The records of a file whose first row names the columns. 'column_of' returns the column for the name of a field.
 // The header is checked at once. After WrongCount and WrongValue, the next call of 'next' goes on with the next row.
-pub fn read_csv<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<Buffer<Byte>, E>>(
+pub fn read_csv<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<View<Byte>, E>>(
     pieces: I, separator: Byte, column_of: fn(String) -> String) -> CsvRecords<T, I>
     raises E | TextError | CsvError
 {
@@ -28,7 +28,7 @@ pub opaque record CsvRecords<T, I> {
     columns: Vector<Option<Int>>,
 }
 
-impl<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<Buffer<Byte>, E>> InputIterator<T, E | TextError | CsvError> for CsvRecords<T, I> {
+impl<T: RecordInfo<F>, F: ReadableColumn<T>, E, I: InputIterator<View<Byte>, E>> InputIterator<T, E | TextError | CsvError> for CsvRecords<T, I> {
     fn next(var self) -> Option<T> raises E | TextError | CsvError {
         while true {
             const row = match self.rows.next() {

@@ -1,7 +1,7 @@
 import skl { Option, Path, Resource, Some }
 import skl.collections { Vector }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer }
+import skl.memory { View }
 
 // The files of the computer on which the program runs.
 record ComputerFiles
@@ -44,8 +44,8 @@ record FileReader { handle: Int }
 
 impl Resource for FileReader { fn cleanup(self) { close(self.handle) } }
 
-impl InputIterator<Buffer<Byte>, IoError> for FileReader {
-    fn next(var self) -> Option<Buffer<Byte>> raises IoError { return next_piece(self.handle) }
+impl InputIterator<View<Byte>, IoError> for FileReader {
+    fn next(var self) -> Option<View<Byte>> raises IoError { return next_piece(self.handle) }
 }
 
 // 'new' is the file that takes the place of the old one at the end. It is left only if something has failed.
@@ -62,7 +62,7 @@ impl Resource for FileWriter {
 }
 
 impl Writer for FileWriter {
-    fn write(self, bytes: Buffer<Byte>) raises IoError { write_piece(self.handle, bytes) }
+    fn write(self, bytes: View<Byte>) raises IoError { write_piece(self.handle, bytes) }
 }
 
 record ProgramConsole
@@ -80,15 +80,15 @@ impl Console for ProgramConsole {
 record ConsoleInput
 record ConsoleOutput
 
-impl InputIterator<Buffer<Byte>, IoError> for ConsoleInput {
-    fn next(var self) -> Option<Buffer<Byte>> raises IoError { return next_piece(0) }
+impl InputIterator<View<Byte>, IoError> for ConsoleInput {
+    fn next(var self) -> Option<View<Byte>> raises IoError { return next_piece(0) }
 }
 
 impl Writer for ConsoleOutput {
-    fn write(self, bytes: Buffer<Byte>) raises IoError { write_piece(1, bytes) }
+    fn write(self, bytes: View<Byte>) raises IoError { write_piece(1, bytes) }
 }
 
-fn next_piece(handle: Int) -> Option<Buffer<Byte>> raises IoError {
+fn next_piece(handle: Int) -> Option<View<Byte>> raises IoError {
     const bytes = read_piece(handle)
     return bytes.is_empty() ? None : Some(bytes)
 }
@@ -101,8 +101,8 @@ foreign fn open_reading(path: String) -> Int raises IoError
 foreign fn open_writing(path: String, name: String) -> Int raises IoError
 
 // Empty at the end.
-foreign fn read_piece(handle: Int) -> Buffer<Byte> raises IoError
-foreign fn write_piece(handle: Int, bytes: Buffer<Byte>) raises IoError
+foreign fn read_piece(handle: Int) -> View<Byte> raises IoError
+foreign fn write_piece(handle: Int, bytes: View<Byte>) raises IoError
 
 // Waits until everything is on the disk, then closes the file.
 foreign fn finish(handle: Int) raises IoError

@@ -59,7 +59,7 @@ class InterpreterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "concurrent", "numbers", "splitting", "files", "pieces", "time", "csv", "comparisons"})
+    @ValueSource(strings = {"values", "copies", "services", "collections", "callbacks", "resources", "json", "characters", "positions", "texts", "maps", "algorithms", "ordered", "guard", "concurrent", "numbers", "splitting", "files", "pieces", "time", "csv", "comparisons", "views"})
     void runs(String name) throws Exception {
         Path directory = Path.of("src/test/resources/run");
         String source = Files.readString(directory.resolve(name + ".kl"));
@@ -231,6 +231,9 @@ class InterpreterTest {
     @ParameterizedTest
     @CsvSource(delimiter = '~', quoteCharacter = '`', value = {
         "const x = [1] | print(\"{x[1]}\")~ index 1 is outside of a buffer with 1 elements",
+        "const x = \"abc\".bytes().slice(0, 2) | print(\"{x[2]}\")~ assertion failed: 2 < 2",
+        "const x = \"abc\".bytes().slice(1, 3) | print(\"{x[-1]}\")~ assertion failed: 0 <= -1",
+        "const x = \"abc\".bytes().slice(0, 2) | print(\"{x.slice(1, 3).length()}\")~ assertion failed: 3 <= 2",
         "print(\"{1 / 0}\")~ division by zero",
         "print(\"{\"abc\".split(\"\").count()}\")~ assertion failed: \"\" != \"\"",
         "print(\"{9223372036854775807 + 1}\")~ the result is too large for an 'Int'",

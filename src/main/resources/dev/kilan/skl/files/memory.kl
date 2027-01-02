@@ -3,7 +3,7 @@ import skl.algorithms { sort_by }
 import skl.collections { Map, Vector }
 import skl.concurrent { Shared, shared }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer }
+import skl.memory { View }
 
 // Files that exist only in memory, for tests. The same errors arise as on a disk, except for permissions and space.
 pub fn memory_files() -> MemoryFiles { return MemoryFiles(shared([])) }
@@ -11,7 +11,7 @@ pub fn memory_files() -> MemoryFiles { return MemoryFiles(shared([])) }
 // An entry without content is a directory. "." and "/" have none, because they always exist.
 pub opaque record MemoryFiles { entries: Shared<Map<Path, Option<Content>>> }
 
-type Content = Shared<Vector<Buffer<Byte>>>
+type Content = Shared<Vector<View<Byte>>>
 
 impl Files for MemoryFiles {
     type Reader = MemoryReader
@@ -113,10 +113,10 @@ fn require_place(self: MemoryFiles, path: Path) raises IoError {
     }
 }
 
-record MemoryReader { pieces: Vector<Buffer<Byte>>, index: Ref<Int> }
+record MemoryReader { pieces: Vector<View<Byte>>, index: Ref<Int> }
 
-impl InputIterator<Buffer<Byte>, IoError> for MemoryReader {
-    fn next(var self) -> Option<Buffer<Byte>> raises IoError {
+impl InputIterator<View<Byte>, IoError> for MemoryReader {
+    fn next(var self) -> Option<View<Byte>> raises IoError {
         const index = snapshot(self.index)
         if index == self.pieces.size() { return None }
         replace(self.index, index + 1)
@@ -127,7 +127,7 @@ impl InputIterator<Buffer<Byte>, IoError> for MemoryReader {
 record MemoryWriter { content: Content }
 
 impl Writer for MemoryWriter {
-    fn write(self, bytes: Buffer<Byte>) raises IoError {
+    fn write(self, bytes: View<Byte>) raises IoError {
         self.content.update(old => {
             var pieces = old
             pieces.add(bytes)

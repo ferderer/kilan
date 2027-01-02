@@ -20,7 +20,6 @@ Rules are decided unless marked **Candidate** (a proposal not yet confirmed) or 
 | Rules | Work package |
 |---|---|
 | §11 except for imports, `kilan api`, and §11.3 inside of one application; `[replaces]` and the reach of `provide` in §12.3; `[test-dependencies]` in §12.7; `impl ThreadSafe` in §12.8; functions of a type and a trait with the same name (§9), also for `at` and `place` of `Buffer` (§8.4); C-150 to C-168 | C3 |
-| `View` (§8.4); C-169, C-170 | B6 |
 | Texts in backticks (§12.11); C-171 to C-178 | D6 |
 
 Until C3, the prototype knows only `module.toml`, with a table `[package]` and `foreign = true`. Examples with backticks are not checked by a test until D6.
@@ -164,7 +163,7 @@ fn first_word(text: String) -> String {
 
 | View | Type | Element |
 |---|---|---|
-| `text.bytes()` | `Buffer<Byte>`, which is `RandomAccess`; always UTF-8 | `Byte` |
+| `text.bytes()` | `View<Byte>` (§8.4), which is `RandomAccess`; always UTF-8 | `Byte` |
 | `text.chars()` | `Chars`, which is `Bidirectional` | `Char` |
 
 - `Chars` is not `RandomAccess`, because characters have different sizes in UTF-8. A position always lies between two characters. It is opaque, so nobody can calculate one. `chars.count()` goes through the whole text.
@@ -671,7 +670,7 @@ pub trait Writable<T>: Forward<T> {
 | `InputIterator` | One pass; may fail | CSV reader, database cursor | `map`, `filter`, `fold` |
 | `Forward` | Several passes, positions can be kept | Singly linked list, `Map`, `Set` | `for`, `find`, `is_sorted` |
 | `Bidirectional` | Also backwards | Doubly linked list, `Chars` | `reverse` |
-| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Buffer`, `Deque`, `SortedMap`, `Range` | Fast binary search |
+| `RandomAccess` | `advance` and `distance` in constant time | `Vector`, `Buffer`, `View`, `Deque`, `SortedMap`, `Range` | Fast binary search |
 | `Writable` | Elements can be replaced; combines with any row from `Forward` on | `Vector`, lists | `sort`, `fill`, `partition` |
 
 Contract:
@@ -775,7 +774,24 @@ pub pure foreign fn pop<T>(var self: Buffer<T>) -> T
 - Elements are read and changed with `buffer[index]`, through `RandomAccess` and `Writable`. Only elements that were added can be read. There are no uninitialised values.
 - An index outside of the length, `push` to a full buffer and `pop` from an empty one are defects.
 - Like every value, a buffer behaves like a copy when it is assigned. All functions except `buffer` take constant time as long as no other variable holds the same value.
-- **`buffer.slice(first, last)` is a `View<T>`:** a part of the buffer without a copy of its elements. It is an ordinary value and `RandomAccess`. Whoever changes the buffer afterwards changes a copy, and the view keeps the old content. `to_string` and the writing of files accept a `View<Byte>` as well. `Tensor-Models.md` §4 has the reasons.
+
+**A part of a buffer is a `View<T>`.** `buffer.slice(first, last)` returns one, and so does `slice` of a view. `Tensor-Models.md` §4 has the reasons.
+
+```kl
+fn key_of(line: View<Byte>) -> View<Byte> {
+    var end = 0
+    while end < line.length() && line[end] != b'=' { end += 1 }
+    return line.slice(0, end)
+}
+```
+
+- It does not copy the elements, so it takes constant time. It is `RandomAccess`, but not `Writable`.
+- It is a value like any other: a later change of the buffer does not change the view. That change copies the buffer once.
+- `==` compares the elements, wherever they are. An index outside of the view is a defect, even if the buffer has an element there.
+- **Bytes that are read or passed on are a `View<Byte>`,** in `text.bytes()`, in files and in `to_string()`. A `Buffer` is for building: `bytes.slice(0, bytes.length())` passes on what was built.
+- `joined(parts)` makes one view of several. It copies only if more than one of them has elements.
+- A small view keeps the whole buffer in memory. Whoever keeps a few elements of a large one for a long time collects them in a `Vector`.
+- `slice` of a `Vector` returns a `Vector`, a copy.
 
 ### 8.5 Collections
 
@@ -1604,7 +1620,7 @@ fn copy(from: Path, to: Path) using (files: Files) raises IoError {
 
 | Function of `Files` | Meaning |
 |---|---|
-| `read(path)` | The content as an `InputIterator` of `Buffer<Byte>`, in pieces of at most 64 KB. A resource |
+| `read(path)` | The content as an `InputIterator` of `View<Byte>`, in pieces of at most 64 KB. A resource |
 | `write(path, action)` | Replaces the whole file when the action has ended and everything is on the disk. If anything fails before, the old file stays |
 | `append(path, action)` | Adds to the end. What was written before an error can remain |
 | `read_text(path)`, `write_text(path, text)` | The whole content at once, in UTF-8 |
@@ -1951,7 +1967,7 @@ Rules the grammar does not express:
 | C-167 | Foreign function that returns `null` without an `Option` | Defect |
 | C-168 | `value.describe()`, where the type and one of its traits have `describe` | Compile error naming both |
 | C-169 | Change a buffer after taking a `View` of it | The view keeps the old content |
-| C-170 | `View` beyond the length of its buffer | Defect |
+| C-170 | `"abc".bytes().slice(0, 2)[2]`, or a part beyond the length | Defect, although the buffer has an element there |
 | C-171 | Text in backticks as a statement, without a processor | Compile error |
 | C-172 | Two block processors in the same `using` | Compile error |
 | C-173 | Text in a callback `fn() using (Query)` inside of a function with `Html` | Goes to `Query` |
@@ -1960,6 +1976,7 @@ Rules the grammar does not express:
 | C-176 | Text in backticks as an argument where a `String` is expected | Accepted |
 | C-177 | `parse` returns a `Mistake`, or more pieces than it has received | Compile error |
 | C-178 | `required="{field.is_required}"` with `false` in a block for `Html` | The attribute is left out |
+| C-179 | `"ab".bytes() == "abc".bytes().slice(0, 2)` | `true`, with the same hash code |
 
 ## 15. Open points
 

@@ -1,0 +1,10 @@
+import skl { print }
+import skl.csv { CsvError, csv_rows }
+import skl.files { Files, IoError, TextError }
+import skl.time { Clock, stopwatch }
+fn main() using (files: Files, clock: Clock) raises IoError | TextError | CsvError {
+    const watch = stopwatch()
+    var n = 0
+    with (input = files.read("/tmp/b/rows.csv".to_path())) { for row in csv_rows(input, b';') { n += row.fields.size() } }
+    print("csv {n} {watch.elapsed()}")
+}

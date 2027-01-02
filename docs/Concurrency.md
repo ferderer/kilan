@@ -33,7 +33,7 @@ The sample with `scope.start` and `join` passes the checker after small changes 
 3. **An error can disappear.** Two tasks, one fails with `OtherError`, only the other is joined: the function declares only `LlmError`, is accepted, and returns a result ⚙. `cleanup` cannot raise errors, so the end of the `with` cannot report it.
 4. **`join` in order waits too long.** If the last task fails at once, the first `join` still waits for the first task. If the scope cancels it instead, `join` must raise an error of another task, which its type does not name.
 5. **Fixed slices distribute badly.** With durations that vary strongly, as with an LLM, 8 slices of 200 entries take 1.30 times the ideal time, taking the next entry when one is done 1.08 times (simulation, log-normal, sigma 0.8).
-6. **Details.** Parameters have no default values. `chunks(concurrency)` reads like the size of a slice, not their number. `Buffer.slice` copies; slices without copies need a view. `AsyncTask.scope()` would be a free function `task_scope()`.
+6. **Details.** Parameters have no default values. `chunks(concurrency)` reads like the size of a slice, not their number. A `View` (Core §8.4) is a slice without a copy. `AsyncTask.scope()` would be a free function `task_scope()`.
 
 Java met point 4 as well: with JDK 27, `StructuredTaskScope` got a third type parameter for the exception of `join`.
 

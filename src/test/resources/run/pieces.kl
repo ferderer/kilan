@@ -1,7 +1,7 @@
 import skl { print }
 import skl.collections { Vector }
 import skl.files { TextError, lines, texts }
-import skl.memory { Buffer }
+import skl.memory { View }
 
 // However the bytes are cut, the text and its lines are the same as for the whole text
 fn main() raises TextError {
@@ -33,8 +33,8 @@ fn main() raises TextError {
     }
 }
 
-fn cut(bytes: Buffer<Byte>, size: Int) -> Vector<Buffer<Byte>> {
-    var result: Vector<Buffer<Byte>> = []
+fn cut(bytes: View<Byte>, size: Int) -> Vector<View<Byte>> {
+    var result: Vector<View<Byte>> = []
     var start = 0
     while start < bytes.length() {
         const end = start + size < bytes.length() ? start + size : bytes.length()

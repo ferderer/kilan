@@ -2,7 +2,7 @@ import skl { Option }
 import skl.collections { Vector }
 import skl.files { TextError }
 import skl.iteration { InputIterator }
-import skl.memory { Buffer, buffer, joined }
+import skl.memory { View, joined }
 
 // The value itself is not part of an error, because it can be personal and errors end up in logs.
 pub enum CsvError: CsvPlace {
@@ -19,21 +19,21 @@ pub record CsvPlace { line: Int, column: String = "" }
 pub record CsvRow { line: Int, fields: Vector<String> }
 
 // The rows of a file, the header included. Only one row at a time is in memory. After an error there are no more rows.
-pub fn csv_rows<E, I: InputIterator<Buffer<Byte>, E>>(pieces: I, separator: Byte) -> CsvRows<I> {
-    return CsvRows { pieces: pieces, separator: separator, piece: buffer<Byte>(0), position: 0, line: 1, is_start: true, is_ended: false }
+pub fn csv_rows<E, I: InputIterator<View<Byte>, E>>(pieces: I, separator: Byte) -> CsvRows<I> {
+    return CsvRows { pieces: pieces, separator: separator, piece: "".bytes(), position: 0, line: 1, is_start: true, is_ended: false }
 }
 
 pub opaque record CsvRows<I> {
     pieces: I,
     separator: Byte,
-    piece: Buffer<Byte>,
+    piece: View<Byte>,
     position: Int,
     line: Int,
     is_start: Bool,
     is_ended: Bool,
 }
 
-impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<CsvRow, E | TextError | CsvError> for CsvRows<I> {
+impl<E, I: InputIterator<View<Byte>, E>> InputIterator<CsvRow, E | TextError | CsvError> for CsvRows<I> {
     fn next(var self) -> Option<CsvRow> raises E | TextError | CsvError {
         if self.is_ended { return None }
         // Stays so if an error interrupts the row: nobody knows where the next one starts
@@ -56,7 +56,7 @@ impl<E, I: InputIterator<Buffer<Byte>, E>> InputIterator<CsvRow, E | TextError |
 }
 
 // Whether there is a byte at the position. Takes the next piece if necessary.
-fn has_byte<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> Bool raises E {
+fn has_byte<E, I: InputIterator<View<Byte>, E>>(var self: CsvRows<I>) -> Bool raises E {
     while self.position == self.piece.length() {
         match self.pieces.next() {
             Some(piece) => {
@@ -69,12 +69,12 @@ fn has_byte<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> Bool 
     return true
 }
 
-fn is_at<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>, byte: Byte) -> Bool raises E {
+fn is_at<E, I: InputIterator<View<Byte>, E>>(var self: CsvRows<I>, byte: Byte) -> Bool raises E {
     return self.has_byte() && self.piece[self.position] == byte
 }
 
 // Leaves out a byte order mark, however it is cut.
-fn skip_mark<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) raises E {
+fn skip_mark<E, I: InputIterator<View<Byte>, E>>(var self: CsvRows<I>) raises E {
     self.is_start = false
     const mark = "\u{FEFF}".bytes()
     while self.piece.length() < mark.length() {
@@ -86,10 +86,10 @@ fn skip_mark<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) raises 
     if self.piece.slice(0, mark.length()) == mark { self.position = mark.length() }
 }
 
-fn field<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> String raises E | TextError | CsvError {
+fn field<E, I: InputIterator<View<Byte>, E>>(var self: CsvRows<I>) -> String raises E | TextError | CsvError {
     if self.is_at(b'"') { return self.quoted_field() }
     const separator = self.separator
-    var parts: Vector<Buffer<Byte>> = []
+    var parts: Vector<View<Byte>> = []
     var is_complete = false
     while !is_complete && self.has_byte() {
         const piece = self.piece
@@ -109,9 +109,9 @@ fn field<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> String r
     return chars.slice(chars.begin(), chars.before(chars.end()))
 }
 
-fn quoted_field<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> String raises E | TextError | CsvError {
+fn quoted_field<E, I: InputIterator<View<Byte>, E>>(var self: CsvRows<I>) -> String raises E | TextError | CsvError {
     const line = self.line
-    var parts: Vector<Buffer<Byte>> = []
+    var parts: Vector<View<Byte>> = []
     // Two quotes in a row stand for one, which belongs to the part that the second one opens
     while self.is_at(b'"') {
         self.position += 1
@@ -136,7 +136,7 @@ fn quoted_field<E, I: InputIterator<Buffer<Byte>, E>>(var self: CsvRows<I>) -> S
     return decoded(parts)
 }
 
-fn decoded(parts: Vector<Buffer<Byte>>) -> String raises TextError {
+fn decoded(parts: Vector<View<Byte>>) -> String raises TextError {
     return match joined(parts).to_string() {
         Some(text) => text
         None => raise NotUtf8

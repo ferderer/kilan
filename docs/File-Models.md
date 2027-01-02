@@ -109,7 +109,7 @@ From 64 KB on, nothing more is gained.
 
 ```kl
 pub trait Files: ThreadSafe {
-    type Reader: InputIterator<Buffer<Byte>, IoError>
+    type Reader: InputIterator<View<Byte>, IoError>
     type Target: Writer
 
     fn read(self, path: Path) -> Reader raises IoError
@@ -123,7 +123,7 @@ pub trait Files: ThreadSafe {
     // fixed, written with the ones above: read_text, write_text
 }
 
-pub trait Writer { fn write(self, bytes: Buffer<Byte>) raises IoError }
+pub trait Writer { fn write(self, bytes: View<Byte>) raises IoError }
 ```
 
 ```kl
@@ -145,7 +145,7 @@ It needed no change of the language ⚙. The two associated types let each imple
 - `default provide` supplies the file system of the computer. The SKL also contains `memory_files()` for tests. One program makes the same calls to both and compares the results ⚙.
 - **Several tasks can use the service,** so it builds on `ThreadSafe`. When a task is cancelled during `write`, nothing is left beside the old file ⚙.
 
-**Most code should not know files.** A function that reads customers takes an `InputIterator<Buffer<Byte>, E>`. It then works with files, network and tests alike.
+**Most code should not know files.** A function that reads customers takes an `InputIterator<View<Byte>, E>`. It then works with files, network and tests alike.
 
 ### 4.2 Texts
 
@@ -214,8 +214,8 @@ pub trait Storage {
 
 pub trait StoredFile: ThreadSafe {
     fn size(self) -> Int raises IoError
-    fn read(self, offset: Int, count: Int) -> Buffer<Byte> raises IoError
-    fn write(self, offset: Int, bytes: Buffer<Byte>) raises IoError
+    fn read(self, offset: Int, count: Int) -> View<Byte> raises IoError
+    fn write(self, offset: Int, bytes: View<Byte>) raises IoError
     fn resize(self, size: Int) raises IoError
     fn sync(self) raises IoError
 }

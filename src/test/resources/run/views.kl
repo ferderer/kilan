@@ -1,0 +1,85 @@
+import skl { Option, print }
+import skl.algorithms { binary_search, sort }
+import skl.collections { Vector, hash_of }
+import skl.files { Files, IoError, TextError, memory_files }
+import skl.iteration { Bidirectional }
+import skl.memory { Buffer, View, buffer, joined }
+
+fn main() raises IoError | TextError {
+    var items = filled(5)
+    const part = items.slice(1, 4)
+    const rest = part.slice(1, 3)
+    print("{all(part)} {all(rest)} {part.length()} {rest[1]} {part.first()} {part.last()} {part.slice(2, 2).is_empty()}")
+
+    print("== a change of the buffer")
+    items[2] = 9
+    items.pop()
+    print("{all(part)} {all(items.slice(0, 4))}")
+
+    print("== equal content at different places")
+    const text = "abcabd".bytes()
+    print("{text.slice(0, 2) == text.slice(3, 5)} {hash_of(text.slice(0, 2)) == hash_of(text.slice(3, 5))} {text.slice(0, 3) == text.slice(3, 6)}")
+    print("{text.slice(0, 2) == "ab".bytes()} {text.slice(1, 1) == "".bytes()}")
+
+    print("== texts")
+    const word = "häuser".bytes()
+    print("{word.slice(0, 3).to_string()} {word.slice(0, 2).to_string()} {joined([word.slice(0, 2), word.slice(4, 4), word.slice(2, 7)]).to_string()}")
+    print("{joined([word.slice(3, 5)]).to_string()} {joined<Byte>([]).length()}")
+
+    print("== files")
+    with (files = memory_files()) {
+        files.write("a.txt".to_path(), output => {
+            output.write(word.slice(1, 3))
+            output.write(word.slice(6, 7))
+        })
+        print(files.read_text("a.txt".to_path()))
+    }
+
+    print("{wrong_parts()} wrong")
+}
+
+fn filled(count: Int) -> Buffer<Int> {
+    var items = buffer<Int>(count)
+    for n in 0..count { items.push(n) }
+    return items
+}
+
+fn all(items: View<Int>) -> Vector<Int> { return items.iterator().collect() }
+
+fn backwards<R: Bidirectional<Int>>(items: R) -> Vector<Int> {
+    var result: Vector<Int> = []
+    var position = items.end()
+    while position != items.begin() {
+        position = items.before(position)
+        result.add(items[position])
+    }
+    return result
+}
+
+// Parts of parts, compared with a copy of the same items
+fn wrong_parts() -> Int {
+    var random = 1
+    var wrong = 0
+    for round in 0..300 {
+        random = next(random)
+        const size = random / 65_536 % 40
+        var view = filled(size).slice(0, size)
+        var copy: Vector<Int> = (0..size).iterator().collect()
+        for _ in 0..4 {
+            random = next(random)
+            const last = random / 65_536 % (view.length() + 1)
+            random = next(random)
+            const first = random / 65_536 % (last + 1)
+            view = view.slice(first, last)
+            var kept: Vector<Int> = []
+            for index in first..last { kept.add(copy[index]) }
+            copy = kept
+            if all(view) != copy || backwards(view) != backwards(copy) || view.length() != copy.size() { wrong += 1 }
+            for index in 0..copy.size() { if view[index] != copy[index] { wrong += 1 } }
+            if binary_search(view, round % 40).is_some() != binary_search(copy, round % 40).is_some() { wrong += 1 }
+        }
+    }
+    return wrong
+}
+
+fn next(random: Int) -> Int { return (random * 1_103_515_245 + 12_345) % 2_147_483_648 }
