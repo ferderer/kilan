@@ -257,7 +257,7 @@ pub trait Forward<T> {
 
 1. The body is checked once and can use only what the trait and those it builds on promise.
 2. A replacement has the same signature.
-3. If two traits of a type have a function of the same name, a call with a dot is an error.
+3. If two traits of a type have a function of the same name, or a trait and the type itself, a call with a dot is an error.
 
 **When.** A function belongs into a trait only if it must be called with a dot in a chain, or if a type can do it better. Everything else remains a free function, as in Core §8.3.
 

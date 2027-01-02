@@ -1,6 +1,6 @@
 # Models of Versions
 
-**Draft · 2027-01-02 · decided by the author. Nothing is implemented yet. How a program obtains a package is described in `Package-Models.md`**
+**Draft · 2027-01-02 · decided by the author. Nothing is implemented yet. `Kilan-Core.md` §11.4 has the rules. How a program obtains a package is described in `Package-Models.md`**
 
 Questions: what does `"1.0"` in `[dependencies]` allow, which version is chosen, who decides if two packages disagree, and when is a new version incompatible?
 
@@ -206,6 +206,8 @@ after     money 200 1 2 1
 
 - Apart from another body, nothing else in §2 can change the output without a message. This closes the gap.
 - The new function still counts as compatible. Otherwise, a library could add nothing without an incompatible version. In the rare case, the user gets a message instead of another result.
+- The library itself has one such pair ⚙: `Buffer` has functions `at` and `place`, and so have its traits `Forward` and `Writable`. Those of `Buffer` become private, because `buffer[index]` already uses the traits.
+- The traits of `skl.inspection` step back, so that an enum can have a function `variant` of its own ⚙.
 - Whoever wrote the trait renames its function. If both come from elsewhere, a generic function decides ⚙: `fn through_trait<T: Described>(value: T) -> String { return value.describe() }` calls the one of the trait.
 
 ## 9. What it costs
@@ -215,11 +217,6 @@ after     money 200 1 2 1
 - A single package that has not adapted can hold up `update` for the whole application, until there is an entry in `[overrides]`.
 - The check of the number needs the previous version from the store when publishing.
 - Behaviour that changes without the interface remains a matter of trust.
-
-## 10. What changes in Core
-
-- §9: a function of a type and one of a trait with the same name are an error, like two of traits (§8 of this document).
-- §11: a version is compared, and `kilan api` becomes the basis of this comparison.
 
 ## Sources
 

@@ -1,6 +1,6 @@
 # Models of Language Blocks
 
-**Draft · 2027-01-02 · idea of the author: blocks as in [Okygraph](https://github.com/ferderer/okygraph), a backtick switches between text and code. Decided by the author. §7 is implemented, the blocks are not**
+**Draft · 2027-01-02 · idea of the author: blocks as in [Okygraph](https://github.com/ferderer/okygraph), a backtick switches between text and code. Decided by the author. §7 is implemented, the blocks are not. `Kilan-Core.md` §12.11 has the rules for them**
 
 Questions: how do HTML, SQL and texts of several lines get into a Kilan program, and what else does the language lack before it is complete?
 
@@ -227,7 +227,7 @@ CSS, JavaScript and JSON are full of braces, and each `{` would need a backslash
 | **Two imports with the same name** | An error without a way out | `as` in the import, see below ⚙ |
 | **Union of two types with the same name** | `Paid \| Paid` from two modules is accepted. `type_name()` is `Closed \| Open \| Paid \| Paid` ⚙, and JSON could not be read again | Such a union does not satisfy `UnionInfo`. Only who asks for the names gets the error. An alias does not help, because it belongs to a file and not to the type |
 | **Field of type `Int \| Shape`** | The `impl` for `Shape` no longer applies, because the union becomes `Int \| Circle \| Square` | Stays so. A record around `Shape` solves it |
-| **`catch` for blocks** | Core §1 calls it "later", Core §10.2 says that there is none | Remove it from §1. A function does the same |
+| **`catch` for blocks** | There is none (Core §10.2) | Stays so. A function does the same |
 | **`spec`** | An idea of the old draft, without rules | Remove it. `test`, `verify` and `assert` exist; a proof tool would be a project of its own |
 | **`Array<T, 7>`** | Later | Stays later. It can be added without breaking a program |
 | **Rules for modules** (Core §11) | Candidate | Confirm after C3, as planned |

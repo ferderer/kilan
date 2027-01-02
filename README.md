@@ -4,7 +4,7 @@ A general-purpose programming language for human and AI-assisted software engine
 
 **Status:** design and first prototype. Parser, name resolution, the type checker and an interpreter work.
 
-- [Kilan Core](docs/Kilan-Core.md) — the minimal specification that the prototype implements
+- [Kilan Core](docs/Kilan-Core.md) — the minimal specification; §1 names what the prototype does not implement yet
 - [Generics](docs/Generics.md) — the model of generics and how it was chosen, with a [comparison of languages](docs/Generics-Models.md)
 - [Memory model](docs/Memory-Model.md) — values, references and resources
 - [Texts, characters and bytes](docs/Text-Models.md) — comparison of languages and decision

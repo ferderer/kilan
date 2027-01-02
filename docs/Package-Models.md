@@ -1,6 +1,6 @@
 # Models of Packages
 
-**Draft · 2027-01-02 · how a program obtains a package is decided by the author. Nothing is implemented yet. `Version-Models.md` describes the choice of versions. `Foreign-Models.md` the connection to other languages. §14 lists what follows**
+**Draft · 2027-01-02 · how a program obtains a package is decided by the author. Nothing is implemented yet. `Kilan-Core.md` §11 has the rules. `Version-Models.md` describes the choice of versions. `Foreign-Models.md` the connection to other languages. §14 lists what follows**
 
 Questions: where does a package come from, who owns its name, what guarantees its content, and what may it do?
 
@@ -527,7 +527,7 @@ Tests of packages from outside do not run with `kilan test`; `publish` and `inst
 - What is changed in the cache after removing the protection is not noticed.
 - Nothing is loaded at run time. Who wants to choose adapters builds an application with them, and the packages that it needs must be public.
 
-## 13. What changes in Core
+## 13. What changes in the prototype
 
 | Today | New |
 |---|---|
